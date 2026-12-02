@@ -79,8 +79,16 @@ export async function startServer(options: { port?: number; host?: string; stati
   browser.setSink({ emit: (event) => store.bus.emit(event) });
   if (store.workflows.length === 0) seedWorkflows(store);
 
+  let cachedProviders = await providerStatuses().catch(() => []);
+  const getProviders = async (refresh = false) => {
+    if (refresh || cachedProviders.length === 0) {
+      cachedProviders = await providerStatuses().catch(() => cachedProviders);
+    }
+    return cachedProviders;
+  };
+
   const httpServer = createServer((req, res) => {
-    void handleHttp(req, res, { store, runtime, browser, browserToken: browserTokenValue, staticDir: options.staticDir }).catch((error) => {
+    void handleHttp(req, res, { store, runtime, browser, browserToken: browserTokenValue, staticDir: options.staticDir, getProviders }).catch((error) => {
       sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) });
     });
   });
@@ -115,7 +123,7 @@ export async function startServer(options: { port?: number; host?: string; stati
           data: undefined,
         };
         try {
-          response.data = await dispatch(envelope.request, { store, runtime, workflows, accounts, rea, browser, startedAt });
+          response.data = await dispatch(envelope.request, { store, runtime, workflows, accounts, rea, browser, startedAt, getProviders });
         } catch (error) {
           response.ok = false;
           response.error = error instanceof Error ? error.message : String(error);
@@ -123,8 +131,8 @@ export async function startServer(options: { port?: number; host?: string; stati
         if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(response));
       })();
     });
-    // Send the initial snapshot and browser status so a new client paints immediately.
-    void buildSnapshot({ store, runtime, startedAt }).then((snapshot) => {
+    // Send the initial snapshot immediately using cached provider status so UI paints in <5ms.
+    void buildSnapshot({ store, runtime, startedAt, getProviders }).then((snapshot) => {
       if (socket.readyState === socket.OPEN) {
         socket.send(JSON.stringify({ type: "snapshot", data: snapshot } satisfies ServerEvent));
       }
@@ -172,15 +180,16 @@ interface Deps {
   rea: ReaIntegration;
   browser: BrowserService;
   startedAt: string;
+  getProviders?: (refresh?: boolean) => Promise<Awaited<ReturnType<typeof providerStatuses>>>;
 }
 
 export async function dispatch(request: ClientRequest, deps: Deps): Promise<unknown> {
-  const { store, runtime, workflows, accounts, rea, browser, startedAt } = deps;
+  const { store, runtime, workflows, accounts, rea, browser, startedAt, getProviders } = deps;
   switch (request.type) {
     case "hello":
       return { version: VERSION, serverTime: now() };
     case "snapshot":
-      return buildSnapshot({ store, runtime, startedAt });
+      return buildSnapshot({ store, runtime, startedAt, getProviders });
     case "agent.create":
       return runtime.createAgent(request.input);
     case "agent.update": {
@@ -400,8 +409,11 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       const models = await modelsForProvider(provider);
       return { provider, models };
     }
-    case "providers.status":
-      return { providers: await providerStatuses() };
+    case "providers.status": {
+      const providers = await (getProviders ? getProviders(true) : providerStatuses());
+      store.bus.emit({ type: "providers.status", providers });
+      return { providers };
+    }
     case "workspace.files":
       return { files: await runtime.listWorkspace(request.agentId, request.path) };
     case "workspace.read":
@@ -505,7 +517,7 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       const spec = CLI_INSTALL_SPECS.find((s) => s.provider === request.provider);
       if (!spec) throw new Error(`No CLI installer for ${request.provider}`);
       const result = await installCli(spec, (progress) => store.bus.emit({ type: "cli.progress", progress }));
-      const providers = await providerStatuses();
+      const providers = await (getProviders ? getProviders(true) : providerStatuses());
       store.bus.emit({ type: "providers.status", providers });
       return result;
     }
@@ -514,7 +526,7 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       for (const spec of CLI_INSTALL_SPECS) {
         results[spec.provider] = await installCli(spec, (progress) => store.bus.emit({ type: "cli.progress", progress }));
       }
-      const providers = await providerStatuses();
+      const providers = await (getProviders ? getProviders(true) : providerStatuses());
       store.bus.emit({ type: "providers.status", providers });
       return { results };
     }
@@ -523,8 +535,13 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
   }
 }
 
-async function buildSnapshot(deps: { store: Store; runtime: AgentRuntime; startedAt: string }): Promise<Snapshot> {
-  const { store, runtime, startedAt } = deps;
+async function buildSnapshot(deps: {
+  store: Store;
+  runtime: AgentRuntime;
+  startedAt: string;
+  getProviders?: (refresh?: boolean) => Promise<Awaited<ReturnType<typeof providerStatuses>>>;
+}): Promise<Snapshot> {
+  const { store, startedAt, getProviders } = deps;
   return {
     ...store.snapshotBase(),
     server: {
@@ -532,7 +549,7 @@ async function buildSnapshot(deps: { store: Store; runtime: AgentRuntime; starte
       startedAt,
       dataDir: dataPaths().root,
       platform: `${process.platform}-${process.arch}`,
-      providers: await providerStatuses(),
+      providers: await (getProviders ? getProviders(false) : providerStatuses()),
     },
   };
 }
@@ -549,7 +566,14 @@ function seedWorkflows(store: Store): void {
 async function handleHttp(
   req: IncomingMessage,
   res: ServerResponse,
-  deps: { store: Store; runtime: AgentRuntime; browser: BrowserService; browserToken: string; staticDir?: string },
+  deps: {
+    store: Store;
+    runtime: AgentRuntime;
+    browser: BrowserService;
+    browserToken: string;
+    staticDir?: string;
+    getProviders?: (refresh?: boolean) => Promise<Awaited<ReturnType<typeof providerStatuses>>>;
+  },
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://localhost");
   res.setHeader("access-control-allow-origin", "*");
@@ -569,12 +593,12 @@ async function handleHttp(
     return;
   }
   if (url.pathname === "/api/snapshot") {
-    const snapshot = await buildSnapshot({ store: deps.store, runtime: deps.runtime, startedAt: now() });
+    const snapshot = await buildSnapshot({ store: deps.store, runtime: deps.runtime, startedAt: now(), getProviders: deps.getProviders });
     sendJson(res, 200, redactValue(snapshot));
     return;
   }
   if (url.pathname === "/api/providers") {
-    sendJson(res, 200, { providers: await providerStatuses() });
+    sendJson(res, 200, { providers: await (deps.getProviders ? deps.getProviders(true) : providerStatuses()) });
     return;
   }
   if (url.pathname === "/api/models") {

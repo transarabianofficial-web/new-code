@@ -19,7 +19,7 @@
     "setup": "node scripts/setup.mjs",
     "test": "node --import tsx --test packages/core/test/*.test.ts",
     "dev:web": "npm run dev --workspace apps/web",
-    "demo": "PATH=\"$PWD/scripts/fixtures/bin:$PATH\" OPENCREW_DATA_DIR=\"${OPENCREW_DATA_DIR:-$PWD/.demo-data}\" node --import tsx apps/server/src/index.ts",
+    "demo": "PATH=\"$PATH:$PWD/scripts/fixtures/bin\" OPENCREW_DATA_DIR=\"${OPENCREW_DATA_DIR:-$PWD/.demo-data}\" node --import tsx apps/server/src/index.ts",
     "demo:seed": "node scripts/seed-demo.mjs"
   },
   "devDependencies": {

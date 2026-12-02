@@ -21,6 +21,8 @@ export const CLI_INSTALL_SPECS: CliInstallSpec[] = [
   { provider: "gemini", npmPackage: "@google/gemini-cli", binary: "gemini", docsUrl: "https://geminicli.com/docs/" },
   { provider: "claude", npmPackage: "@anthropic-ai/claude-code", binary: "claude", docsUrl: "https://docs.claude.com/en/docs/claude-code" },
   { provider: "codex", npmPackage: "@openai/codex", binary: "codex", docsUrl: "https://github.com/openai/codex" },
+  { provider: "qwen", npmPackage: "@qwen-code/qwen-code", binary: "qwen", docsUrl: "https://github.com/QwenLM/qwen-code" },
+  { provider: "grok", npmPackage: "@vibe-kit/grok-cli", binary: "grok", docsUrl: "https://github.com/vibe-kit/grok-cli" },
 ];
 
 export interface InstallProgress {

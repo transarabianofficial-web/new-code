@@ -49,6 +49,8 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   const [uploading, setUploading] = useState(false);
   const [threadDropdownOpen, setThreadDropdownOpen] = useState(false);
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
+  const [modelSearch, setModelSearch] = useState("");
+  const [liveModels, setLiveModels] = useState<{ id: string; name: string; free?: boolean; openSource?: boolean }[]>([]);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -90,13 +92,34 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
     return () => window.removeEventListener("opencrew:focus-composer", handler);
   }, []);
 
+  const { request } = store;
+  useEffect(() => {
+    if (!agent?.provider) {
+      setLiveModels([]);
+      return;
+    }
+    let cancelled = false;
+    void request<{ models: { id: string; name: string; free?: boolean; openSource?: boolean }[] }>({
+      type: "models.list",
+      provider: agent.provider,
+    })
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.models)) setLiveModels(res.models);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveModels([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [agent?.provider, modelDropdownOpen, request]);
+
   useEffect(() => {
     if (!inspectorOpen || !agent) return;
-    void store
-      .request<{ files: WorkspaceFile[] }>({ type: "workspace.files", agentId: agent.id })
+    void request<{ files: WorkspaceFile[] }>({ type: "workspace.files", agentId: agent.id })
       .then((res) => setWorkspaceFiles(res.files))
       .catch(() => undefined);
-  }, [inspectorOpen, agent?.id, messages.length, store]);
+  }, [inspectorOpen, agent?.id, messages.length, request]);
 
   useEffect(() => {
     const node = scrollRef.current;
@@ -255,7 +278,14 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
     store.pushToast("info", `Switched ${agent.name} to ${modelId}`);
   };
 
-  const availableModels = agent ? modelsForProvider(agent.provider) : [];
+  const staticModels = agent ? modelsForProvider(agent.provider) : [];
+  const availableModels =
+    liveModels.length > 0
+      ? liveModels
+      : staticModels.map((m) => ({ id: m.id, name: m.name, free: m.free, openSource: m.openSource }));
+  const filteredModels = modelSearch.trim()
+    ? availableModels.filter((m) => `${m.name} ${m.id}`.toLowerCase().includes(modelSearch.trim().toLowerCase()))
+    : availableModels;
   const hasBackdrop = store.settings.backdrop && store.settings.backdrop !== "none";
   const agentTabs = agent ? store.browserTabs.filter((t) => t.agentId === agent.id) : [];
 
@@ -348,23 +378,41 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                   <ChevronDown size={11} className="text-ink-400" />
                 </button>
                 {modelDropdownOpen && (
-                  <div className="absolute right-0 top-9 z-30 w-64 rounded-xl border border-ink-700 glass-popover p-1.5 shadow-2xl max-h-72 overflow-y-auto">
+                  <div className="absolute right-0 top-9 z-30 w-72 rounded-xl border border-ink-700 glass-popover p-1.5 shadow-2xl max-h-80 flex flex-col">
                     <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-400">
-                      Switch {agent.provider} model
+                      Switch {agent.provider} model ({availableModels.length})
                     </div>
-                    {availableModels.map((m) => (
-                      <button
-                        key={m.id}
-                        onClick={() => void switchModel(m.id)}
-                        className={cx(
-                          "w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs text-left",
-                          m.id === agent.model ? "bg-ink-700/70 text-ink-100" : "text-ink-300 hover:bg-ink-800",
-                        )}
-                      >
-                        <span className="truncate">{m.name}</span>
-                        {m.free && <span className="text-[10px] text-emerald-400">free</span>}
-                      </button>
-                    ))}
+                    {availableModels.length > 6 && (
+                      <div className="px-1.5 pb-1.5">
+                        <Input
+                          value={modelSearch}
+                          onChange={(e) => setModelSearch(e.target.value)}
+                          placeholder="Filter models…"
+                          className="h-7 text-xs"
+                        />
+                      </div>
+                    )}
+                    <div className="overflow-y-auto space-y-0.5">
+                      {filteredModels.map((m) => (
+                        <button
+                          key={m.id}
+                          onClick={() => {
+                            setModelSearch("");
+                            void switchModel(m.id);
+                          }}
+                          className={cx(
+                            "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs text-left",
+                            m.id === agent.model ? "bg-ink-700/70 text-ink-100" : "text-ink-300 hover:bg-ink-800",
+                          )}
+                        >
+                          <span className="truncate">{m.name}</span>
+                          <span className="flex items-center gap-1 shrink-0">
+                            {m.openSource && <span className="text-[10px] text-sky-400">OSS</span>}
+                            {m.free && <span className="text-[10px] text-emerald-400">free</span>}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>

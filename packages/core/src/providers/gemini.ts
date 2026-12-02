@@ -1,4 +1,5 @@
-import type { ProviderId } from "@opencrew/contracts";
+import type { ModelOption, ProviderId } from "@opencrew/contracts";
+import { GEMINI_MODELS } from "@opencrew/contracts";
 import { safeJsonParse } from "../util";
 import { findBinary } from "./opencode";
 import { writeGeminiSettings } from "./mcp-config";
@@ -229,4 +230,42 @@ export function parseGeminiLine(line: string, emit: (event: ParsedEvent) => void
     default:
       break;
   }
+}
+
+const geminiModelsCache = new Map<string, { at: number; models: ModelOption[] }>();
+
+export async function listGeminiModels(signal?: AbortSignal): Promise<ModelOption[]> {
+  const base: ModelOption[] = [...GEMINI_MODELS];
+  const binary = await findBinary("gemini", signal);
+  if (!binary) return base;
+  const cached = geminiModelsCache.get(binary);
+  if (cached && Date.now() - cached.at < 60_000) return cached.models;
+  const result = await spawnLines({
+    command: binary,
+    args: ["--list-models"],
+    cwd: process.cwd(),
+    env: { ...process.env, NO_COLOR: "1" },
+    signal: signal ?? new AbortController().signal,
+    onLine: () => undefined,
+    onStderr: () => undefined,
+  }).catch(() => null);
+  if (!result) return base;
+  const seen = new Set(base.map((m) => m.id.toLowerCase()));
+  for (const raw of result.stdout.split(/\r?\n/)) {
+    const line = raw.trim();
+    const match = line.match(/^([a-z0-9][a-z0-9.-]+)\s+\(/i);
+    if (!match?.[1]) continue;
+    const id = match[1];
+    if (seen.has(id.toLowerCase())) continue;
+    seen.add(id.toLowerCase());
+    base.unshift({
+      provider: "gemini",
+      id,
+      name: id.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+      free: /flash|auto|gemma/i.test(id),
+      openSource: /gemma/i.test(id),
+    });
+  }
+  geminiModelsCache.set(binary, { at: Date.now(), models: base });
+  return base;
 }

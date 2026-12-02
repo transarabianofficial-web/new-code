@@ -1,10 +1,28 @@
 import { useEffect, useState } from "react";
 import type { ProviderId } from "@opencrew/contracts";
-import { PROVIDERS, OPENCODE_FREE_MODELS, modelsForProvider } from "@opencrew/contracts";
-import { Button, Input, Modal, Select, Textarea } from "../components/ui";
+import { PROVIDERS, defaultModelForProvider, modelsForProvider } from "@opencrew/contracts";
+import { Badge, Button, Input, Modal, Select, Textarea } from "../components/ui";
 import { useStore } from "../lib/store";
 
-const ROLES = ["AI teammate", "Frontend engineer", "Backend engineer", "Full-stack engineer", "Code reviewer", "Researcher", "Reverse engineer", "DevOps engineer", "Technical writer"];
+const ROLES = [
+  "AI teammate",
+  "Frontend engineer",
+  "Backend engineer",
+  "Full-stack engineer",
+  "Code reviewer",
+  "Researcher",
+  "Reverse engineer",
+  "DevOps engineer",
+  "Technical writer",
+];
+
+interface LiveModelOption {
+  id: string;
+  name: string;
+  free?: boolean;
+  openSource?: boolean;
+  description?: string;
+}
 
 export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const store = useStore();
@@ -12,6 +30,7 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
   const [role, setRole] = useState("AI teammate");
   const [provider, setProvider] = useState<ProviderId>("opencode");
   const [model, setModel] = useState("opencode/big-pickle");
+  const [liveModels, setLiveModels] = useState<LiveModelOption[]>([]);
   const [instructions, setInstructions] = useState("");
   const [acpCommand, setAcpCommand] = useState("");
   const [skills, setSkills] = useState<string[]>(["skill_code_review", "skill_browser"]);
@@ -27,8 +46,37 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
     setSkills(["skill_code_review", "skill_browser"]);
   }, [open]);
 
-  const modelOptions = modelsForProvider(provider);
+  const { request } = store;
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void request<{ models: LiveModelOption[] }>({ type: "models.list", provider })
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.models)) setLiveModels(res.models);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveModels([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, provider, request]);
+
+  const staticModels = modelsForProvider(provider);
+  const modelOptions: LiveModelOption[] =
+    liveModels.length > 0
+      ? liveModels
+      : staticModels.map((m) => ({
+          id: m.id,
+          name: m.name,
+          free: m.free,
+          openSource: m.openSource,
+          description: m.description,
+        }));
+
   const providerInfo = PROVIDERS.find((p) => p.id === provider);
+  const providerStatus = store.server?.providers.find((p) => p.provider === provider);
+  const selectedModelInfo = modelOptions.find((m) => m.id === model);
 
   const create = async () => {
     if (!name.trim()) return;
@@ -65,21 +113,40 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
           <div>
             <label className="text-xs font-medium text-ink-300">Role</label>
             <Select value={role} onChange={(e) => setRole(e.target.value)} className="mt-1.5 w-full">
-              {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+              {ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
             </Select>
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="text-xs font-medium text-ink-300">Provider</label>
-            <Select value={provider} onChange={(e) => {
-              const next = e.target.value as ProviderId;
-              setProvider(next);
-              const first = modelsForProvider(next)[0];
-              setModel(first?.id ?? "default");
-            }} className="mt-1.5 w-full">
-              {PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-ink-300">Provider / CLI</label>
+              {providerStatus && (
+                <Badge tone={providerStatus.installed ? "green" : "neutral"}>
+                  {providerStatus.installed ? providerStatus.version ?? "ready" : "not installed"}
+                </Badge>
+              )}
+            </div>
+            <Select
+              value={provider}
+              onChange={(e) => {
+                const next = e.target.value as ProviderId;
+                setProvider(next);
+                setLiveModels([]);
+                setModel(defaultModelForProvider(next));
+              }}
+              className="mt-1.5 w-full"
+            >
+              {PROVIDERS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
             </Select>
             <p className="text-[11px] text-ink-500 mt-1">{providerInfo?.installHint}</p>
           </div>
@@ -87,25 +154,44 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
             <label className="text-xs font-medium text-ink-300">Model</label>
             <Select value={model} onChange={(e) => setModel(e.target.value)} className="mt-1.5 w-full">
               {modelOptions.length === 0 && <option value="default">default</option>}
-              {modelOptions.map((m) => <option key={m.id} value={m.id}>{m.name}{m.free ? " · free" : ""}</option>)}
+              {modelOptions.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                  {m.free ? " · free" : ""}
+                  {m.openSource ? " · OSS" : ""}
+                </option>
+              ))}
             </Select>
-            {provider === "opencode" && <p className="text-[11px] text-emerald-400 mt-1">Free models need no account.</p>}
+            {selectedModelInfo?.description ? (
+              <p className="text-[11px] text-emerald-400 mt-1">{selectedModelInfo.description}</p>
+            ) : (
+              provider === "opencode" && <p className="text-[11px] text-emerald-400 mt-1">Free models need no account.</p>
+            )}
           </div>
         </div>
 
         {provider === "acp" && (
           <div>
             <label className="text-xs font-medium text-ink-300">ACP agent command</label>
-            <Input value={acpCommand} onChange={(e) => setAcpCommand(e.target.value)} placeholder="goose acp   or   npx -y rea-agents@latest mcp" className="mt-1.5" />
+            <Input
+              value={acpCommand}
+              onChange={(e) => setAcpCommand(e.target.value)}
+              placeholder="qwen --acp   or   goose acp   or   npx -y rea-agents@latest mcp"
+              className="mt-1.5"
+            />
             <p className="text-[11px] text-ink-500 mt-1">Any Agent Client Protocol agent. The first word is the binary, the rest are args.</p>
           </div>
         )}
 
         <div>
           <label className="text-xs font-medium text-ink-300">Instructions</label>
-          <Textarea value={instructions} onChange={(e) => setInstructions(e.target.value)} rows={4}
+          <Textarea
+            value={instructions}
+            onChange={(e) => setInstructions(e.target.value)}
+            rows={4}
             placeholder="Own the web app. Keep components small, test your changes, and report what you shipped."
-            className="mt-1.5" />
+            className="mt-1.5"
+          />
         </div>
 
         <div>
@@ -114,9 +200,11 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
             {store.skills.map((skill) => {
               const active = skills.includes(skill.id);
               return (
-                <button key={skill.id}
-                  onClick={() => setSkills((prev) => active ? prev.filter((s) => s !== skill.id) : [...prev, skill.id])}
-                  className={`px-2.5 h-7 rounded-full text-xs border transition-colors ${active ? "bg-[var(--color-accent)]/15 border-[var(--color-accent)]/40 text-[var(--color-accent-soft)]" : "bg-ink-900 border-ink-700 text-ink-400 hover:text-ink-200"}`}>
+                <button
+                  key={skill.id}
+                  onClick={() => setSkills((prev) => (active ? prev.filter((s) => s !== skill.id) : [...prev, skill.id]))}
+                  className={`px-2.5 h-7 rounded-full text-xs border transition-colors ${active ? "bg-[var(--color-accent)]/15 border-[var(--color-accent)]/40 text-[var(--color-accent-soft)]" : "bg-ink-900 border-ink-700 text-ink-400 hover:text-ink-200"}`}
+                >
                   {skill.name}
                 </button>
               );
@@ -125,7 +213,9 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
         </div>
 
         <div className="flex justify-end gap-2 pt-2">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
           <Button variant="primary" onClick={() => void create()} disabled={!name.trim() || creating}>
             {creating ? "Creating…" : "Create teammate"}
           </Button>

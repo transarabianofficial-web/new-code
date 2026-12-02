@@ -1,6 +1,7 @@
-import type { ProviderAccount, ProviderId } from "@opencrew/contracts";
-import { PROVIDERS } from "@opencrew/contracts";
+import type { ModelOption, ProviderAccount, ProviderId } from "@opencrew/contracts";
+import { modelsForProvider as builtinModelsForProvider, PROVIDERS } from "@opencrew/contracts";
 import { adapterFor } from "./providers";
+import { listGeminiModels } from "./providers/gemini";
 import { listOpenCodeModels, openCodeLoggedIn } from "./providers/opencode";
 import { listOpenAiModels } from "./providers/openai-http";
 import type { Store } from "./store";
@@ -88,32 +89,66 @@ export class AccountPool {
 export async function providerStatuses(): Promise<
   { provider: ProviderId; installed: boolean; version?: string; binaryPath?: string; detail?: string }[]
 > {
-  const out = [];
-  for (const descriptor of PROVIDERS) {
-    if (descriptor.transport === "openai-http") {
+  return Promise.all(
+    PROVIDERS.map(async (descriptor) => {
+      if (descriptor.transport === "openai-http") {
+        const adapter = adapterFor(descriptor.id);
+        const status = await adapter.detect().catch(() => ({ installed: false }));
+        return { provider: descriptor.id, ...status };
+      }
+      if (descriptor.transport === "acp") {
+        return { provider: descriptor.id, installed: true, detail: "Configure a command per agent" };
+      }
       const adapter = adapterFor(descriptor.id);
       const status = await adapter.detect().catch(() => ({ installed: false }));
-      out.push({ provider: descriptor.id, ...status });
-      continue;
-    }
-    if (descriptor.transport === "acp") {
-      out.push({ provider: descriptor.id, installed: true, detail: "Configure a command per agent" });
-      continue;
-    }
-    const adapter = adapterFor(descriptor.id);
-    const status = await adapter.detect().catch(() => ({ installed: false }));
-    out.push({ provider: descriptor.id, ...status });
-  }
-  return out;
+      return { provider: descriptor.id, ...status };
+    }),
+  );
 }
 
-export async function modelsForProvider(provider: ProviderId): Promise<{ id: string; name: string; free?: boolean }[]> {
+export async function modelsForProvider(
+  provider: ProviderId,
+): Promise<{ id: string; name: string; free?: boolean; openSource?: boolean; description?: string }[]> {
   if (provider === "opencode") return listOpenCodeModels();
-  if (provider === "ollama") return listOpenAiModels(process.env.OLLAMA_URL ?? "http://127.0.0.1:11434/v1");
-  if (provider === "lmstudio") return listOpenAiModels(process.env.LMSTUDIO_URL ?? "http://127.0.0.1:1234/v1");
+  if (provider === "gemini") return listGeminiModels();
+
+  const builtins: ModelOption[] = [...builtinModelsForProvider(provider)];
+  const mergeWithBuiltins = (live: { id: string; name: string }[]) => {
+    const seen = new Set(builtins.map((m) => m.id.toLowerCase()));
+    const merged: { id: string; name: string; free?: boolean; openSource?: boolean; description?: string }[] = builtins.map((m) => ({
+      id: m.id,
+      name: m.name,
+      free: m.free,
+      openSource: m.openSource,
+      description: m.description,
+    }));
+    for (const m of live) {
+      if (seen.has(m.id.toLowerCase())) continue;
+      seen.add(m.id.toLowerCase());
+      merged.unshift({
+        id: m.id,
+        name: m.name,
+        free: provider === "ollama" || provider === "lmstudio" || m.id.endsWith(":free"),
+        openSource: provider === "ollama" || provider === "lmstudio" || /deepseek|qwen|llama|gemma|mistral|nemotron|gpt-oss/i.test(m.id),
+      });
+    }
+    return merged;
+  };
+
+  if (provider === "ollama") return mergeWithBuiltins(await listOpenAiModels(process.env.OLLAMA_URL ?? "http://127.0.0.1:11434/v1"));
+  if (provider === "lmstudio") return mergeWithBuiltins(await listOpenAiModels(process.env.LMSTUDIO_URL ?? "http://127.0.0.1:1234/v1"));
+  if (provider === "openrouter") {
+    const live = await listOpenAiModels("https://openrouter.ai/api/v1", process.env.OPENROUTER_API_KEY);
+    return mergeWithBuiltins(live.filter((m) => m.id.endsWith(":free")).slice(0, 30));
+  }
   if (provider === "openai-compatible") {
     return listOpenAiModels(process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1", process.env.OPENAI_API_KEY);
   }
-  const { modelsForProvider: builtin } = await import("@opencrew/contracts");
-  return builtin(provider).map((m) => ({ id: m.id, name: m.name, free: m.free }));
+  return builtins.map((m) => ({
+    id: m.id,
+    name: m.name,
+    free: m.free,
+    openSource: m.openSource,
+    description: m.description,
+  }));
 }

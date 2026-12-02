@@ -241,6 +241,6 @@ test("CDP runtime drives headless Chromium end-to-end", async () => {
     offFrame();
     await runtime.stop();
     srv.close();
-    await rm(profileDir, { recursive: true, force: true });
+    await rm(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => undefined);
   }
 });

@@ -88,6 +88,7 @@ const initial: State = {
 type Action =
   | { type: "connection"; connected: boolean }
   | { type: "snapshot"; snapshot: Snapshot }
+  | { type: "settings.patch"; patch: Partial<AppSettings> }
   | { type: "event"; event: ServerEvent }
   | { type: "toast.add"; level: string; text: string }
   | { type: "toast.dismiss"; id: string };
@@ -131,6 +132,8 @@ function reducer(state: State, action: Action): State {
       };
     case "toast.dismiss":
       return { ...state, toasts: state.toasts.filter((t) => t.id !== action.id) };
+    case "settings.patch":
+      return { ...state, settings: { ...DEFAULT_SETTINGS, ...state.settings, ...action.patch } };
     case "event": {
       const event = action.event;
       switch (event.type) {
@@ -369,6 +372,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const request = useCallback(function request<T>(request: ClientRequest): Promise<T> {
+    if (request.type === "settings.update") {
+      dispatch({ type: "settings.patch", patch: request.patch });
+    }
     return new Promise<T>((resolve, reject) => {
       const ws = wsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN) {

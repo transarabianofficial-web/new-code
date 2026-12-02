@@ -82,20 +82,57 @@ export function Modal({ open, onClose, title, children, width = "max-w-lg" }: {
   );
 }
 
-export function Toggle({ checked, onChange, label, description }: {
-  checked: boolean; onChange: (value: boolean) => void; label: string; description?: string;
+export function Toggle({
+  checked,
+  onChange,
+  label,
+  description,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  label: string;
+  description?: string;
+  disabled?: boolean;
 }) {
+  const toggle = () => {
+    if (!disabled) onChange(!checked);
+  };
   return (
-    <label className="flex items-start justify-between gap-4 py-2.5 cursor-pointer">
-      <span>
+    <div
+      onClick={toggle}
+      className={cx(
+        "flex items-start justify-between gap-4 py-2.5 select-none",
+        disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer",
+      )}
+    >
+      <div className="min-w-0 flex-1">
         <span className="block text-sm text-ink-100">{label}</span>
         {description && <span className="block text-xs text-ink-400 mt-0.5 leading-relaxed">{description}</span>}
-      </span>
-      <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}
-        className={cx("relative h-5 w-9 rounded-full transition-colors shrink-0 mt-0.5", checked ? "bg-[var(--color-accent)]" : "bg-ink-600")}>
-        <span className={cx("absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform", checked ? "translate-x-[18px]" : "translate-x-0.5")} />
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        disabled={disabled}
+        onClick={(e) => {
+          e.stopPropagation();
+          toggle();
+        }}
+        className={cx(
+          "relative inline-flex items-center text-left h-5 w-9 rounded-full transition-colors shrink-0 mt-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]",
+          checked ? "bg-[var(--color-accent)]" : "bg-ink-700 border border-ink-600",
+        )}
+      >
+        <span
+          className={cx(
+            "pointer-events-none block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-150",
+            checked ? "translate-x-[18px]" : "translate-x-[3px]",
+          )}
+        />
       </button>
-    </label>
+    </div>
   );
 }
 

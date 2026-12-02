@@ -15,12 +15,31 @@ export class CodexAdapter implements ProviderAdapter {
   async detect(signal?: AbortSignal) {
     const path = await findBinary("codex", signal);
     if (!path) return { installed: false, detail: "codex not found. Install: npm install -g @openai/codex" };
-    return { installed: true, path };
+    const result = await spawnLines({
+      command: path,
+      args: ["--version"],
+      cwd: process.cwd(),
+      env: { ...process.env, NO_COLOR: "1" },
+      signal: signal ?? new AbortController().signal,
+      onLine: () => undefined,
+      onStderr: () => undefined,
+    }).catch(() => null);
+    const versionText = result ? `${result.stdout}\n${result.stderr}`.trim() : "";
+    const version = versionText.match(/(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)/)?.[1] ?? (versionText.split(/\r?\n/)[0]?.slice(0, 40) || undefined);
+    return { installed: true, version, path };
   }
 
   async run(ctx: RunContext): Promise<RunResult> {
     const args = ["exec", "--json", "--skip-git-repo-check"];
-    if (ctx.agent.model) args.push("--model", ctx.agent.model);
+    let model = ctx.agent.model;
+    if (model.startsWith("ollama/")) {
+      model = model.slice("ollama/".length);
+      args.push("--oss", "--local-provider", "ollama");
+    } else if (model.startsWith("lmstudio/")) {
+      model = model.slice("lmstudio/".length);
+      args.push("--oss", "--local-provider", "lmstudio");
+    }
+    if (model) args.push("--model", model);
     if (ctx.agent.autoApprove) args.push("--dangerously-bypass-approvals-and-sandbox");
     if (ctx.sessionId) args.push("resume", ctx.sessionId);
     args.push(...codexMcpArgs(ctx.mcpServers));

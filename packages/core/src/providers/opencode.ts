@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ModelOption, ProviderId } from "@opencrew/contracts";
-import { OPENCODE_FREE_MODELS } from "@opencrew/contracts";
+import { OPENCODE_FREE_MODELS, isFreeOpencodeModelName } from "@opencrew/contracts";
 import { dataPaths } from "../paths";
 import { safeJsonParse } from "../util";
 import { spawnLines } from "./spawn";
@@ -209,6 +209,43 @@ export function buildOpenCodeConfig(
     autoupdate: false,
     instructions: [ctx.instructionFile],
   };
+
+  // Wire local & free open-source providers directly into opencode.json so OpenCode CLI
+  // can drive Ollama, LM Studio, and OpenRouter :free models with zero extra setup.
+  const providerConfig: Record<string, unknown> = {};
+  const modelId = ctx.agent.model ?? "";
+  if (modelId.startsWith("ollama/")) {
+    const bare = modelId.slice("ollama/".length);
+    providerConfig.ollama = {
+      npm: "@ai-sdk/openai-compatible",
+      name: "Ollama (Local OSS)",
+      options: { baseURL: ctx.env.OLLAMA_URL ?? "http://127.0.0.1:11434/v1" },
+      models: { [bare]: { name: bare } },
+    };
+  }
+  if (modelId.startsWith("lmstudio/")) {
+    const bare = modelId.slice("lmstudio/".length);
+    providerConfig.lmstudio = {
+      npm: "@ai-sdk/openai-compatible",
+      name: "LM Studio (Local OSS)",
+      options: { baseURL: ctx.env.LMSTUDIO_URL ?? "http://127.0.0.1:1234/v1" },
+      models: { [bare]: { name: bare } },
+    };
+  }
+  if (modelId.startsWith("openrouter/") || ctx.env.OPENROUTER_API_KEY) {
+    const bare = modelId.startsWith("openrouter/") ? modelId.slice("openrouter/".length) : "deepseek/deepseek-r1:free";
+    providerConfig.openrouter = {
+      npm: "@ai-sdk/openai-compatible",
+      name: "OpenRouter",
+      options: {
+        baseURL: "https://openrouter.ai/api/v1",
+        ...(ctx.env.OPENROUTER_API_KEY ? { apiKey: ctx.env.OPENROUTER_API_KEY } : {}),
+      },
+      models: { [bare]: { name: bare } },
+    };
+  }
+  if (Object.keys(providerConfig).length > 0) config.provider = providerConfig;
+
   const attached = mcpServers.filter((server) => server.enabled && ctx.agent.mcpServers.includes(server.id));
   if (attached.length > 0) {
     const mcp: Record<string, unknown> = {};
@@ -371,10 +408,14 @@ function diffOf(metadata: unknown): { added: number; removed: number } | undefin
   return { added, removed };
 }
 
+const openCodeModelsCache = new Map<string, { at: number; models: ModelOption[] }>();
+
 export async function listOpenCodeModels(signal?: AbortSignal): Promise<ModelOption[]> {
   const binary = await findBinary("opencode", signal);
   const free = [...OPENCODE_FREE_MODELS];
   if (!binary) return free;
+  const cached = openCodeModelsCache.get(binary);
+  if (cached && Date.now() - cached.at < 60_000) return cached.models;
   const result = await spawnLines({
     command: binary,
     args: ["models"],
@@ -385,19 +426,30 @@ export async function listOpenCodeModels(signal?: AbortSignal): Promise<ModelOpt
     onStderr: () => undefined,
   });
   const seen = new Set(free.map((m) => m.id.toLowerCase()));
+  const discovered: ModelOption[] = [];
   for (const line of result.stdout.split(/\r?\n/)) {
     const id = line.trim();
     if (!id || !id.includes("/") || seen.has(id.toLowerCase())) continue;
     seen.add(id.toLowerCase());
     const name = id.split("/").pop() ?? id;
-    free.push({
+    const isFree = isFreeOpencodeModelName(id) || isFreeOpencodeModelName(name);
+    const openSource = /deepseek|glm|mimo|nemotron|qwen|llama|gemma|mistral|ollama|flint|hy4|gpt-oss/i.test(id);
+    discovered.push({
       provider: "opencode",
       id,
       name: name.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-      free: /free$/i.test(name) || id === "opencode/big-pickle",
+      free: isFree,
+      openSource,
     });
   }
-  return free;
+  const merged = [
+    ...free.filter((m) => m.id.startsWith("opencode/")),
+    ...discovered.filter((m) => m.free),
+    ...free.filter((m) => !m.id.startsWith("opencode/")),
+    ...discovered.filter((m) => !m.free),
+  ];
+  openCodeModelsCache.set(binary, { at: Date.now(), models: merged });
+  return merged;
 }
 
 export function openCodeAuthPath(): string {

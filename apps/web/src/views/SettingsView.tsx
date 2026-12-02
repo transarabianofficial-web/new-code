@@ -27,7 +27,7 @@ import {
   X,
 } from "lucide-react";
 import type { AppSettings, ProviderId } from "@opencrew/contracts";
-import { PROVIDERS } from "@opencrew/contracts";
+import { BUILTIN_MODELS, PROVIDERS } from "@opencrew/contracts";
 import { Badge, Button, Card, Input, SectionTitle, Select, Toggle } from "../components/ui";
 import { useStore } from "../lib/store";
 import { cx } from "../lib/format";
@@ -467,7 +467,7 @@ function ProvidersTab() {
         </div>
       </Card>
 
-      <Card className="px-4 py-2">
+      <Card className="p-4">
         <SectionTitle>Account pool</SectionTitle>
         <div className="py-2.5">
           <label className="text-sm text-ink-100">Pool strategy</label>
@@ -491,7 +491,121 @@ function ProvidersTab() {
           />
         </div>
       </Card>
+
+      <FreeModelsDirectory />
     </div>
+  );
+}
+
+function FreeModelsDirectory() {
+  const store = useStore();
+  const [selectedProvider, setSelectedProvider] = useState<ProviderId | "all">("all");
+  const [liveOpencode, setLiveOpencode] = useState<{ id: string; name: string; free?: boolean; openSource?: boolean; description?: string }[]>([]);
+
+  const { request } = store;
+  useEffect(() => {
+    let cancelled = false;
+    void request<{ models: { id: string; name: string; free?: boolean; openSource?: boolean; description?: string }[] }>({
+      type: "models.list",
+      provider: "opencode",
+    })
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.models)) setLiveOpencode(res.models);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [request]);
+
+  const combined = useMemo(() => {
+    const base = BUILTIN_MODELS.filter((m) => m.free || m.openSource).map((m) => ({
+      provider: m.provider,
+      id: m.id,
+      name: m.name,
+      free: Boolean(m.free),
+      openSource: Boolean(m.openSource),
+      description: m.description,
+    }));
+    const seen = new Set(base.map((m) => `${m.provider}:${m.id.toLowerCase()}`));
+    for (const m of liveOpencode) {
+      if (!m.free && !m.openSource) continue;
+      const key = `opencode:${m.id.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      base.unshift({
+        provider: "opencode",
+        id: m.id,
+        name: m.name,
+        free: Boolean(m.free),
+        openSource: Boolean(m.openSource),
+        description: m.description,
+      });
+    }
+    return selectedProvider === "all" ? base : base.filter((m) => m.provider === selectedProvider);
+  }, [liveOpencode, selectedProvider]);
+
+  const spawnWithModel = async (prov: ProviderId, modelId: string, modelName: string) => {
+    const cleanName = modelName.replace(/\s*\([^)]*\)/g, "").split("·").pop()?.trim().slice(0, 18) || "OSS Agent";
+    const created = await store.request<{ id: string }>({
+      type: "agent.create",
+      input: {
+        name: cleanName,
+        role: "Open-source teammate",
+        provider: prov,
+        model: modelId,
+      },
+    });
+    if (created?.id) {
+      store.pushToast("success", `Created agent ${cleanName} on ${prov}/${modelId}`);
+      const conv = store.conversations.find((c) => c.kind === "dm" && c.agentIds[0] === created.id);
+      if (conv) {
+        store.setActiveConversationId(conv.id);
+        store.setView({ kind: "chat", conversationId: conv.id });
+      }
+    }
+  };
+
+  return (
+    <Card className="p-4 space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <SectionTitle>Free &amp; Open-Source Models ({combined.length})</SectionTitle>
+          <p className="text-xs text-ink-400 -mt-2">
+            Zero-cost &amp; open-weight models integrated into OpenCode, Gemini, Claude, Codex (--oss), Qwen Code, OpenRouter &amp; Ollama.
+          </p>
+        </div>
+        <Select
+          value={selectedProvider}
+          onChange={(e) => setSelectedProvider(e.target.value as ProviderId | "all")}
+          className="w-44 h-8 text-xs"
+        >
+          <option value="all">All CLIs &amp; runtimes</option>
+          {(["opencode", "openrouter", "ollama", "gemini", "claude", "codex", "qwen", "lmstudio"] as ProviderId[]).map((pid) => (
+            <option key={pid} value={pid}>
+              {PROVIDERS.find((p) => p.id === pid)?.name ?? pid}
+            </option>
+          ))}
+        </Select>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-80 overflow-y-auto pr-1">
+        {combined.map((m) => (
+          <div key={`${m.provider}-${m.id}`} className="rounded-lg border border-ink-800 bg-ink-900/90 px-3 py-2 flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-medium text-ink-100 truncate">{m.name}</span>
+                {m.free && <Badge tone="green">free</Badge>}
+                {m.openSource && <Badge tone="blue">OSS</Badge>}
+              </div>
+              <div className="text-[11px] text-ink-500 font-mono truncate">{m.provider} · {m.id}</div>
+            </div>
+            <Button size="sm" variant="soft" onClick={() => void spawnWithModel(m.provider, m.id, m.name)}>
+              Use
+            </Button>
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }
 
@@ -504,16 +618,23 @@ function SkillsAndMcpTab() {
         <p className="text-xs text-ink-400 mt-1">Shared skills and Model Context Protocol servers with per-agent isolation.</p>
       </div>
 
-      <Card className="p-4 space-y-2">
-        <SectionTitle>MCP Servers ({store.mcpServers.length})</SectionTitle>
+      <Card className="px-4 py-2 divide-y divide-ink-800/60">
+        <div className="py-2">
+          <SectionTitle>MCP Servers ({store.mcpServers.length})</SectionTitle>
+        </div>
         {store.mcpServers.map((srv) => (
-          <div key={srv.id} className="flex items-center justify-between py-2 border-t border-ink-800/60 text-xs">
-            <div>
-              <div className="font-medium text-ink-100">{srv.name}</div>
-              <div className="text-ink-400 font-mono text-[11px]">{srv.transport} · {srv.command ?? srv.url}</div>
-            </div>
-            <Badge tone={srv.enabled ? "green" : "neutral"}>{srv.enabled ? "enabled" : "disabled"}</Badge>
-          </div>
+          <Toggle
+            key={srv.id}
+            label={srv.name}
+            description={`${srv.transport} · ${srv.command ?? srv.url ?? ""}`}
+            checked={srv.enabled}
+            onChange={(enabled) =>
+              void store.request({
+                type: "mcp.upsert",
+                server: { ...srv, enabled },
+              })
+            }
+          />
         ))}
       </Card>
 
@@ -591,10 +712,12 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
 }
 
 const CLI_CARDS: { provider: ProviderId; name: string; pkg: string; blurb: string }[] = [
-  { provider: "opencode", name: "OpenCode", pkg: "opencode-ai", blurb: "Free models, no account needed" },
-  { provider: "gemini", name: "Gemini CLI", pkg: "@google/gemini-cli", blurb: "Google's open-source terminal agent" },
-  { provider: "claude", name: "Claude Code", pkg: "@anthropic-ai/claude-code", blurb: "Anthropic's coding agent" },
-  { provider: "codex", name: "Codex CLI", pkg: "@openai/codex", blurb: "OpenAI's coding agent" },
+  { provider: "opencode", name: "OpenCode", pkg: "opencode-ai", blurb: "15+ free & OSS models, no account needed" },
+  { provider: "gemini", name: "Gemini CLI", pkg: "@google/gemini-cli", blurb: "Gemini + local open-weight Gemma routing" },
+  { provider: "claude", name: "Claude Code", pkg: "@anthropic-ai/claude-code", blurb: "Anthropic CLI + Ollama/OpenRouter OSS bridge" },
+  { provider: "codex", name: "Codex CLI", pkg: "@openai/codex", blurb: "OpenAI CLI + --oss local Ollama/LM Studio" },
+  { provider: "qwen", name: "Qwen Code", pkg: "@qwen-code/qwen-code", blurb: "Apache-2.0 CLI with free Qwen3 Coder OAuth" },
+  { provider: "grok", name: "Grok CLI", pkg: "@vibe-kit/grok-cli", blurb: "xAI Grok terminal coding agent" },
 ];
 
 function CliInstaller() {

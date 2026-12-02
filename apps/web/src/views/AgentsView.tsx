@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Bot, FolderOpen, MessageSquare, Play, Plus, Square, Trash2, Zap } from "lucide-react";
-import type { Agent } from "@opencrew/contracts";
-import { Avatar, Badge, Button, Card, EmptyState, StatusDot } from "../components/ui";
+import type { Agent, ProviderId } from "@opencrew/contracts";
+import { PROVIDERS, defaultModelForProvider, modelsForProvider } from "@opencrew/contracts";
+import { Avatar, Badge, Button, Card, EmptyState, Select, StatusDot, Toggle } from "../components/ui";
 import { useAgentTasks, useStore } from "../lib/store";
 import { cx, timeAgo } from "../lib/format";
 
@@ -53,8 +54,37 @@ function AgentDetail({ agent }: { agent: Agent }) {
   const tasks = useAgentTasks(agent.id);
   const [instructions, setInstructions] = useState(agent.instructions);
   const [role, setRole] = useState(agent.role);
+  const [liveModels, setLiveModels] = useState<{ id: string; name: string; free?: boolean; openSource?: boolean }[]>([]);
   const [saving, setSaving] = useState(false);
   const dirty = instructions !== agent.instructions || role !== agent.role;
+
+  useEffect(() => {
+    setInstructions(agent.instructions);
+    setRole(agent.role);
+  }, [agent.id, agent.instructions, agent.role]);
+
+  const { request } = store;
+  useEffect(() => {
+    let cancelled = false;
+    void request<{ models: { id: string; name: string; free?: boolean; openSource?: boolean }[] }>({
+      type: "models.list",
+      provider: agent.provider,
+    })
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.models)) setLiveModels(res.models);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveModels([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [agent.provider, request]);
+
+  const modelChoices =
+    liveModels.length > 0
+      ? liveModels
+      : modelsForProvider(agent.provider).map((m) => ({ id: m.id, name: m.name, free: m.free, openSource: m.openSource }));
 
   const save = async () => {
     setSaving(true);
@@ -100,6 +130,48 @@ function AgentDetail({ agent }: { agent: Agent }) {
       </div>
 
       <Card className="p-5 space-y-4">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="text-xs font-medium text-ink-300">Provider CLI / runtime</label>
+            <Select
+              value={agent.provider}
+              onChange={(e) => {
+                const next = e.target.value as ProviderId;
+                void store.request({
+                  type: "agent.update",
+                  id: agent.id,
+                  patch: { provider: next, model: defaultModelForProvider(next) },
+                });
+              }}
+              className="mt-1.5 w-full"
+            >
+              {PROVIDERS.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <label className="text-xs font-medium text-ink-300">Model</label>
+            <Select
+              value={agent.model}
+              onChange={(e) => void store.request({ type: "agent.update", id: agent.id, patch: { model: e.target.value } })}
+              className="mt-1.5 w-full"
+            >
+              {!modelChoices.some((m) => m.id === agent.model) && <option value={agent.model}>{agent.model}</option>}
+              {modelChoices.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}{m.free ? " · free" : ""}{m.openSource ? " · OSS" : ""}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </div>
+        <Toggle
+          label="Auto-approve tool calls"
+          description="Let this agent run commands and edit workspace files without waiting for approval."
+          checked={agent.autoApprove}
+          onChange={(v) => void store.request({ type: "agent.update", id: agent.id, patch: { autoApprove: v } })}
+        />
         <div>
           <label className="text-xs font-medium text-ink-300">Role</label>
           <input value={role} onChange={(e) => setRole(e.target.value)}

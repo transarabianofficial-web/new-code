@@ -12,13 +12,35 @@ export class ClaudeAdapter implements ProviderAdapter {
   async detect(signal?: AbortSignal) {
     const path = await findBinary("claude", signal);
     if (!path) return { installed: false, detail: "claude not found. Install: npm install -g @anthropic-ai/claude-code" };
-    return { installed: true, path };
+    const result = await spawnLines({
+      command: path,
+      args: ["--version"],
+      cwd: process.cwd(),
+      env: { ...process.env, NO_COLOR: "1" },
+      signal: signal ?? new AbortController().signal,
+      onLine: () => undefined,
+      onStderr: () => undefined,
+    }).catch(() => null);
+    const versionText = result ? `${result.stdout}\n${result.stderr}`.trim() : "";
+    const version = versionText.match(/(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)/)?.[1] ?? (versionText.split(/\r?\n/)[0]?.slice(0, 40) || undefined);
+    return { installed: true, version, path };
   }
 
   async run(ctx: RunContext): Promise<RunResult> {
     const runAttempt = async (resumeId?: string): Promise<RunResult> => {
       const args = ["-p", "--output-format", "stream-json", "--verbose"];
-      if (ctx.agent.model) args.push("--model", ctx.agent.model);
+      let model = ctx.agent.model;
+      const extraEnv: Record<string, string> = {};
+      if (model.startsWith("ollama/")) {
+        model = model.slice("ollama/".length);
+        extraEnv.ANTHROPIC_BASE_URL = (ctx.env.OLLAMA_URL ?? "http://127.0.0.1:11434").replace(/\/v1\/?$/, "");
+        extraEnv.ANTHROPIC_AUTH_TOKEN = "ollama";
+      } else if (model.startsWith("openrouter/")) {
+        model = model.slice("openrouter/".length);
+        extraEnv.ANTHROPIC_BASE_URL = "https://openrouter.ai/api";
+        if (ctx.env.OPENROUTER_API_KEY) extraEnv.ANTHROPIC_AUTH_TOKEN = ctx.env.OPENROUTER_API_KEY;
+      }
+      if (model) args.push("--model", model);
       if (resumeId) args.push("--resume", resumeId);
       if (ctx.agent.autoApprove) args.push("--dangerously-skip-permissions");
       if (ctx.mcpServers.length > 0) {
@@ -64,7 +86,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         command: "claude",
         args,
         cwd: ctx.cwd,
-        env: { ...ctx.env, NO_COLOR: "1" },
+        env: { ...ctx.env, ...extraEnv, NO_COLOR: "1" },
         stdin: ctx.prompt,
         signal: ctx.signal,
         onLine: (line) => { ctx.onLog(line); parseClaudeLine(line, emit); },

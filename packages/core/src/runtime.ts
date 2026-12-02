@@ -554,9 +554,21 @@ export class AgentRuntime {
       if (agent.provider === "gemini") env.GOOGLE_API_KEY = account.apiKey;
       if (agent.provider === "openai-compatible") env.OPENAI_API_KEY = account.apiKey;
     }
+    if (agent.model.startsWith("openrouter/")) {
+      const orAccount = this.#accounts.select("openrouter") ?? this.store.accounts.find((a) => a.provider === "openrouter" && a.apiKey);
+      if (orAccount?.apiKey && !orAccount.apiKey.startsWith("••••")) {
+        env.OPENROUTER_API_KEY = orAccount.apiKey;
+      }
+    }
 
     // Fail fast with an install hint instead of a cryptic spawn error.
-    if (agent.provider !== "openai-compatible" && agent.provider !== "ollama" && agent.provider !== "lmstudio" && agent.provider !== "acp") {
+    if (
+      agent.provider !== "openai-compatible" &&
+      agent.provider !== "openrouter" &&
+      agent.provider !== "ollama" &&
+      agent.provider !== "lmstudio" &&
+      agent.provider !== "acp"
+    ) {
       const detection = await adapter.detect().catch(() => ({ installed: false, detail: "" }));
       if (!detection.installed) {
         const descriptor = providerDescriptor(agent.provider);

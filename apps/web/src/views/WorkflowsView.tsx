@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, Clock, GitBranch, Play, Plus, ShieldCheck, Trash2, X, Zap } from "lucide-react";
 import type { Workflow, WorkflowStep } from "@opencrew/contracts";
-import { Badge, Button, Card, Input, Modal, Textarea } from "../components/ui";
+import { Badge, Button, Card, Input, Modal, Textarea, Toggle } from "../components/ui";
 import { useStore } from "../lib/store";
 import { cx, timeAgo } from "../lib/format";
 
@@ -310,18 +310,18 @@ export function WorkflowsView() {
                         <p className="text-xs text-ink-400 mt-0.5">{wf.description}</p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Button size="sm" variant="primary" onClick={() => void store.request({ type: "workflow.run", id: wf.id })}>
-                        <Play size={12} /> Run now
-                      </Button>
-                      <Button size="sm" variant="secondary" onClick={() => openWorkflow(wf.id)}>Open canvas</Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => void store.request({ type: "workflow.update", id: wf.id, patch: { enabled: !wf.enabled } })}
-                      >
-                        {wf.enabled ? "Pause" : "Enable"}
-                      </Button>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Button size="sm" variant="primary" onClick={() => void store.request({ type: "workflow.run", id: wf.id })}>
+                          <Play size={12} /> Run now
+                        </Button>
+                        <Button size="sm" variant="secondary" onClick={() => openWorkflow(wf.id)}>Open canvas</Button>
+                      </div>
+                      <Toggle
+                        label={wf.enabled ? "Enabled" : "Paused"}
+                        checked={wf.enabled}
+                        onChange={(v) => void store.request({ type: "workflow.update", id: wf.id, patch: { enabled: v } })}
+                      />
                     </div>
                   </Card>
                 ))}
