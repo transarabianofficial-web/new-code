@@ -1,0 +1,111 @@
+import type { Skill, McpServer } from "@opencrew/contracts";
+
+/**
+ * Built-in skills. The REA skill is adapted from morluto/rea's "reverse engineer anything"
+ * workflow: inspect the target, gather evidence, then build an equivalent in the workspace.
+ */
+export const BUILTIN_SKILLS: Skill[] = [
+  {
+    id: "skill_rea_reverse_engineer",
+    name: "Reverse Engineer Anything (REA)",
+    description:
+      "Inspect an app, website, Electron bundle or binary with REA, understand how a feature works, then build an equivalent in this workspace.",
+    targets: ["agents", "claude", "gemini"],
+    builtin: true,
+    instructions: `You have the REA reverse-engineering toolchain available as an MCP server (rea) and a CLI.
+
+Use this loop:
+1. OBSERVE: identify the target (URL, app bundle, ASAR, binary, .NET assembly). For websites use the browser tools; for apps use REA's analyze-javascript-application; for native binaries use REA's Hopper/Ghidra/IDA bridge.
+2. EVIDENCE: every claim must carry evidence (module path, function name, string, request/response, screenshot). Record limitations.
+3. EXPLAIN: write a short technical brief of how the feature works, including data flow, storage, network calls, and UI states.
+4. BUILD: implement an equivalent in the current workspace. Keep it idiomatic to this repo. Do not copy proprietary assets.
+5. VERIFY: run the app/tests and show the result.
+
+CLI examples:
+- npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
+- rea analyze-web-bundle <url> --json
+- rea inspect-process <pid> --json
+
+Never paste secrets into a REA report. Redact tokens and personal data.`,
+  },
+  {
+    id: "skill_code_review",
+    name: "Code Review",
+    description: "Review the current diff for bugs, security issues and missing tests.",
+    targets: ["agents", "claude", "gemini"],
+    builtin: true,
+    instructions: `Review the working diff like a staff engineer.
+- Look for correctness bugs, race conditions, security holes, and data loss.
+- Check that tests cover the changed behavior.
+- Report findings ordered by severity with file:line references.
+- Do not change code unless asked; propose fixes instead.`,
+  },
+  {
+    id: "skill_write_tests",
+    name: "Write Tests",
+    description: "Add focused tests for the changed behavior.",
+    targets: ["agents", "claude", "gemini"],
+    builtin: true,
+    instructions: `Write tests for the behavior that changed.
+- Prefer integration tests over mocks.
+- Cover the happy path, one failure path, and the edge case you are least sure about.
+- Run the tests and report the actual output.`,
+  },
+  {
+    id: "skill_frontend",
+    name: "Frontend Builder",
+    description: "Build polished, responsive UI with accessible components.",
+    targets: ["agents", "claude", "gemini"],
+    builtin: true,
+    instructions: `Build the UI in the workspace.
+- Match the existing design tokens and component library.
+- Responsive from 360px to 1440px.
+- Keyboard accessible, visible focus, semantic HTML.
+- Verify with a screenshot or a build before reporting done.`,
+  },
+  {
+    id: "skill_research",
+    name: "Research Brief",
+    description: "Research a topic on the web and write a sourced brief.",
+    targets: ["agents", "claude", "gemini"],
+    builtin: true,
+    instructions: `Research the question using web search/fetch tools.
+- Prefer primary sources and recent material.
+- Write a concise brief with a source list.
+- Separate confirmed facts from inference. Mark anything you could not confirm.`,
+  },
+  {
+    id: "skill_git_pr",
+    name: "Branch and PR",
+    description: "Create a branch, commit the work, and open a pull request.",
+    targets: ["agents", "claude", "gemini"],
+    builtin: true,
+    instructions: `Ship the current change.
+- Create a feature branch from the current base.
+- Commit with a clear message.
+- Push and open a PR that explains what changed, why, and how it was tested.`,
+  },
+  {
+    id: "skill_mcp_builder",
+    name: "MCP Server Builder",
+    description: "Design and implement a Model Context Protocol server.",
+    targets: ["agents", "claude", "gemini"],
+    builtin: true,
+    instructions: `Build an MCP server for the requested integration.
+- Expose tools with precise JSON schemas and clear descriptions.
+- Validate inputs at the boundary and return structured errors.
+- Include a README with install and client-config snippets.`,
+  },
+];
+
+export const DEFAULT_REA_MCP: McpServer = {
+  id: "mcp_rea",
+  name: "REA (Reverse Engineer Anything)",
+  transport: "stdio",
+  command: "npx",
+  args: ["-y", "rea-agents@latest", "mcp"],
+  env: {},
+  enabled: false,
+};
+
+export const DEFAULT_MCP_SERVERS: McpServer[] = [DEFAULT_REA_MCP];

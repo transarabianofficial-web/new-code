@@ -1,0 +1,664 @@
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
+import type {
+  Agent,
+  AgentStep,
+  AgentTask,
+  Attachment,
+  Conversation,
+  Message,
+  ProviderId,
+  TurnUsage,
+  WorkspaceFile,
+} from "@opencrew/contracts";
+import { DEFAULT_SETTINGS, providerDescriptor } from "@opencrew/contracts";
+import { EventBus } from "./events";
+import { dataPaths } from "./paths";
+import { adapterFor, AcpAdapter } from "./providers";
+import type { ParsedEvent, RunResult } from "./providers/types";
+import { redactText } from "./redact";
+import { Store } from "./store";
+import { agentAvatar, id, now, pickColor, slugify, truncate } from "./util";
+
+const MAX_CONCURRENT_PER_AGENT = 1;
+const CONTINUATION_PROMPT =
+  "Continue exactly where you stopped. Do not repeat completed work. If the task is fully done, say so explicitly.";
+
+interface ActiveRun {
+  runId: string;
+  agentId: string;
+  conversationId: string;
+  messageId: string;
+  controller: AbortController;
+  taskId?: string;
+  startedAt: number;
+}
+
+/**
+ * AgentRuntime owns the lifecycle of agent turns:
+ *   - materializes each agent's workspace + instruction file
+ *   - queues messages while an agent is busy
+ *   - persists provider session ids so an agent survives restarts/provider switches
+ *   - streams normalized steps to the store and event bus
+ *   - auto-continues long requests, stopping after N no-progress turns or M continuations
+ */
+export class AgentRuntime {
+  readonly bus: EventBus;
+  #active = new Map<string, ActiveRun>();
+  #sessions = new Map<string, string>();
+  #queue: string[] = []; // task ids waiting to run
+  #draining = false;
+
+  constructor(private readonly store: Store) {
+    this.bus = store.bus;
+  }
+
+  async init(): Promise<void> {
+    await this.store.ready;
+    for (const agent of this.store.agents) {
+      await this.ensureWorkspace(agent).catch(() => undefined);
+    }
+    // A previous process may have died mid-turn. Re-queue its work instead of leaving
+    // agents stuck in "working" forever (OpenBot's "hosted server restarts by itself"
+    // fix is the same idea).
+    for (const task of this.store.tasks) {
+      if (task.status === "running" || task.status === "queued") {
+        task.status = "queued";
+        task.startedAt = undefined;
+        this.store.upsertTask(task);
+        if (!this.#queue.includes(task.id)) this.#queue.push(task.id);
+      }
+    }
+    for (const agent of this.store.agents) {
+      if (agent.status === "working" || agent.status === "queued") {
+        agent.status = this.#queue.some((taskId) => this.store.task(taskId)?.agentId === agent.id) ? "queued" : "idle";
+        agent.statusMessage = agent.status === "queued" ? "Resumed after restart" : undefined;
+        this.store.upsertAgent(agent);
+      }
+    }
+    if (this.#queue.length > 0) {
+      this.store.logActivity({ kind: "server.resumed", summary: `Resumed ${this.#queue.length} queued task(s) after restart` });
+      void this.drain();
+    }
+  }
+
+  // ---- workspace ---------------------------------------------------------
+
+  workspaceFor(agent: Agent): string {
+    const root = this.store.settings.workspacesRoot || dataPaths().workspacesRoot;
+    return resolve(agent.workspacePath || join(root, `${slugify(agent.name)}-${agent.id.slice(-6)}`));
+  }
+
+  async ensureWorkspace(agent: Agent): Promise<string> {
+    const workspace = this.workspaceFor(agent);
+    await mkdir(workspace, { recursive: true });
+    const instructionPath = join(workspace, agent.instructionFile);
+    const body = this.buildInstructionFile(agent);
+    if (!existsSync(instructionPath) || (await readFile(instructionPath, "utf8").catch(() => "")) !== body) {
+      await writeFile(instructionPath, body, "utf8");
+    }
+    if (this.store.agent(agent.id) && !this.store.members.some((m) => m.id === `member_${agent.id}`)) {
+      this.store.upsertMember({
+        id: `member_${agent.id}`,
+        name: agent.name,
+        avatar: agent.avatar,
+        role: "member",
+        kind: "agent",
+        online: true,
+      });
+    }
+    if (!agent.workspacePath || agent.workspacePath !== workspace) {
+      agent.workspacePath = workspace;
+      this.store.upsertAgent(agent);
+    }
+    return workspace;
+  }
+
+  buildInstructionFile(agent: Agent): string {
+    const skills = agent.skills
+      .map((skillId) => this.store.skill(skillId))
+      .filter((skill): skill is NonNullable<typeof skill> => Boolean(skill));
+    const lines = [
+      `# ${agent.name}`,
+      "",
+      agent.role ? `Role: ${agent.role}` : "",
+      "",
+      "## Instructions",
+      agent.instructions.trim() || "You are a helpful AI teammate. Do the work and report what you changed.",
+      "",
+      "## Working agreement",
+      "- Work inside this workspace. Keep files organized.",
+      "- Show the commands you run and the files you change.",
+      "- Make small, reversible decisions yourself and tell the user what you chose.",
+      "- Ask the user only when the answer changes the result.",
+      "- When the task is complete, summarize the result and say DONE.",
+      "",
+    ];
+    if (skills.length > 0) {
+      lines.push("## Skills", "");
+      for (const skill of skills) {
+        lines.push(`### ${skill.name}`, "", skill.instructions.trim(), "");
+      }
+    }
+    return lines.filter((line) => line !== undefined).join("\n");
+  }
+
+  async listWorkspace(agentId: string, subPath = ""): Promise<WorkspaceFile[]> {
+    const agent = this.store.agent(agentId);
+    if (!agent) return [];
+    const root = this.workspaceFor(agent);
+    const target = resolve(root, subPath || ".");
+    if (!target.startsWith(root)) return [];
+    const entries = await readdir(target, { withFileTypes: true }).catch(() => []);
+    const files: WorkspaceFile[] = [];
+    for (const entry of entries) {
+      if (entry.name === "node_modules" || entry.name === ".git") continue;
+      const full = join(target, entry.name);
+      const info = await stat(full).catch(() => null);
+      if (!info) continue;
+      files.push({
+        name: entry.name,
+        path: relative(root, full),
+        dir: entry.isDirectory(),
+        size: info.size,
+        modifiedAt: info.mtime.toISOString(),
+      });
+    }
+    return files.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+  }
+
+  async readWorkspaceFile(agentId: string, path: string): Promise<{ content: string; truncated: boolean } | null> {
+    const agent = this.store.agent(agentId);
+    if (!agent) return null;
+    const root = this.workspaceFor(agent);
+    const target = resolve(root, path);
+    if (target !== root && !target.startsWith(root + sep)) return null;
+    try {
+      const info = await stat(target);
+      if (info.isDirectory()) return null;
+      if (info.size > 512_000) {
+        const text = await readFile(target, "utf8");
+        return { content: text.slice(0, 512_000), truncated: true };
+      }
+      return { content: await readFile(target, "utf8"), truncated: false };
+    } catch {
+      return null;
+    }
+  }
+
+  // ---- public operations -------------------------------------------------
+
+  async createAgent(input: Partial<Agent> & { name: string }): Promise<Agent> {
+    const agentId = input.id ?? id("agent");
+    const provider = input.provider ?? this.store.settings.defaultProvider;
+    const model = input.model ?? this.store.settings.defaultModel;
+    const agent: Agent = {
+      id: agentId,
+      name: input.name,
+      role: input.role ?? "AI teammate",
+      avatar: input.avatar ?? agentAvatar(input.name),
+      color: input.color ?? pickColor(input.name),
+      provider,
+      model,
+      reasoningEffort: input.reasoningEffort,
+      instructions: input.instructions ?? "",
+      workspacePath: input.workspacePath ?? "",
+      instructionFile: input.instructionFile ?? instructionFileFor(provider),
+      extraArgs: input.extraArgs ?? [],
+      acpCommand: input.acpCommand,
+      acpArgs: input.acpArgs,
+      env: input.env ?? {},
+      fallback: input.fallback ?? null,
+      skills: input.skills ?? ["skill_code_review"],
+      mcpServers: input.mcpServers ?? [],
+      autoApprove: input.autoApprove ?? true,
+      status: "idle",
+      pinned: input.pinned ?? false,
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    await this.ensureWorkspace(agent);
+    this.store.upsertAgent(agent);
+    this.store.upsertMember({
+      id: `member_${agent.id}`,
+      name: agent.name,
+      avatar: agent.avatar,
+      role: "member",
+      kind: "agent",
+      online: true,
+    });
+    this.ensureDm(agent.id);
+    this.store.logActivity({ kind: "agent.created", agentId: agent.id, summary: `${agent.name} joined the crew` });
+    return agent;
+  }
+
+  ensureDm(agentId: string): Conversation {
+    const existing = this.store.conversations.find((c) => c.kind === "dm" && c.agentIds.length === 1 && c.agentIds[0] === agentId);
+    if (existing) return existing;
+    const agent = this.store.agent(agentId);
+    const conversation: Conversation = {
+      id: id("conv"),
+      kind: "dm",
+      title: agent?.name ?? "Agent",
+      agentIds: [agentId],
+      memberIds: ["me"],
+      pinned: false,
+      archived: false,
+      unread: 0,
+      createdAt: now(),
+      sortIndex: this.store.conversations.length,
+    };
+    return this.store.upsertConversation(conversation);
+  }
+
+  async sendMessage(input: {
+    conversationId: string;
+    text: string;
+    replyTo?: string;
+    attachments?: Attachment[];
+    asUserId?: string;
+  }): Promise<Message> {
+    const conversation = this.store.conversation(input.conversationId);
+    if (!conversation) throw new Error("Conversation not found");
+    const author = this.store.member(input.asUserId ?? "me");
+    const message: Message = {
+      id: id("msg"),
+      conversationId: conversation.id,
+      role: "user",
+      authorId: author?.id ?? "me",
+      authorName: author?.name ?? "You",
+      text: input.text,
+      steps: [],
+      attachments: input.attachments ?? [],
+      replyTo: input.replyTo,
+      queued: false,
+      createdAt: now(),
+      reactions: {},
+    };
+    this.store.upsertMessage(message);
+    this.store.resetUnread(conversation.id);
+
+    for (const agentId of conversation.agentIds) {
+      const agent = this.store.agent(agentId);
+      if (!agent) continue;
+      const busy = this.#active.has(agentId);
+      if (busy) {
+        message.queued = true;
+        this.store.upsertMessage(message);
+      }
+      await this.enqueueTask({
+        agentId,
+        conversationId: conversation.id,
+        title: truncate(input.text, 80) || "New message",
+        prompt: input.text,
+        messageId: message.id,
+      });
+    }
+    return message;
+  }
+
+  async enqueueTask(input: {
+    agentId: string;
+    conversationId: string;
+    title: string;
+    prompt: string;
+    priority?: number;
+    messageId?: string;
+  }): Promise<AgentTask> {
+    const task: AgentTask = {
+      id: id("task"),
+      agentId: input.agentId,
+      conversationId: input.conversationId,
+      title: input.title,
+      prompt: input.prompt,
+      status: "queued",
+      priority: input.priority ?? 0,
+      createdAt: now(),
+      messageId: input.messageId,
+      continuations: 0,
+      noProgressTurns: 0,
+    };
+    this.store.upsertTask(task);
+    this.#queue.push(task.id);
+    const agent = this.store.agent(input.agentId);
+    if (agent && agent.status === "idle") {
+      agent.status = "queued";
+      this.store.upsertAgent(agent);
+    }
+    this.store.logActivity({ kind: "task.queued", agentId: input.agentId, taskId: task.id, conversationId: input.conversationId, summary: `${agent?.name ?? "Agent"} queued: ${task.title}` });
+    void this.drain();
+    return task;
+  }
+
+  async cancelTask(taskId: string): Promise<void> {
+    const task = this.store.task(taskId);
+    if (!task) return;
+    this.#queue = this.#queue.filter((idValue) => idValue !== taskId);
+    if (task.status === "queued") {
+      task.status = "cancelled";
+      task.finishedAt = now();
+      this.store.upsertTask(task);
+    }
+    const active = this.#active.get(task.agentId);
+    if (active?.taskId === taskId) this.stopAgent(task.agentId);
+  }
+
+  stopAgent(agentId: string): void {
+    const active = this.#active.get(agentId);
+    if (!active) return;
+    active.controller.abort();
+    this.#active.delete(agentId);
+    const agent = this.store.agent(agentId);
+    if (agent) {
+      agent.status = "stopped";
+      agent.statusMessage = "Stopped by user";
+      this.store.upsertAgent(agent);
+    }
+    this.bus.emit({ type: "run.finished", agentId, runId: active.runId, conversationId: active.conversationId, status: "stopped" });
+  }
+
+  async keepWorking(messageId: string): Promise<AgentTask | null> {
+    const message = this.store.message(messageId);
+    if (!message) return null;
+    const agentId = message.authorId;
+    const agent = this.store.agent(agentId);
+    if (!agent) return null;
+    return this.enqueueTask({
+      agentId,
+      conversationId: message.conversationId,
+      title: "Keep working",
+      prompt: CONTINUATION_PROMPT,
+      messageId,
+    });
+  }
+
+  // ---- queue drain -------------------------------------------------------
+
+  async drain(): Promise<void> {
+    if (this.#draining) return;
+    this.#draining = true;
+    try {
+      for (;;) {
+        const nextId = this.#queue.find((taskId) => {
+          const task = this.store.task(taskId);
+          return task && task.status === "queued" && !this.#active.has(task.agentId);
+        });
+        if (!nextId) break;
+        this.#queue = this.#queue.filter((value) => value !== nextId);
+        const task = this.store.task(nextId);
+        if (!task) continue;
+        await this.runTask(task).catch(() => undefined);
+      }
+    } finally {
+      this.#draining = false;
+    }
+  }
+
+  async runTask(task: AgentTask): Promise<void> {
+    const agent = this.store.agent(task.agentId);
+    if (!agent) return;
+    if (this.#active.has(agent.id)) return;
+    if ([...this.#active.values()].filter((run) => run.agentId === agent.id).length >= MAX_CONCURRENT_PER_AGENT) return;
+
+    task.status = "running";
+    task.startedAt = now();
+    this.store.upsertTask(task);
+
+    agent.status = "working";
+    agent.statusMessage = task.title;
+    agent.lastActiveAt = now();
+    this.store.upsertAgent(agent);
+
+    const workspace = await this.ensureWorkspace(agent);
+    const runId = id("run");
+    const controller = new AbortController();
+    const conversation = this.store.conversation(task.conversationId) ?? this.ensureDm(agent.id);
+    const reply = this.createAgentMessage(agent, conversation.id, runId);
+    const active: ActiveRun = { runId, agentId: agent.id, conversationId: conversation.id, messageId: reply.id, controller, taskId: task.id, startedAt: Date.now() };
+    this.#active.set(agent.id, active);
+    this.bus.emit({ type: "run.started", agentId: agent.id, runId, conversationId: conversation.id });
+
+    const sessionId = this.#sessions.get(this.sessionKey(agent.id, task.conversationId));
+    const result = await this.executeTurn(agent, task, reply, workspace, sessionId, controller.signal).catch((error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      this.appendStep(reply, { kind: "error", title: "Run failed", detail: message, status: "error", turn: 1 });
+      return { text: `Error: ${message}`, exitCode: 1, stoppedEarly: false } as RunResult;
+    });
+
+    // stopAgent() removes the active run and aborts its controller. If the entry is gone
+    // (or aborted) before we finalize, the turn was stopped by the user, not completed.
+    const activeBeforeFinalize = this.#active.get(agent.id);
+    const wasStopped = !activeBeforeFinalize || activeBeforeFinalize.controller.signal.aborted;
+    this.#active.delete(agent.id);
+
+    reply.text = redactText(result.text || "(no output)");
+    reply.usage = result.usage;
+    reply.stoppedEarly = Boolean(result.stoppedEarly);
+    reply.stopReason = result.stopReason;
+    if (result.sessionId) {
+      this.#sessions.set(this.sessionKey(agent.id, task.conversationId), result.sessionId);
+    }
+    this.store.upsertMessage(reply);
+
+    // exit 127 = provider CLI missing. A non-zero exit with no usable output also fails.
+    const failed = result.exitCode === 127 || (result.exitCode !== 0 && !result.text.trim());
+    task.status = wasStopped ? "cancelled" : failed ? "failed" : "done";
+    task.finishedAt = now();
+    task.resultMessageId = reply.id;
+    if (failed) task.error = result.stopReason ?? `Exit code ${result.exitCode}`;
+    this.store.upsertTask(task);
+
+    const shouldContinue =
+      this.store.settings.autoContinue &&
+      !wasStopped &&
+      !failed &&
+      result.stoppedEarly &&
+      task.continuations < this.store.settings.maxContinuations &&
+      task.noProgressTurns < this.store.settings.noProgressTurnLimit;
+
+    if (shouldContinue) {
+      task.continuations += 1;
+      const madeProgress = result.text.length > 40;
+      task.noProgressTurns = madeProgress ? 0 : task.noProgressTurns + 1;
+      this.store.upsertTask(task);
+      this.store.logActivity({
+        kind: "task.continued",
+        agentId: agent.id,
+        taskId: task.id,
+        summary: `${agent.name} keeps working (${task.continuations}/${this.store.settings.maxContinuations})`,
+      });
+      agent.status = "queued";
+      this.store.upsertAgent(agent);
+      this.#queue.unshift(task.id);
+      task.status = "queued";
+      this.store.upsertTask(task);
+      void this.drain();
+    } else {
+      agent.status = wasStopped ? "stopped" : failed ? "error" : "idle";
+      agent.statusMessage = wasStopped ? "Stopped by user" : failed ? task.error : undefined;
+      agent.updatedAt = now();
+      this.store.upsertAgent(agent);
+    }
+
+    this.bus.emit({
+      type: "run.finished",
+      agentId: agent.id,
+      runId,
+      conversationId: conversation.id,
+      status: wasStopped ? "stopped" : failed ? "error" : "done",
+    });
+  }
+
+  async executeTurn(
+    agent: Agent,
+    task: AgentTask,
+    reply: Message,
+    workspace: string,
+    sessionId: string | undefined,
+    signal: AbortSignal,
+  ): Promise<RunResult> {
+    const adapter = agent.provider === "acp" && agent.acpCommand
+      ? new AcpAdapter({ command: agent.acpCommand, args: agent.acpArgs ?? [], cwd: workspace })
+      : adapterFor(agent.provider, {
+          account: this.store.accounts.find((a) => a.provider === agent.provider),
+          settings: {
+            openAiBaseUrl: process.env.OPENAI_BASE_URL,
+            openAiApiKey: process.env.OPENAI_API_KEY,
+            ollamaUrl: process.env.OLLAMA_URL,
+            lmStudioUrl: process.env.LMSTUDIO_URL,
+          },
+        });
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...agent.env,
+      OPENCREW_AGENT_ID: agent.id,
+      OPENCREW_AGENT_NAME: agent.name,
+      OPENCREW_WORKSPACE: workspace,
+    };
+    const account = this.store.accounts.find((a) => a.provider === agent.provider && a.apiKey);
+    if (account?.apiKey && !account.apiKey.startsWith("••••")) {
+      const descriptor = providerDescriptor(agent.provider);
+      if (descriptor.apiKeyEnv) env[descriptor.apiKeyEnv] = account.apiKey;
+      if (agent.provider === "gemini") env.GOOGLE_API_KEY = account.apiKey;
+      if (agent.provider === "openai-compatible") env.OPENAI_API_KEY = account.apiKey;
+    }
+
+    // Fail fast with an install hint instead of a cryptic spawn error.
+    if (agent.provider !== "openai-compatible" && agent.provider !== "ollama" && agent.provider !== "lmstudio" && agent.provider !== "acp") {
+      const detection = await adapter.detect().catch(() => ({ installed: false, detail: "" }));
+      if (!detection.installed) {
+        const descriptor = providerDescriptor(agent.provider);
+        const detail = detection.detail ?? `${descriptor.cliName} is not installed.`;
+        this.appendStep(reply, {
+          kind: "error",
+          title: `${descriptor.cliName} not found`,
+          detail: `${detail}\n\nInstall it, then try again:\n${descriptor.installHint}`,
+          status: "error",
+          turn: 1,
+        });
+        return {
+          text: `**${descriptor.cliName} is not installed.**\n\n${detail}\n\nInstall it with:\n\n\`\`\`bash\n${descriptor.installHint}\n\`\`\``,
+          exitCode: 127,
+          stoppedEarly: false,
+          stopReason: detail,
+        };
+      }
+    }
+
+    const turn = 1;
+    const onStep = (step: AgentStep) => this.appendStep(reply, { ...step, turn });
+    const onText = (text: string) => {
+      reply.text = redactText(text);
+      this.store.upsertMessage(reply);
+    };
+    const onUsage = (usage: TurnUsage) => {
+      reply.usage = usage;
+      this.store.upsertMessage(reply);
+    };
+
+    const prompt = this.buildPrompt(agent, task, reply);
+
+    return adapter.run({
+      agent,
+      prompt,
+      sessionId,
+      cwd: workspace,
+      instructionFile: agent.instructionFile,
+      env,
+      mcpServers: this.store.mcpServers.filter((server) => server.enabled && agent.mcpServers.includes(server.id)),
+      signal,
+      onStep,
+      onText,
+      onUsage,
+      onSessionId: (value) => this.#sessions.set(this.sessionKey(agent.id, task.conversationId), value),
+      onLog: (line) => {
+        if (process.env.OPENCREW_DEBUG_PROVIDER) console.error(`[${agent.name}] ${redactText(line)}`);
+      },
+    });
+  }
+
+  buildPrompt(agent: Agent, task: AgentTask, reply: Message): string {
+    const history = this.store
+      .conversationMessages(task.conversationId)
+      .filter((message) => message.id !== reply.id)
+      .slice(-20)
+      .map((message) => `${message.authorName}: ${message.text.slice(0, 2_000)}`)
+      .join("\n\n");
+    const continuation = task.continuations > 0 ? `\n\n[Continuation ${task.continuations}]\n${CONTINUATION_PROMPT}` : "";
+    return [
+      `You are ${agent.name}, ${agent.role}.`,
+      agent.instructions.trim(),
+      "",
+      history ? `Conversation so far:\n${history}` : "",
+      "",
+      `Current request:\n${task.prompt}${continuation}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  createAgentMessage(agent: Agent, conversationId: string, runId: string): Message {
+    const message: Message = {
+      id: id("msg"),
+      conversationId,
+      role: "agent",
+      authorId: agent.id,
+      authorName: agent.name,
+      text: "",
+      steps: [],
+      attachments: [],
+      queued: false,
+      createdAt: now(),
+      reactions: {},
+      runId,
+    };
+    return this.store.upsertMessage(message);
+  }
+
+  appendStep(message: Message, step: Omit<AgentStep, "id" | "startedAt">): void {
+    const full: AgentStep = {
+      ...step,
+      id: id("step"),
+      startedAt: now(),
+      endedAt: step.status === "running" ? undefined : now(),
+    };
+    message.steps.push(full);
+    if (message.steps.length > 400) message.steps.splice(0, message.steps.length - 400);
+    this.store.upsertMessage(message);
+  }
+
+  sessionKey(agentId: string, conversationId: string): string {
+    return `${agentId}\u0000${conversationId}`;
+  }
+
+  activeRun(agentId: string): ActiveRun | undefined {
+    return this.#active.get(agentId);
+  }
+
+  get activeCount(): number {
+    return this.#active.size;
+  }
+
+  queuedCount(agentId?: string): number {
+    return this.store.tasks.filter((task) => task.status === "queued" && (!agentId || task.agentId === agentId)).length;
+  }
+}
+
+export function instructionFileFor(provider: ProviderId): Agent["instructionFile"] {
+  if (provider === "claude") return "CLAUDE.md";
+  if (provider === "gemini") return "GEMINI.md";
+  return "AGENTS.md";
+}
+
+export function defaultAgentInput(name: string, provider: ProviderId = DEFAULT_SETTINGS.defaultProvider): Partial<Agent> & { name: string } {
+  return {
+    name,
+    provider,
+    model: provider === "opencode" ? "opencode/big-pickle" : undefined,
+    role: "AI teammate",
+    avatar: agentAvatar(name),
+    color: pickColor(name),
+  };
+}

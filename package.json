@@ -1,0 +1,33 @@
+{
+  "name": "opencrew",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenCrew - a local-first workspace for persistent AI teammates. Run OpenCode, Gemini, Claude, Codex, Grok and your own models in one place.",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace apps/web",
+    "dev:server": "npm run dev --workspace apps/server",
+    "build": "npm run build --workspace apps/web",
+    "start": "npm run start --workspace apps/cli",
+    "cli": "npm run start --workspace apps/cli",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "setup": "node scripts/setup.mjs",
+    "test": "node --import tsx --test packages/core/test/*.test.ts",
+    "dev:web": "npm run dev --workspace apps/web",
+    "demo": "PATH=\"$PWD/scripts/fixtures/bin:$PATH\" OPENCREW_DATA_DIR=\"${OPENCREW_DATA_DIR:-$PWD/.demo-data}\" node --import tsx apps/server/src/index.ts",
+    "demo:seed": "node scripts/seed-demo.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

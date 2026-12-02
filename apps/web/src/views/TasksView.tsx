@@ -1,0 +1,96 @@
+import { useMemo, useState } from "react";
+import { Ban, CheckSquare, RotateCcw } from "lucide-react";
+import { Badge, Button, Card, EmptyState, SectionTitle, StatusDot } from "../components/ui";
+import { useStore } from "../lib/store";
+import { clock, cx, timeAgo, usd } from "../lib/format";
+
+export function TasksView() {
+  const store = useStore();
+  const [filter, setFilter] = useState<"all" | "active" | "done">("all");
+  const tasks = useMemo(() => {
+    const sorted = [...store.tasks].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    if (filter === "active") return sorted.filter((t) => t.status === "queued" || t.status === "running" || t.status === "waiting-approval");
+    if (filter === "done") return sorted.filter((t) => t.status === "done" || t.status === "failed" || t.status === "cancelled");
+    return sorted;
+  }, [store.tasks, filter]);
+
+  const running = store.tasks.filter((t) => t.status === "running").length;
+  const queued = store.tasks.filter((t) => t.status === "queued").length;
+  const done = store.tasks.filter((t) => t.status === "done").length;
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="max-w-5xl mx-auto px-8 py-8">
+        <div className="flex items-center justify-between mb-6">
+          <div>
+            <h1 className="text-xl font-semibold">Task queue</h1>
+            <p className="text-sm text-ink-400 mt-1">Every request waits in line. Agents pick work up when they are free.</p>
+          </div>
+          <div className="flex gap-2">
+            {(["all", "active", "done"] as const).map((key) => (
+              <Button key={key} size="sm" variant={filter === key ? "primary" : "secondary"} onClick={() => setFilter(key)}>
+                {key[0]!.toUpperCase() + key.slice(1)}
+              </Button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-3 mb-6">
+          <StatCard label="Running" value={running} tone="amber" />
+          <StatCard label="Queued" value={queued} tone="sky" />
+          <StatCard label="Completed" value={done} tone="emerald" />
+        </div>
+
+        {tasks.length === 0 ? (
+          <EmptyState icon={<CheckSquare size={36} />} title="No tasks yet" body="Send a message to an agent and it will appear here." />
+        ) : (
+          <Card>
+            <div className="divide-y divide-ink-800">
+              {tasks.map((task) => {
+                const agent = store.agents.find((a) => a.id === task.agentId);
+                return (
+                  <div key={task.id} className="px-4 py-3 flex items-center gap-3 hover:bg-ink-800/40 transition-colors">
+                    <StatusDot status={task.status} />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm text-ink-100 truncate">{task.title}</div>
+                      <div className="text-xs text-ink-400 flex items-center gap-2 mt-0.5">
+                        <span>{agent?.avatar} {agent?.name ?? task.agentId}</span>
+                        <span>·</span>
+                        <span>{timeAgo(task.createdAt)}</span>
+                        {task.continuations > 0 && <><span>·</span><span>{task.continuations} continuations</span></>}
+                        {task.error && <span className="text-red-400 truncate">· {task.error}</span>}
+                      </div>
+                    </div>
+                    <Badge tone={task.status === "done" ? "green" : task.status === "failed" ? "red" : task.status === "running" ? "yellow" : "neutral"}>
+                      {task.status}
+                    </Badge>
+                    {(task.status === "queued" || task.status === "running") && (
+                      <Button size="sm" variant="ghost" onClick={() => void store.request({ type: "task.cancel", id: task.id })}>
+                        <Ban size={13} /> Cancel
+                      </Button>
+                    )}
+                    {(task.status === "failed" || task.status === "cancelled") && (
+                      <Button size="sm" variant="ghost" onClick={() => void store.request({ type: "task.retry", id: task.id })}>
+                        <RotateCcw size={13} /> Retry
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function StatCard({ label, value, tone }: { label: string; value: number; tone: "amber" | "sky" | "emerald" }) {
+  const colors = { amber: "text-amber-300", sky: "text-sky-300", emerald: "text-emerald-300" };
+  return (
+    <Card className="p-4">
+      <div className="text-xs text-ink-400">{label}</div>
+      <div className={cx("text-2xl font-semibold mt-1", colors[tone])}>{value}</div>
+    </Card>
+  );
+}
