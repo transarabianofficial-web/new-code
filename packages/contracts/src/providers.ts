@@ -230,6 +230,54 @@ export const OPENCODE_FREE_MODELS: readonly ModelOption[] = [
   },
   {
     provider: "opencode",
+    id: "opencode/glm-5-free",
+    name: "GLM 5 Free",
+    description: "Free Z.AI GLM-5 reasoning & agentic coding model via OpenCode.",
+    free: true,
+    openSource: true,
+  },
+  {
+    provider: "opencode",
+    id: "opencode/glm-4.7-free",
+    name: "GLM 4.7 Free",
+    description: "Free Z.AI GLM-4.7 Flash coding & tool-calling model.",
+    free: true,
+    openSource: true,
+  },
+  {
+    provider: "opencode",
+    id: "opencode/glm-4.5-air-free",
+    name: "GLM 4.5 Air Free",
+    description: "Free open-weight Z.AI GLM-4.5 Air model.",
+    free: true,
+    openSource: true,
+  },
+  {
+    provider: "opencode",
+    id: "openrouter/z-ai/glm-4.5-air:free",
+    name: "OpenRouter · GLM 4.5 Air (:free)",
+    description: "Free open-weight Z.AI GLM 4.5 Air bridged into OpenCode CLI.",
+    free: true,
+    openSource: true,
+  },
+  {
+    provider: "opencode",
+    id: "openrouter/z-ai/glm-4.7-flash:free",
+    name: "OpenRouter · GLM 4.7 Flash (:free)",
+    description: "Free open-weight Z.AI GLM 4.7 Flash bridged into OpenCode CLI.",
+    free: true,
+    openSource: true,
+  },
+  {
+    provider: "opencode",
+    id: "ollama/glm4:9b",
+    name: "Ollama · GLM-4 9B (OSS)",
+    description: "Local open-weight GLM-4 9B running inside OpenCode CLI.",
+    free: true,
+    openSource: true,
+  },
+  {
+    provider: "opencode",
     id: "opencode/mimo-v2.6-flash-free",
     name: "MiMo V2.6 Flash Free",
     description: "Free open-weight Xiaomi MiMo V2.6 Flash via OpenCode CLI.",
@@ -408,6 +456,8 @@ export const GROK_MODELS: readonly ModelOption[] = [
 ] as const;
 
 export const OPENROUTER_FREE_MODELS: readonly ModelOption[] = [
+  { provider: "openrouter", id: "z-ai/glm-4.5-air:free", name: "GLM 4.5 Air (:free)", description: "Free open-weight Z.AI GLM-4.5 Air on OpenRouter free tier.", free: true, openSource: true, contextWindow: 131_072 },
+  { provider: "openrouter", id: "z-ai/glm-4.7-flash:free", name: "GLM 4.7 Flash (:free)", description: "Free fast Z.AI GLM-4.7 Flash on OpenRouter free tier.", free: true, openSource: true, contextWindow: 131_072 },
   { provider: "openrouter", id: "deepseek/deepseek-r1:free", name: "DeepSeek R1 (:free)", description: "MIT open-source reasoning model on OpenRouter free tier.", free: true, openSource: true, contextWindow: 163_840 },
   { provider: "openrouter", id: "deepseek/deepseek-chat-v3-0324:free", name: "DeepSeek V3 0324 (:free)", description: "Open-weight DeepSeek V3 on OpenRouter free tier.", free: true, openSource: true, contextWindow: 163_840 },
   { provider: "openrouter", id: "qwen/qwen3-coder:free", name: "Qwen3 Coder 480B (:free)", description: "Apache-2.0 Qwen3 Coder MoE on OpenRouter free tier.", free: true, openSource: true, contextWindow: 262_144 },
@@ -421,6 +471,7 @@ export const OPENROUTER_FREE_MODELS: readonly ModelOption[] = [
 ] as const;
 
 export const OLLAMA_MODELS: readonly ModelOption[] = [
+  { provider: "ollama", id: "glm4:9b", name: "GLM-4 9B", description: "Open-weight Z.AI GLM-4 9B local model (`ollama pull glm4:9b`).", free: true, openSource: true },
   { provider: "ollama", id: "qwen3:8b", name: "Qwen3 8B", description: "Apache-2.0 local open-source model (`ollama pull qwen3:8b`).", free: true, openSource: true },
   { provider: "ollama", id: "qwen2.5-coder:7b", name: "Qwen2.5 Coder 7B", description: "Apache-2.0 fast local coder (`ollama pull qwen2.5-coder:7b`).", free: true, openSource: true },
   { provider: "ollama", id: "deepseek-r1:8b", name: "DeepSeek R1 8B", description: "MIT local reasoning model (`ollama pull deepseek-r1:8b`).", free: true, openSource: true },

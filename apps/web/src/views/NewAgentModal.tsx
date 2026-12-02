@@ -65,7 +65,7 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
   }, [open, provider, request]);
 
   const staticModels = modelsForProvider(provider);
-  const modelOptions: LiveModelOption[] =
+  const rawModelOptions: LiveModelOption[] =
     liveModels.length > 0
       ? liveModels
       : staticModels.map((m) => ({
@@ -75,6 +75,7 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
           openSource: m.openSource,
           description: m.description,
         }));
+  const modelOptions = provider === "opencode" ? rawModelOptions.filter((m) => m.free !== false) : rawModelOptions;
 
   const providerInfo = PROVIDERS.find((p) => p.id === provider);
   const providerStatus = store.server?.providers.find((p) => p.provider === provider);

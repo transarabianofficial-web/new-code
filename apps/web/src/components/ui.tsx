@@ -1,4 +1,5 @@
 import React from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { cx } from "../lib/format";
 
 export interface AgentAvatarOption {
@@ -70,15 +71,13 @@ export function Button({
   );
 }
 
-export function IconButton({
-  label,
-  active,
-  children,
-  className,
-  ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string; active?: boolean }) {
+export const IconButton = React.forwardRef<
+  HTMLButtonElement,
+  React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string; active?: boolean }
+>(function IconButton({ label, active, children, className, ...props }, ref) {
   return (
     <button
+      ref={ref}
       aria-label={label}
       title={label}
       className={cx(
@@ -93,7 +92,7 @@ export function IconButton({
       {children}
     </button>
   );
-}
+});
 
 export function Input({ className, ...props }: React.InputHTMLAttributes<HTMLInputElement>) {
   return (
@@ -151,7 +150,7 @@ export function Badge({
     blue: "bg-[var(--badge-blue-bg)] text-[var(--badge-blue-fg)] border-[var(--badge-blue-border)]",
   };
   return (
-    <span className={cx("inline-flex items-center gap-1 px-2 h-5 rounded-full text-[11px] font-medium border", tones[tone], className)}>
+    <span className={cx("inline-flex items-center gap-1 px-2 h-5 rounded-full text-[11px] font-medium border whitespace-nowrap shrink-0", tones[tone], className)}>
       {children}
     </span>
   );
@@ -183,20 +182,36 @@ export function Modal({
   children: React.ReactNode;
   width?: string;
 }) {
-  if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
-      <div className="absolute inset-0 bg-black/70 backdrop-blur-md" onClick={onClose} />
-      <div className={cx("relative w-full rounded-2xl border border-[var(--line-strong)] glass-popover fade-in overflow-hidden", width)}>
-        <div className="flex items-center justify-between px-5 h-14 border-b border-[var(--line-subtle)]">
-          <h2 className="text-sm font-semibold tracking-tight">{title}</h2>
-          <IconButton label="Close" onClick={onClose}>
-            ✕
-          </IconButton>
+    <AnimatePresence>
+      {open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="absolute inset-0 bg-black/70 backdrop-blur-md"
+            onClick={onClose}
+          />
+          <motion.div
+            initial={{ opacity: 0, y: 12, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.97 }}
+            transition={{ type: "spring", stiffness: 440, damping: 32 }}
+            className={cx("relative w-full rounded-2xl border border-[var(--line-strong)] glass-popover overflow-hidden", width)}
+          >
+            <div className="flex items-center justify-between px-5 h-14 border-b border-[var(--line-subtle)]">
+              <h2 className="text-sm font-semibold tracking-tight">{title}</h2>
+              <IconButton label="Close" onClick={onClose}>
+                ✕
+              </IconButton>
+            </div>
+            <div className="p-5 max-h-[75vh] overflow-y-auto">{children}</div>
+          </motion.div>
         </div>
-        <div className="p-5 max-h-[75vh] overflow-y-auto">{children}</div>
-      </div>
-    </div>
+      )}
+    </AnimatePresence>
   );
 }
 

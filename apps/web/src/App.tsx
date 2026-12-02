@@ -4,7 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   BarChart3,
-  Bot,
+  Bookmark,
   CalendarClock,
   Check,
   CheckSquare,
@@ -17,17 +17,20 @@ import {
   MoreHorizontal,
   PanelLeft,
   Pin,
+  Plug,
   Plus,
   Search,
   Settings,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Workflow,
   X,
   Zap,
 } from "lucide-react";
 import type { Conversation } from "@opencrew/contracts";
 import { Avatar, Badge, Button, Input, Modal, StatusDot } from "./components/ui";
+import { SpatialAuroraCanvas } from "./components/MotionStudio";
 import {
   BuyCreditsModal,
   CHANGELOG_ENTRIES,
@@ -40,6 +43,7 @@ import { StoreProvider, useAgentTasks, useStore } from "./lib/store";
 import { AgentsView } from "./views/AgentsView";
 import { BrowserView } from "./views/BrowserView";
 import { ChatView } from "./views/ChatView";
+import { ComposioView } from "./views/ComposioView";
 import { LibraryView } from "./views/LibraryView";
 import { NewAgentModal } from "./views/NewAgentModal";
 import { ReaView } from "./views/ReaView";
@@ -60,6 +64,7 @@ interface RailItemDef {
 const PINNABLE_ITEMS: RailItemDef[] = [
   { id: "workflows", label: "Workflows", icon: <Workflow size={17} />, isActive: (k, t) => k === "workflows" && t !== "schedule", go: (s) => s.setView({ kind: "workflows", tab: "canvas" }) },
   { id: "threads", label: "Threads", icon: <CheckSquare size={17} />, isActive: (k) => k === "threads", go: (s) => s.setView({ kind: "threads" }) },
+  { id: "composio", label: "Composio Apps", icon: <Plug size={17} />, isActive: (k) => k === "composio", go: (s) => s.setView({ kind: "composio" }) },
   { id: "schedule", label: "Schedule", icon: <CalendarClock size={17} />, isActive: (k, t) => k === "workflows" && t === "schedule", go: (s) => s.setView({ kind: "workflows", tab: "schedule" }) },
   { id: "usage", label: "Usage", icon: <BarChart3 size={17} />, isActive: (k) => k === "usage", go: (s) => s.setView({ kind: "usage" }) },
   { id: "library", label: "Library", icon: <Archive size={17} />, isActive: (k) => k === "library", go: (s) => s.setView({ kind: "library" }) },
@@ -81,7 +86,7 @@ function Shell() {
   const store = useStore();
   const [newAgentOpen, setNewAgentOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [chatTab, setChatTab] = useState<"all" | "unread">("all");
+  const [chatTab, setChatTab] = useState<"all" | "unread" | "saved">("all");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [helpMenuOpen, setHelpMenuOpen] = useState(false);
@@ -187,7 +192,12 @@ function Shell() {
 
   const sortedConversations = useMemo(() => {
     const list = [...store.conversations].filter((c) => !c.archived);
-    const tabFiltered = chatTab === "unread" ? list.filter((c) => c.unread > 0) : list;
+    const tabFiltered =
+      chatTab === "unread"
+        ? list.filter((c) => c.unread > 0)
+        : chatTab === "saved"
+          ? list.filter((c) => c.starred || c.saved)
+          : list;
     const filtered = query
       ? tabFiltered.filter(
           (c) =>
@@ -202,7 +212,16 @@ function Shell() {
     return filtered.sort((a, b) => (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt));
   }, [store.conversations, query, chatTab, store.settings.chatSort]);
 
-  const pinnedIds = store.settings.pinnedNavItems?.length ? store.settings.pinnedNavItems : ["workflows", "threads", "usage", "library", "browser"];
+  const savedCount = store.conversations.filter((c) => !c.archived && (c.starred || c.saved)).length;
+  const resolvedTheme: "dark" | "light" =
+    store.settings.theme === "light" ||
+    (store.settings.theme === "system" && typeof matchMedia !== "undefined" && !matchMedia("(prefers-color-scheme: dark)").matches)
+      ? "light"
+      : "dark";
+
+  const pinnedIds = store.settings.pinnedNavItems?.length
+    ? Array.from(new Set([...store.settings.pinnedNavItems, "composio"]))
+    : ["workflows", "threads", "composio", "usage", "library", "browser"];
   const pinnedRailItems = PINNABLE_ITEMS.filter((item) => pinnedIds.includes(item.id));
   const unreadConvs = sortedConversations.filter((c) => c.unread > 0);
   const readConvs = sortedConversations.filter((c) => c.unread === 0);
@@ -231,6 +250,8 @@ function Shell() {
 
   return (
     <div className="h-full flex bg-transparent text-ink-100 relative" onClick={closeAllPopovers}>
+      <SpatialAuroraCanvas theme={resolvedTheme} />
+
       {/* Live Dynamic Island (Page 18) */}
       {store.settings.dynamicIslandEnabled && <DynamicIslandOverlay />}
 
@@ -239,24 +260,23 @@ function Shell() {
 
       {/* Full-screen Settings mode (Pages 7-21) OR Main 3-tier workspace */}
       {inFullScreenSettings ? (
-        <main className="flex-1 min-w-0">
+        <main className="flex-1 min-w-0 relative z-10">
           <SettingsView />
         </main>
       ) : (
         <>
-          {/* Tier 1: Leftmost Slim Icon Rail (Pages 1, 5, 6, 22, 23) */}
+          {/* Tier 1: Leftmost Slim Icon Rail */}
           <nav
-            className="w-[56px] shrink-0 border-r border-[var(--line-subtle)] bg-ink-950/70 glass flex flex-col items-center py-2.5 gap-1.5 z-30"
+            className="w-[56px] shrink-0 border-r border-[var(--line-subtle)] bg-ink-950/75 glass flex flex-col items-center py-2.5 gap-1.5 z-30"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Brand Logo Badge with custom Logo color */}
+            {/* Original 3D App Brand Logo */}
             <button
               onClick={() => store.setView({ kind: "chat", conversationId: store.activeConversationId ?? undefined })}
-              style={{ backgroundColor: store.settings.logoColor || "#c4b5fd" }}
-              className="h-9 w-9 rounded-xl flex items-center justify-center text-ink-950 shadow-sm hover:opacity-90 transition-opacity mb-1"
+              className="h-9 w-9 rounded-xl overflow-hidden border border-[var(--line-strong)] shadow-md hover:scale-105 transition-transform mb-1 bg-ink-900"
               title="OpenCrew Home"
             >
-              <BotFaceSvg />
+              <img src="/brand-logo.png" alt="OpenCrew" className="w-full h-full object-cover" draggable={false} />
             </button>
 
             {/* Primary Chats/Agents icon */}
@@ -530,25 +550,31 @@ function Shell() {
               </button>
             </div>
 
-            {/* All | Unread Tabs */}
+            {/* All | Unread | Saved Tabs */}
             <div className="px-3 pb-2 flex items-center gap-1">
-              {(["all", "unread"] as const).map((t) => (
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "unread", label: "Unread" },
+                  { id: "saved", label: savedCount > 0 ? `Saved (${savedCount})` : "Saved" },
+                ] as const
+              ).map((t) => (
                 <button
-                  key={t}
-                  onClick={() => setChatTab(t)}
+                  key={t.id}
+                  onClick={() => setChatTab(t.id)}
                   className={cx(
-                    "px-2.5 h-7 rounded-lg text-xs capitalize transition-colors",
-                    chatTab === t ? "bg-ink-800 text-ink-100 font-medium" : "text-ink-400 hover:text-ink-200",
+                    "px-2 h-7 rounded-lg text-[11px] transition-colors whitespace-nowrap",
+                    chatTab === t.id ? "bg-[var(--chip-hover)] text-ink-100 font-medium" : "text-ink-400 hover:text-ink-200",
                   )}
                 >
-                  {t}
+                  {t.label}
                 </button>
               ))}
               <button
                 onClick={() => store.setView({ kind: "agents" })}
-                className="ml-auto text-[11px] text-ink-400 hover:text-ink-200 px-2 h-7 rounded-lg hover:bg-ink-800"
+                className="ml-auto text-[11px] text-ink-400 hover:text-ink-200 px-1.5 h-7 rounded-lg hover:bg-[var(--chip-hover)]"
               >
-                Agents ({store.agents.length})
+                Crew ({store.agents.length})
               </button>
             </div>
 
@@ -592,7 +618,11 @@ function Shell() {
 
               {sortedConversations.length === 0 && (
                 <div className="px-3 py-8 text-center text-xs text-ink-500">
-                  {chatTab === "unread" ? "No unread chats." : "No chats yet. Click + to add an agent."}
+                  {chatTab === "unread"
+                    ? "No unread chats."
+                    : chatTab === "saved"
+                      ? "No starred or saved chats yet. Use ★ or Save in chat headers."
+                      : "No chats yet. Click + to add an agent."}
                 </div>
               )}
             </div>
@@ -627,7 +657,7 @@ function Shell() {
           </aside>
 
           {/* Tier 3: Main Content Area */}
-          <div className="flex-1 min-w-0 flex flex-col">
+          <div className="flex-1 min-w-0 flex flex-col relative z-10">
             {/* Global Top Bar (History arrows + Sidebar toggle + Search trigger) */}
             <div className="h-11 shrink-0 border-b border-[var(--line-subtle)] px-3.5 flex items-center gap-1.5 bg-ink-950/60 backdrop-blur-xl">
               <button
@@ -674,6 +704,7 @@ function Shell() {
               {store.view.kind === "chat" && <ChatView searchTrigger={chatSearchTrigger} />}
               {store.view.kind === "workflows" && <WorkflowsView />}
               {store.view.kind === "threads" && <ThreadsView />}
+              {store.view.kind === "composio" && <ComposioView />}
               {store.view.kind === "usage" && <UsageView />}
               {store.view.kind === "library" && <LibraryView />}
               {store.view.kind === "tasks" && <TasksView />}
@@ -725,15 +756,6 @@ function RailButton({
   );
 }
 
-function BotFaceSvg() {
-  return (
-    <svg viewBox="0 0 24 24" className="w-5 h-5" fill="currentColor">
-      <circle cx="9" cy="12" r="2" />
-      <circle cx="15" cy="12" r="2" />
-    </svg>
-  );
-}
-
 function ConversationRow({ conversation, active, onClick }: { conversation: Conversation; active: boolean; onClick: () => void }) {
   const store = useStore();
   const agent = store.agents.find((a) => a.id === conversation.agentIds[0]);
@@ -752,19 +774,21 @@ function ConversationRow({ conversation, active, onClick }: { conversation: Conv
     >
       <div className="relative shrink-0">
         {conversation.kind === "channel" ? (
-          <div className="h-9 w-9 rounded-xl bg-ink-800 border border-ink-700 flex items-center justify-center text-ink-300">
+          <div className="h-9 w-9 rounded-xl bg-ink-800 border border-[var(--line-strong)] flex items-center justify-center text-ink-300">
             <Hash size={15} />
           </div>
         ) : (
-          <Avatar value={agent?.avatar ?? "🤖"} size={36} color={agent?.color} />
+          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={36} color={agent?.color} />
         )}
         {running && <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-amber-400 border-2 border-ink-900 pulse-dot" />}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <span className={cx("text-xs uppercase tracking-wide truncate", conversation.unread > 0 ? "font-semibold text-ink-100" : "font-medium text-ink-200")}>
             {conversation.title}
           </span>
+          {conversation.starred && <Star size={10} className="text-amber-400 fill-amber-400 shrink-0" />}
+          {conversation.saved && <Bookmark size={10} className="text-sky-400 fill-sky-400 shrink-0" />}
           {conversation.pinned && <CircleDot size={9} className="text-ink-500 shrink-0" />}
           <span className="ml-auto text-[10px] text-ink-500 shrink-0">{timeAgo(conversation.lastMessageAt)}</span>
         </div>

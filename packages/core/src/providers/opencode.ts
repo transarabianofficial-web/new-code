@@ -446,7 +446,6 @@ export async function listOpenCodeModels(signal?: AbortSignal): Promise<ModelOpt
     ...free.filter((m) => m.id.startsWith("opencode/")),
     ...discovered.filter((m) => m.free),
     ...free.filter((m) => !m.id.startsWith("opencode/")),
-    ...discovered.filter((m) => !m.free),
   ];
   openCodeModelsCache.set(binary, { at: Date.now(), models: merged });
   return merged;

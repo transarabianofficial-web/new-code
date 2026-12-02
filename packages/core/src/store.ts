@@ -1,8 +1,11 @@
 import type {
   ActivityEvent,
   Agent,
+  AgentMemoryEntry,
   AgentTask,
   AppSettings,
+  ComposioState,
+  ComposioToolkit,
   Conversation,
   McpServer,
   Member,
@@ -20,6 +23,7 @@ import { EventBus } from "./events";
 import { dataPaths } from "./paths";
 import { readJsonFile, writeJsonAtomic, debounced, now, id, agentAvatar, isLegacyEmojiAvatar } from "./util";
 import { BUILTIN_SKILLS } from "./catalog";
+import { BUILTIN_COMPOSIO_TOOLKITS, mergeComposioToolkits } from "./composio";
 
 interface DbShape {
   agents: Agent[];
@@ -32,6 +36,9 @@ interface DbShape {
   skills: Skill[];
   mcpServers: McpServer[];
   accounts: ProviderAccount[];
+  memories: AgentMemoryEntry[];
+  composioApiKey?: string;
+  composioToolkits: ComposioToolkit[];
   settings: AppSettings;
   profile: UserProfile;
   servers: ServerConnection[];
@@ -68,6 +75,9 @@ const EMPTY: DbShape = {
   skills: [],
   mcpServers: [],
   accounts: [],
+  memories: [],
+  composioApiKey: undefined,
+  composioToolkits: [...BUILTIN_COMPOSIO_TOOLKITS],
   settings: DEFAULT_SETTINGS,
   profile: DEFAULT_PROFILE,
   servers: DEFAULT_SERVERS,
@@ -108,6 +118,8 @@ export class Store {
       settings: { ...DEFAULT_SETTINGS, ...(loaded.settings ?? {}) },
       profile: { ...DEFAULT_PROFILE, ...(loaded.profile ?? {}) },
       servers: loaded.servers && loaded.servers.length > 0 ? loaded.servers : structuredClone(DEFAULT_SERVERS),
+      memories: Array.isArray(loaded.memories) ? loaded.memories : [],
+      composioToolkits: mergeComposioToolkits(loaded.composioToolkits),
       meta: { ...defaults.meta, ...(loaded.meta ?? {}) },
     };
     for (const builtin of BUILTIN_SKILLS) {
@@ -179,6 +191,15 @@ export class Store {
   }
   get accounts(): ProviderAccount[] {
     return this.#db.accounts;
+  }
+  get memories(): AgentMemoryEntry[] {
+    return this.#db.memories;
+  }
+  get composioApiKey(): string | undefined {
+    return this.#db.composioApiKey || process.env.COMPOSIO_API_KEY;
+  }
+  get composioToolkits(): ComposioToolkit[] {
+    return this.#db.composioToolkits;
   }
   get activity(): ActivityEvent[] {
     return this.#db.activity;
@@ -467,6 +488,107 @@ export class Store {
     return { ...account, apiKey: `••••${account.apiKey.slice(-4)}` };
   }
 
+  publicComposioState(): ComposioState {
+    const key = this.composioApiKey;
+    const composioMcp = this.mcpServer("mcp_composio");
+    return {
+      configured: Boolean(key),
+      apiKeyMasked: key ? `••••${key.slice(-4)}` : undefined,
+      mcpAttached: Boolean(composioMcp?.enabled) && this.#db.agents.some((a) => a.mcpServers.includes("mcp_composio")),
+      toolkits: this.#db.composioToolkits,
+    };
+  }
+
+  setComposioApiKey(apiKey: string): ComposioState {
+    this.#db.composioApiKey = apiKey.trim() || undefined;
+    this.#touch();
+    const state = this.publicComposioState();
+    this.bus.emit({ type: "composio.updated", composio: state });
+    return state;
+  }
+
+  updateComposioToolkit(slug: string, patch: Partial<ComposioToolkit>): ComposioToolkit | undefined {
+    const found = this.#db.composioToolkits.find((t) => t.slug === slug);
+    if (!found) return undefined;
+    Object.assign(found, patch);
+    this.#touch();
+    this.bus.emit({ type: "composio.updated", composio: this.publicComposioState() });
+    return found;
+  }
+
+  agentMemories(agentId?: string): AgentMemoryEntry[] {
+    const list = agentId ? this.#db.memories.filter((m) => m.agentId === agentId) : this.#db.memories;
+    return [...list].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  upsertMemory(entry: AgentMemoryEntry): AgentMemoryEntry {
+    const index = this.#db.memories.findIndex((m) => m.id === entry.id);
+    if (index >= 0) this.#db.memories[index] = entry;
+    else this.#db.memories.unshift(entry);
+    if (this.#db.memories.length > 500) this.#db.memories.length = 500;
+    this.#touch();
+    this.bus.emit({ type: "memory.upsert", memory: entry });
+    return entry;
+  }
+
+  removeMemory(memoryId: string): void {
+    this.#db.memories = this.#db.memories.filter((m) => m.id !== memoryId);
+    this.#touch();
+    this.bus.emit({ type: "memory.remove", id: memoryId });
+  }
+
+  /**
+   * Memorize & remove ephemeral single-turn conversations that never continued beyond one
+   * user exchange (unless pinned, starred, saved, active/queued, or the agent's last DM).
+   */
+  pruneSingleTurnConversations(keepConversationId?: string): string[] {
+    const removed: string[] = [];
+    for (const conv of [...this.#db.conversations]) {
+      if (conv.id === keepConversationId) continue;
+      if (conv.kind !== "dm") continue;
+      if (conv.pinned || conv.starred || conv.saved || conv.archived) continue;
+
+      const primaryAgentId = conv.agentIds[0];
+      if (!primaryAgentId) continue;
+      const agentDms = this.#db.conversations
+        .filter((c) => c.kind === "dm" && !c.archived && c.agentIds[0] === primaryAgentId)
+        .sort((a, b) => a.sortIndex - b.sortIndex || a.createdAt.localeCompare(b.createdAt));
+      // Always keep the agent's primary DM; only auto-prune extra topic conversations.
+      if (agentDms.length <= 1 || agentDms[0]?.id === conv.id) continue;
+
+      const hasActiveTask = this.#db.tasks.some(
+        (t) => t.conversationId === conv.id && (t.status === "running" || t.status === "queued"),
+      );
+      if (hasActiveTask) continue;
+
+      const msgs = this.conversationMessages(conv.id);
+      const userMsgs = msgs.filter((m) => m.role === "user");
+      // If topic did not continue past one user message, memorize & auto-prune.
+      if (userMsgs.length <= 1) {
+        if (userMsgs.length === 1) {
+          const agentMsgs = msgs.filter((m) => m.role === "agent" && m.text.trim());
+          const topic = (userMsgs[0]?.text ?? conv.title).trim().slice(0, 80);
+          const snippet = agentMsgs[0]?.text.trim().slice(0, 220) ?? "No reply recorded";
+          const existing = this.#db.memories.find((m) => m.sourceConversationId === conv.id);
+          if (!existing && topic) {
+            this.upsertMemory({
+              id: id("mem"),
+              agentId: primaryAgentId,
+              topic,
+              summary: `User asked: "${topic}". Outcome: ${snippet}`,
+              sourceConversationId: conv.id,
+              createdAt: now(),
+              updatedAt: now(),
+            });
+          }
+        }
+        this.removeConversation(conv.id);
+        removed.push(conv.id);
+      }
+    }
+    return removed;
+  }
+
   snapshotBase() {
     return {
       agents: this.#db.agents,
@@ -479,6 +601,8 @@ export class Store {
       skills: this.#db.skills,
       mcpServers: this.#db.mcpServers,
       accounts: this.#db.accounts.map((a) => this.publicAccount(a)),
+      memories: this.#db.memories.slice(0, 200),
+      composio: this.publicComposioState(),
       settings: this.#db.settings,
       profile: this.#db.profile,
       servers: this.#db.servers,

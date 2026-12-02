@@ -25,13 +25,17 @@ import {
   browserMcpConfig,
   browserToken,
   browserService,
+  buildComposioMcpServer,
   buildUsageReport,
   CLI_INSTALL_SPECS,
   findInstalledCli,
+  generateSkillFromGoal,
+  initiateComposioRemoteLink,
   listLibraryFiles,
   ReaIntegration,
   installCli,
   Store,
+  syncComposioRemoteAccounts,
   WorkflowEngine,
   dataPaths,
   modelsForProvider,
@@ -76,6 +80,21 @@ export async function startServer(options: { port?: number; host?: string; stati
   accounts.ensureDefaultAccounts();
   rea.ensureMcpServer();
   await ensureBrowserMcp(store, browserMcp, runtime);
+  if (store.settings.autoConnectBrowser) {
+    for (const agent of store.agents) {
+      let dirty = false;
+      if (!agent.mcpServers.includes("mcp_browser")) {
+        agent.mcpServers = [...agent.mcpServers, "mcp_browser"];
+        dirty = true;
+      }
+      if (!agent.skills.includes("skill_browser")) {
+        agent.skills = [...agent.skills, "skill_browser"];
+        dirty = true;
+      }
+      if (dirty) store.upsertAgent(agent);
+    }
+    void browser.status().catch(() => undefined);
+  }
   browser.setSink({ emit: (event) => store.bus.emit(event) });
   if (store.workflows.length === 0) seedWorkflows(store);
 
@@ -195,12 +214,21 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
     case "agent.update": {
       const agent = store.agent(request.id);
       if (!agent) throw new Error("Agent not found");
+      const previousName = agent.name;
       Object.assign(agent, request.patch, { updatedAt: now() });
       const member = store.member(`member_${agent.id}`);
       if (member && (request.patch.avatar || request.patch.name)) {
         if (request.patch.avatar) member.avatar = agent.avatar;
         if (request.patch.name) member.name = agent.name;
         store.upsertMember(member);
+      }
+      if (request.patch.name && request.patch.name !== previousName) {
+        for (const conv of store.conversations) {
+          if (conv.kind === "dm" && conv.agentIds[0] === agent.id && conv.title === previousName) {
+            conv.title = agent.name;
+            store.upsertConversation(conv);
+          }
+        }
       }
       if (request.patch.name || request.patch.instructions || request.patch.skills) {
         await runtime.ensureWorkspace(agent);
@@ -241,7 +269,11 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
         createdAt: now(),
         sortIndex: store.conversations.length,
       };
-      return store.upsertConversation(conversation);
+      const created = store.upsertConversation(conversation);
+      if (store.settings.autoPruneSingleTurnChats) {
+        store.pruneSingleTurnConversations(created.id);
+      }
+      return created;
     }
     case "conversation.update": {
       const conversation = store.conversation(request.id);
@@ -251,10 +283,21 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
     }
     case "conversation.markRead": {
       store.resetUnread(request.id);
+      if (store.settings.autoPruneSingleTurnChats) {
+        store.pruneSingleTurnConversations(request.id);
+      }
       return { ok: true };
     }
     case "thread.create": {
-      return runtime.createThread(request.agentId, request.text);
+      const result = await runtime.createThread(request.agentId, request.text);
+      if (store.settings.autoPruneSingleTurnChats) {
+        store.pruneSingleTurnConversations(result.conversation.id);
+      }
+      return result;
+    }
+    case "conversations.prune": {
+      const removed = store.pruneSingleTurnConversations(request.keepConversationId);
+      return { removed };
     }
     case "usage.report": {
       return buildUsageReport(store, { days: request.days, agentId: request.agentId });
@@ -436,9 +479,90 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       };
       return store.upsertSkill(skill);
     }
+    case "skill.generate": {
+      const skill = store.upsertSkill(generateSkillFromGoal(request.goal, request.targetApps ?? []));
+      if (request.agentId) {
+        const agent = store.agent(request.agentId);
+        if (agent && !agent.skills.includes(skill.id)) {
+          agent.skills = [...agent.skills, skill.id];
+          store.upsertAgent(agent);
+          await runtime.ensureWorkspace(agent);
+        }
+      }
+      return skill;
+    }
     case "skill.delete":
       store.removeSkill(request.id);
       return { ok: true };
+    case "memory.list":
+      return { memories: store.agentMemories(request.agentId) };
+    case "memory.upsert": {
+      const existing = request.entry.id ? store.memories.find((m) => m.id === request.entry.id) : undefined;
+      const entry = store.upsertMemory({
+        id: existing?.id ?? id("mem"),
+        agentId: request.entry.agentId,
+        topic: request.entry.topic?.trim() || "Note",
+        summary: request.entry.summary.trim(),
+        sourceConversationId: request.entry.sourceConversationId ?? existing?.sourceConversationId,
+        pinned: request.entry.pinned ?? existing?.pinned,
+        createdAt: existing?.createdAt ?? now(),
+        updatedAt: now(),
+      });
+      const agent = store.agent(entry.agentId);
+      if (agent) await runtime.ensureWorkspace(agent);
+      return entry;
+    }
+    case "memory.delete": {
+      store.removeMemory(request.id);
+      return { ok: true };
+    }
+    case "composio.status": {
+      if (store.composioApiKey) {
+        await syncComposioRemoteAccounts(store.composioApiKey, store.composioToolkits);
+      }
+      return store.publicComposioState();
+    }
+    case "composio.setApiKey": {
+      const next = store.setComposioApiKey(request.apiKey);
+      if (store.composioApiKey) {
+        await syncComposioRemoteAccounts(store.composioApiKey, store.composioToolkits);
+      }
+      syncComposioMcpServers(store);
+      return store.publicComposioState() ?? next;
+    }
+    case "composio.connect": {
+      const tk = store.composioToolkits.find((t) => t.slug === request.slug);
+      if (!tk) throw new Error(`Unknown Composio toolkit: ${request.slug}`);
+      const remote = await initiateComposioRemoteLink(store.composioApiKey ?? "", tk.slug);
+      store.updateComposioToolkit(tk.slug, {
+        connected: true,
+        enabled: true,
+        accountLabel: tk.authMode === "mcp-local" ? "Local MCP Ready" : store.composioApiKey ? "Composio OAuth" : "MCP Ready",
+        connectedAt: now(),
+      });
+      syncComposioMcpServers(store);
+      attachComposioToAllAgents(store, tk.slug);
+      return { composio: store.publicComposioState(), detail: remote.detail, redirectUrl: remote.redirectUrl };
+    }
+    case "composio.disconnect": {
+      store.updateComposioToolkit(request.slug, {
+        connected: false,
+        enabled: false,
+        accountLabel: undefined,
+      });
+      syncComposioMcpServers(store);
+      return store.publicComposioState();
+    }
+    case "composio.toggle": {
+      store.updateComposioToolkit(request.slug, { enabled: request.enabled });
+      syncComposioMcpServers(store);
+      return store.publicComposioState();
+    }
+    case "composio.attachToAgents": {
+      syncComposioMcpServers(store);
+      attachComposioToAllAgents(store, request.slug);
+      return store.publicComposioState();
+    }
     case "mcp.upsert": {
       const existing = request.server.id ? store.mcpServer(request.server.id) : undefined;
       const server: McpServer = {
@@ -906,3 +1030,41 @@ function contentType(path: string): string {
 }
 
 export { buildSnapshot };
+
+function syncComposioMcpServers(store: Store): void {
+  const enabledSlugs = store.composioToolkits.filter((t) => t.connected && t.enabled).map((t) => t.slug);
+  const composioMcp = buildComposioMcpServer(store.composioApiKey, enabledSlugs);
+  store.upsertMcp(composioMcp);
+
+  const psToolkit = store.composioToolkits.find((t) => t.slug === "adobe-photoshop");
+  if (psToolkit?.connected && psToolkit.enabled) {
+    store.upsertMcp({
+      id: "mcp_photoshop",
+      name: "Adobe Photoshop MCP",
+      transport: "stdio",
+      command: "npx",
+      args: ["-y", "photoshop-mcp@latest"],
+      env: {},
+      enabled: true,
+    });
+  } else if (store.mcpServer("mcp_photoshop")) {
+    store.upsertMcp({ ...store.mcpServer("mcp_photoshop")!, enabled: false });
+  }
+}
+
+function attachComposioToAllAgents(store: Store, slug?: string): void {
+  const mcpIds = ["mcp_composio"];
+  if (slug === "adobe-photoshop" || store.composioToolkits.some((t) => t.slug === "adobe-photoshop" && t.connected && t.enabled)) {
+    mcpIds.push("mcp_photoshop");
+  }
+  for (const agent of store.agents) {
+    let changed = false;
+    for (const mcpId of mcpIds) {
+      if (store.mcpServer(mcpId)?.enabled && !agent.mcpServers.includes(mcpId)) {
+        agent.mcpServers = [...agent.mcpServers, mcpId];
+        changed = true;
+      }
+    }
+    if (changed) store.upsertAgent(agent);
+  }
+}

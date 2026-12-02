@@ -370,6 +370,18 @@ function ServerPrivacyAndGeneralTab({ settings, update }: { settings: AppSetting
           checked={settings.allowAgentNetwork}
           onChange={(v) => update({ allowAgentNetwork: v })}
         />
+        <Toggle
+          label="Auto-connect Virtual Browser to agents"
+          description="Automatically attach Virtual Browser MCP and keep browser preview ready for every agent."
+          checked={settings.autoConnectBrowser}
+          onChange={(v) => update({ autoConnectBrowser: v })}
+        />
+        <Toggle
+          label="Auto-remove uncontinued single-turn topic chats"
+          description="Automatically memorize single-exchange topics across memory and remove clutter threads unless Starred, Saved, or Pinned."
+          checked={settings.autoPruneSingleTurnChats}
+          onChange={(v) => update({ autoPruneSingleTurnChats: v })}
+        />
       </Card>
 
       <Card className="px-4 py-2">
@@ -529,6 +541,7 @@ function FreeModelsDirectory() {
     }));
     const seen = new Set(base.map((m) => `${m.provider}:${m.id.toLowerCase()}`));
     for (const m of liveOpencode) {
+      if (m.free === false) continue;
       if (!m.free && !m.openSource) continue;
       const key = `opencode:${m.id.toLowerCase()}`;
       if (seen.has(key)) continue;
@@ -611,14 +624,59 @@ function FreeModelsDirectory() {
 
 function SkillsAndMcpTab() {
   const store = useStore();
+  const [goal, setGoal] = useState("");
+  const [manualName, setManualName] = useState("");
+  const [manualDesc, setManualDesc] = useState("");
+  const [manualInstructions, setManualInstructions] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const generateSkill = async () => {
+    if (!goal.trim()) return;
+    setBusy(true);
+    try {
+      const created = await store.request<{ name: string }>({ type: "skill.generate", goal: goal.trim() });
+      setGoal("");
+      store.pushToast("success", `Auto-generated skill "${created.name}"`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addManualSkill = async () => {
+    if (!manualName.trim()) return;
+    setBusy(true);
+    try {
+      const created = await store.request<{ name: string }>({
+        type: "skill.upsert",
+        skill: {
+          name: manualName.trim(),
+          description: manualDesc.trim() || "Custom teammate skill",
+          instructions: manualInstructions.trim() || `Follow ${manualName.trim()} steps carefully.`,
+          targets: ["agents", "claude", "gemini"],
+        },
+      });
+      setManualName("");
+      setManualDesc("");
+      setManualInstructions("");
+      store.pushToast("success", `Added skill "${created.name}"`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Skills & MCP</h2>
-        <p className="text-xs text-ink-400 mt-1">Shared skills and Model Context Protocol servers with per-agent isolation.</p>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="text-base font-semibold">Skills &amp; MCP</h2>
+          <p className="text-xs text-ink-400 mt-1">Shared skills, Composio app integrations, and MCP servers with per-agent isolation.</p>
+        </div>
+        <Button size="sm" variant="primary" onClick={() => store.setView({ kind: "composio" })}>
+          Open Composio Hub
+        </Button>
       </div>
 
-      <Card className="px-4 py-2 divide-y divide-ink-800/60">
+      <Card className="px-4 py-2 divide-y divide-[var(--line-subtle)]">
         <div className="py-2">
           <SectionTitle>MCP Servers ({store.mcpServers.length})</SectionTitle>
         </div>
@@ -638,15 +696,56 @@ function SkillsAndMcpTab() {
         ))}
       </Card>
 
+      <Card className="p-4 space-y-3">
+        <SectionTitle>Auto-Generate Skill</SectionTitle>
+        <div className="flex gap-2">
+          <Input
+            value={goal}
+            onChange={(e) => setGoal(e.target.value)}
+            placeholder="Describe a workflow (e.g., Design Canva Instagram posts & export PNG)…"
+            className="flex-1"
+          />
+          <Button size="sm" variant="primary" disabled={!goal.trim() || busy} onClick={() => void generateSkill()}>
+            Auto-generate
+          </Button>
+        </div>
+      </Card>
+
+      <Card className="p-4 space-y-3">
+        <SectionTitle>Add Skill Manually</SectionTitle>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <Input value={manualName} onChange={(e) => setManualName(e.target.value)} placeholder="Skill name" />
+          <Input value={manualDesc} onChange={(e) => setManualDesc(e.target.value)} placeholder="Short description" />
+        </div>
+        <textarea
+          value={manualInstructions}
+          onChange={(e) => setManualInstructions(e.target.value)}
+          rows={3}
+          placeholder="Instructions injected into agent prompt & AGENTS.md"
+          className="w-full px-3 py-2 rounded-xl bg-[var(--input-bg)] border border-[var(--line-strong)] text-xs text-ink-100 placeholder:text-ink-500"
+        />
+        <div className="flex justify-end">
+          <Button size="sm" variant="secondary" disabled={!manualName.trim() || busy} onClick={() => void addManualSkill()}>
+            Add skill
+          </Button>
+        </div>
+      </Card>
+
       <Card className="p-4 space-y-2">
         <SectionTitle>Skills ({store.skills.length})</SectionTitle>
         {store.skills.map((skill) => (
-          <div key={skill.id} className="flex items-center justify-between py-2 border-t border-ink-800/60 text-xs">
-            <div>
+          <div key={skill.id} className="flex items-center justify-between py-2 border-t border-[var(--line-subtle)] text-xs gap-2">
+            <div className="min-w-0 flex-1">
               <div className="font-medium text-ink-100">{skill.name}</div>
-              <div className="text-ink-400">{skill.description}</div>
+              <div className="text-ink-400 truncate">{skill.description}</div>
             </div>
-            {skill.builtin && <Badge tone="purple">built-in</Badge>}
+            {skill.builtin ? (
+              <Badge tone="purple">built-in</Badge>
+            ) : (
+              <Button size="sm" variant="ghost" onClick={() => void store.request({ type: "skill.delete", id: skill.id })}>
+                <Trash2 size={12} />
+              </Button>
+            )}
           </div>
         ))}
       </Card>

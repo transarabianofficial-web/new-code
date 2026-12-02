@@ -35,6 +35,9 @@ test("opencode exposes free and open-source models via its own catalog", async (
   const models = await listOpenCodeModels();
   const free = models.filter((m) => m.free);
   assert.ok(free.length >= 10, `expected >= 10 free models, got ${free.length}`);
+  assert.ok(models.every((m) => m.free === true), "expected opencode catalog to contain strictly free models");
+  assert.ok(!models.some((m) => m.id.startsWith("github-copilot/")), "paid github-copilot models must not appear");
+  assert.ok(models.some((m) => m.id.includes("glm")), "expected GLM models in opencode catalog");
   assert.ok(models.some((m) => m.id === "opencode/big-pickle"));
   assert.ok(models.some((m) => m.id === "opencode/deepseek-v4.1-flash-free" || m.id === "opencode/deepseek-v4-flash-free"));
   assert.ok(models.some((m) => m.id.startsWith("ollama/") && m.openSource));

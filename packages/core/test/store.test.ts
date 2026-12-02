@@ -104,3 +104,78 @@ test("conversation unread increments on agent messages", async () => {
   const raw = JSON.parse(await readFile(join(dir, "db.json"), "utf8").catch(() => "{}"));
   assert.ok(raw);
 });
+
+test("pruneSingleTurnConversations memorizes uncontinued single-turn chats and preserves starred/saved/multi-turn", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "opencrew-prune-"));
+  const store = new Store(join(dir, "db.json"));
+  await store.ready;
+  store.upsertAgent(makeAgent("a1"));
+
+  const nowIso = new Date().toISOString();
+  // Primary DM (kept even if 0 messages)
+  store.upsertConversation({
+    id: "c_primary", kind: "dm", title: "Test", agentIds: ["a1"], memberIds: ["me"],
+    pinned: false, archived: false, unread: 0, createdAt: nowIso, sortIndex: 0,
+  });
+  // Uncontinued 1-turn topic (should be memorized & removed)
+  store.upsertConversation({
+    id: "c_ephemeral", kind: "dm", title: "Side check", agentIds: ["a1"], memberIds: ["me"],
+    pinned: false, archived: false, unread: 0, createdAt: nowIso, sortIndex: 1,
+  });
+  store.upsertMessage({
+    id: "mu1", conversationId: "c_ephemeral", role: "user", authorId: "me", authorName: "You",
+    text: "What port is Postgres on?", steps: [], attachments: [], queued: false, createdAt: nowIso, reactions: {},
+  });
+  store.upsertMessage({
+    id: "ma1", conversationId: "c_ephemeral", role: "agent", authorId: "a1", authorName: "Test",
+    text: "Postgres listens on port 5432.", steps: [], attachments: [], queued: false, createdAt: nowIso, reactions: {},
+  });
+
+  // Starred 1-turn topic (must NOT be removed)
+  store.upsertConversation({
+    id: "c_starred", kind: "dm", title: "Important", agentIds: ["a1"], memberIds: ["me"],
+    pinned: false, starred: true, archived: false, unread: 0, createdAt: nowIso, sortIndex: 2,
+  });
+  store.upsertMessage({
+    id: "mu2", conversationId: "c_starred", role: "user", authorId: "me", authorName: "You",
+    text: "Keep this API plan", steps: [], attachments: [], queued: false, createdAt: nowIso, reactions: {},
+  });
+
+  // Multi-turn topic (must NOT be removed)
+  store.upsertConversation({
+    id: "c_multi", kind: "dm", title: "Ongoing", agentIds: ["a1"], memberIds: ["me"],
+    pinned: false, saved: false, archived: false, unread: 0, createdAt: nowIso, sortIndex: 3,
+  });
+  store.upsertMessage({
+    id: "mu3", conversationId: "c_multi", role: "user", authorId: "me", authorName: "You",
+    text: "First turn", steps: [], attachments: [], queued: false, createdAt: nowIso, reactions: {},
+  });
+  store.upsertMessage({
+    id: "mu4", conversationId: "c_multi", role: "user", authorId: "me", authorName: "You",
+    text: "Second turn", steps: [], attachments: [], queued: false, createdAt: nowIso, reactions: {},
+  });
+
+  const removed = store.pruneSingleTurnConversations("c_primary");
+  assert.deepEqual(removed, ["c_ephemeral"]);
+  assert.equal(store.conversation("c_ephemeral"), undefined);
+  assert.ok(store.conversation("c_starred"));
+  assert.ok(store.conversation("c_multi"));
+  assert.ok(store.agentMemories("a1").some((m) => m.summary.includes("5432")));
+});
+
+test("generateSkillFromGoal and Composio state behave cleanly", async () => {
+  const { generateSkillFromGoal } = await import("../src/catalog");
+  const skill = generateSkillFromGoal("Design social banners in Canva and export to Photoshop");
+  assert.equal(skill.builtin, false);
+  assert.match(skill.instructions, /Canva/);
+  assert.match(skill.instructions, /Photoshop/);
+
+  const dir = await mkdtemp(join(tmpdir(), "opencrew-comp-"));
+  const store = new Store(join(dir, "db.json"));
+  await store.ready;
+  const state = store.setComposioApiKey("ak_secret_9876");
+  assert.equal(state.configured, true);
+  assert.equal(state.apiKeyMasked, "••••9876");
+  assert.ok(state.toolkits.some((t) => t.slug === "canva"));
+  assert.ok(state.toolkits.some((t) => t.slug === "adobe-photoshop"));
+});

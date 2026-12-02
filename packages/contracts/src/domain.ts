@@ -141,6 +141,8 @@ export interface Conversation {
   memberIds: Id[];
   topic?: string;
   pinned: boolean;
+  starred?: boolean;
+  saved?: boolean;
   archived: boolean;
   unread: number;
   lastMessageAt?: string;
@@ -148,6 +150,38 @@ export interface Conversation {
   createdAt: string;
   /** Manual sidebar position (lower = higher). */
   sortIndex: number;
+}
+
+export interface AgentMemoryEntry {
+  readonly id: Id;
+  agentId: Id;
+  topic: string;
+  summary: string;
+  sourceConversationId?: Id;
+  pinned?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ComposioToolkit {
+  readonly slug: string;
+  readonly name: string;
+  readonly category: "design" | "productivity" | "code" | "communication" | "commerce" | "media";
+  readonly description: string;
+  readonly authMode: "oauth2" | "api-key" | "mcp-local";
+  readonly badge?: string;
+  connected: boolean;
+  enabled: boolean;
+  accountLabel?: string;
+  connectedAt?: string;
+  mcpCommand?: string;
+}
+
+export interface ComposioState {
+  configured: boolean;
+  apiKeyMasked?: string;
+  mcpAttached: boolean;
+  toolkits: ComposioToolkit[];
 }
 
 export type TaskStatus =
@@ -357,6 +391,8 @@ export interface AppSettings {
   workspacesRoot: string;
   serverPort: number;
   allowAgentNetwork: boolean;
+  autoPruneSingleTurnChats: boolean;
+  autoConnectBrowser: boolean;
   reaEnabled: boolean;
   reaCommand: string;
 }
@@ -425,6 +461,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   workspacesRoot: "",
   serverPort: 4777,
   allowAgentNetwork: true,
+  autoPruneSingleTurnChats: true,
+  autoConnectBrowser: true,
   reaEnabled: true,
   reaCommand: "npx -y rea-agents@latest",
 };

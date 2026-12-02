@@ -1,4 +1,5 @@
 import type { Skill, McpServer } from "@opencrew/contracts";
+import { id, slugify } from "./util";
 
 export const BROWSER_SKILL: Skill = {
   id: "skill_browser",
@@ -151,3 +152,64 @@ export function browserMcpServer(input: { command: string; args: string[]; env: 
 }
 
 export const DEFAULT_MCP_SERVERS: McpServer[] = [DEFAULT_REA_MCP];
+
+/**
+ * Automatically generates a structured OpenCrew Skill from a plain-English goal and
+ * optional connected app/MCP names (e.g. Canva, Adobe Photoshop, Virtual Browser, Gmail).
+ */
+export function generateSkillFromGoal(goal: string, targetApps: string[] = []): Skill {
+  const cleanGoal = goal.trim() || "Custom automated workflow";
+  const lower = `${cleanGoal} ${targetApps.join(" ")}`.toLowerCase();
+
+  const detectedApps: string[] = [...targetApps];
+  const keywords: [RegExp, string][] = [
+    [/canva/i, "Canva (Composio)"],
+    [/photoshop|adobe/i, "Adobe / Photoshop MCP"],
+    [/figma/i, "Figma (Composio)"],
+    [/browser|web|scrape|site|page/i, "Virtual Browser MCP"],
+    [/gmail|email|mail/i, "Gmail (Composio)"],
+    [/slack/i, "Slack (Composio)"],
+    [/notion/i, "Notion (Composio)"],
+    [/github|pr|repo|git/i, "GitHub (Composio)"],
+    [/sheets|excel|csv|spreadsheet/i, "Google Sheets (Composio)"],
+    [/drive/i, "Google Drive (Composio)"],
+  ];
+  for (const [rx, label] of keywords) {
+    if (rx.test(lower) && !detectedApps.includes(label)) detectedApps.push(label);
+  }
+
+  const titleWords = cleanGoal
+    .replace(/[^\w\s-]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 5)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1));
+  const name = titleWords.join(" ") || "Auto-Generated Skill";
+  const slug = slugify(name).slice(0, 32) || "custom";
+
+  const toolLines =
+    detectedApps.length > 0
+      ? `Connected tools to prefer: ${detectedApps.join(", ")}.`
+      : "Use workspace tools, connected MCP servers, and Virtual Browser as needed.";
+
+  const instructions = [
+    `Objective: ${cleanGoal}`,
+    "",
+    toolLines,
+    "",
+    "Execution checklist:",
+    "1. Inspect existing inputs, workspace files, or connected app state before modifying anything.",
+    "2. Confirm scope/output paths if destructive changes would overwrite original files (save refined copies separately by default).",
+    "3. Execute step-by-step via available MCP tools or CLI commands and log concise progress.",
+    "4. Verify outputs (file paths, renders, API status, or screenshots) and report a clear summary.",
+  ].join("\n");
+
+  return {
+    id: id(`skill_${slug}`),
+    name,
+    description: cleanGoal.length > 140 ? `${cleanGoal.slice(0, 137)}...` : cleanGoal,
+    instructions,
+    targets: ["agents", "claude", "gemini"],
+    builtin: false,
+  };
+}

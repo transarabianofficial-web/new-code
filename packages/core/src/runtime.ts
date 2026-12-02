@@ -144,6 +144,14 @@ export class AgentRuntime {
         lines.push(`### ${skill.name}`, "", skill.instructions.trim(), "");
       }
     }
+    const memories = this.store.agentMemories(agent.id).slice(0, 12);
+    if (memories.length > 0) {
+      lines.push("## Persistent memory from past conversations", "");
+      for (const mem of memories) {
+        lines.push(`- **${mem.topic}**: ${mem.summary}`);
+      }
+      lines.push("");
+    }
     return lines.filter((line) => line !== undefined).join("\n");
   }
 
@@ -476,6 +484,24 @@ export class AgentRuntime {
     if (failed) task.error = result.stopReason ?? `Exit code ${result.exitCode}`;
     this.store.upsertTask(task);
 
+    if (!wasStopped && !failed && result.text.trim()) {
+      const existingMem = this.store.memories.find(
+        (m) => m.agentId === agent.id && m.sourceConversationId === conversation.id,
+      );
+      const topic = (conversation.title || task.title || "General").replace(/^[^·]*·\s*/, "").slice(0, 80);
+      const summary = `${task.prompt.slice(0, 140).trim()} -> ${result.text.trim().slice(0, 260)}`;
+      this.store.upsertMemory({
+        id: existingMem?.id ?? id("mem"),
+        agentId: agent.id,
+        topic: topic || "Conversation",
+        summary,
+        sourceConversationId: conversation.id,
+        pinned: existingMem?.pinned,
+        createdAt: existingMem?.createdAt ?? now(),
+        updatedAt: now(),
+      });
+    }
+
     const shouldContinue =
       this.store.settings.autoContinue &&
       !wasStopped &&
@@ -600,6 +626,15 @@ export class AgentRuntime {
       this.store.upsertMessage(reply);
     };
 
+    if (this.store.settings.autoConnectBrowser) {
+      if (!agent.mcpServers.includes("mcp_browser") && this.store.mcpServer("mcp_browser")) {
+        agent.mcpServers = [...agent.mcpServers, "mcp_browser"];
+      }
+      if (!agent.skills.includes("skill_browser")) {
+        agent.skills = [...agent.skills, "skill_browser"];
+      }
+    }
+
     const prompt = this.buildPrompt(agent, task, reply);
 
     return adapter.run({
@@ -638,6 +673,22 @@ export class AgentRuntime {
       .slice(-20)
       .map((message) => `${message.authorName}: ${message.text.slice(0, 2_000)}`)
       .join("\n\n");
+    const memories = this.store.agentMemories(agent.id).slice(0, 6);
+    const memoryBlock =
+      memories.length > 0
+        ? `Remembered context from past conversations:\n${memories.map((m) => `- [${m.topic}] ${m.summary}`).join("\n")}`
+        : "";
+    const recentOtherConv = this.store.conversations
+      .filter((c) => c.id !== task.conversationId && c.agentIds.includes(agent.id) && !c.archived)
+      .sort((a, b) => (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt))[0];
+    const recentOtherSnippet = recentOtherConv
+      ? this.store
+          .conversationMessages(recentOtherConv.id)
+          .slice(-2)
+          .map((m) => `${m.authorName}: ${m.text.slice(0, 300)}`)
+          .join("\n")
+      : "";
+
     const triggerMsg = task.messageId ? this.store.message(task.messageId) : undefined;
     const attachmentLines = (triggerMsg?.attachments ?? [])
       .map((att) => `- ${att.name} (${att.kind}${att.path ? `, path: ${att.path}` : ""}${att.url ? `, url: ${att.url}` : ""})`)
@@ -647,6 +698,8 @@ export class AgentRuntime {
       `You are ${agent.name}, ${agent.role}.`,
       agent.instructions.trim(),
       "",
+      memoryBlock,
+      recentOtherSnippet ? `Last conversation (${recentOtherConv!.title}):\n${recentOtherSnippet}` : "",
       history ? `Conversation so far:\n${history}` : "",
       attachmentLines ? `Attached files:\n${attachmentLines}` : "",
       "",

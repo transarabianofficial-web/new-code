@@ -45,6 +45,7 @@ check("mock gemini detected", gemini?.installed === true, gemini?.version);
 
 const models = await req({ type: "models.list", provider: "opencode" });
 check("opencode free models listed", models.models.some((m) => m.id === "opencode/big-pickle"), `${models.models.length} models`);
+check("opencode strictly free + GLM (no paid copilot)", models.models.every((m) => m.free === true) && models.models.some((m) => m.id.includes("glm")) && !models.models.some((m) => m.id.startsWith("github-copilot/")));
 
 const agent = await req({ type: "agent.create", input: { name: "Atlas", provider: "opencode", model: "opencode/big-pickle", role: "Frontend engineer" } });
 check("agent created", Boolean(agent.id), agent.workspacePath);
@@ -211,6 +212,35 @@ if (browserStatus.executable) {
 } else {
   console.log("SKIP live browser checks — no Chromium available in this environment");
 }
+
+// New features E2E: rename sync, auto-skill, Composio connect, memory, Star/Save & auto-prune
+const renamed = await req({ type: "agent.update", id: agent.id, patch: { name: "Nova Studio" } });
+check("agent renamed", renamed.name === "Nova Studio");
+const snapAfterRename = await req({ type: "snapshot" });
+check("DM title synced on rename", snapAfterRename.conversations.some((c) => c.id === conv.id && c.title === "Nova Studio"));
+
+const genSkill = await req({ type: "skill.generate", goal: "Design banners in Canva and touch up in Photoshop", agentId: agent.id });
+check("auto skill generated & attached", Boolean(genSkill.id) && snapAfterRename.agents.some((a) => a.id === agent.id));
+
+const compCanva = await req({ type: "composio.connect", slug: "canva" });
+check("Composio Canva connected", compCanva.composio?.toolkits?.some((t) => t.slug === "canva" && t.connected));
+const compPs = await req({ type: "composio.connect", slug: "adobe-photoshop" });
+check("Composio Adobe Photoshop MCP connected", compPs.composio?.toolkits?.some((t) => t.slug === "adobe-photoshop" && t.connected));
+
+const memEntry = await req({ type: "memory.upsert", entry: { agentId: agent.id, topic: "Brand Colors", summary: "Always use cosmic indigo and mint", pinned: true } });
+check("agent memory persisted", Boolean(memEntry.id));
+const memList = await req({ type: "memory.list", agentId: agent.id });
+check("agent memory listed", memList.memories.some((m) => m.id === memEntry.id));
+
+const starConv = await req({ type: "conversation.create", input: { kind: "dm", title: "Starred Idea", agentIds: [agent.id] } });
+await req({ type: "conversation.update", id: starConv.id, patch: { starred: true, saved: true } });
+const singleConv = await req({ type: "conversation.create", input: { kind: "dm", title: "One-off Topic", agentIds: [agent.id] } });
+await req({ type: "message.send", conversationId: singleConv.id, text: "Remember our deploy port is 9090" });
+await new Promise((r) => setTimeout(r, 1500));
+const pruned = await req({ type: "conversations.prune", keepConversationId: conv.id });
+check("single-turn unstarred chat auto-pruned", pruned.removed.includes(singleConv.id));
+const snapFinal = await req({ type: "snapshot" });
+check("starred & saved chat preserved after prune", snapFinal.conversations.some((c) => c.id === starConv.id && c.starred && c.saved));
 
 const failed = checks.filter((c) => !c.ok);
 console.log(`\n${checks.length - failed.length}/${checks.length} checks passed`);

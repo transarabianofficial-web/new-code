@@ -1,12 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type {
   Agent,
+  AgentMemoryEntry,
   AgentTask,
   AppSettings,
   BrowserFrame,
   BrowserStatus,
   BrowserTab,
   ClientRequest,
+  ComposioState,
   Conversation,
   McpServer,
   Message,
@@ -48,6 +50,8 @@ interface State {
   skills: Skill[];
   mcpServers: McpServer[];
   accounts: ProviderAccount[];
+  memories: AgentMemoryEntry[];
+  composio: ComposioState;
   settings: AppSettings;
   profile: UserProfile;
   servers: ServerConnection[];
@@ -73,6 +77,8 @@ const initial: State = {
   skills: [],
   mcpServers: [],
   accounts: [],
+  memories: [],
+  composio: { configured: false, mcpAttached: false, toolkits: [] },
   settings: DEFAULT_SETTINGS,
   profile: DEFAULT_PROFILE,
   servers: [{ id: "srv_local", name: "OpenCrew", url: "", color: "#ea580c", local: true, connected: true }],
@@ -119,6 +125,8 @@ function reducer(state: State, action: Action): State {
         skills: action.snapshot.skills,
         mcpServers: action.snapshot.mcpServers,
         accounts: action.snapshot.accounts,
+        memories: action.snapshot.memories ?? [],
+        composio: action.snapshot.composio ?? initial.composio,
         settings: { ...DEFAULT_SETTINGS, ...action.snapshot.settings },
         profile: action.snapshot.profile ?? DEFAULT_PROFILE,
         servers: action.snapshot.servers ?? initial.servers,
@@ -192,6 +200,12 @@ function reducer(state: State, action: Action): State {
           return { ...state, mcpServers: upsert(state.mcpServers, event.server) };
         case "mcp.remove":
           return { ...state, mcpServers: state.mcpServers.filter((s) => s.id !== event.id) };
+        case "memory.upsert":
+          return { ...state, memories: upsert(state.memories, event.memory) };
+        case "memory.remove":
+          return { ...state, memories: state.memories.filter((m) => m.id !== event.id) };
+        case "composio.updated":
+          return { ...state, composio: event.composio };
         case "member.upsert":
           return { ...state, members: upsert(state.members, event.member) };
         case "activity":
@@ -218,6 +232,7 @@ export type View =
   | { kind: "library" }
   | { kind: "tasks" }
   | { kind: "agents" }
+  | { kind: "composio" }
   | { kind: "rea" }
   | { kind: "browser" }
   | { kind: "settings"; scope?: "user" | "server"; tab?: string };

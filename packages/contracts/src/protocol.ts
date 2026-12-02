@@ -3,9 +3,11 @@ import type { BrowserStatus, BrowserTab, BrowserFrame, BrowserViewport } from ".
 import type {
   ActivityEvent,
   Agent,
+  AgentMemoryEntry,
   AgentTask,
   AppSettings,
   Attachment,
+  ComposioState,
   Conversation,
   McpServer,
   Member,
@@ -85,9 +87,20 @@ export type ClientRequest =
   | { type: "workspace.files"; agentId: string; path?: string }
   | { type: "workspace.read"; agentId: string; path: string }
   | { type: "skill.upsert"; skill: Partial<Skill> & { name: string } }
+  | { type: "skill.generate"; goal: string; agentId?: string; targetApps?: string[] }
   | { type: "skill.delete"; id: string }
   | { type: "mcp.upsert"; server: Partial<McpServer> & { name: string } }
   | { type: "mcp.delete"; id: string }
+  | { type: "memory.list"; agentId?: string }
+  | { type: "memory.upsert"; entry: Partial<AgentMemoryEntry> & { agentId: string; summary: string } }
+  | { type: "memory.delete"; id: string }
+  | { type: "conversations.prune"; keepConversationId?: string }
+  | { type: "composio.status" }
+  | { type: "composio.setApiKey"; apiKey: string }
+  | { type: "composio.connect"; slug: string }
+  | { type: "composio.disconnect"; slug: string }
+  | { type: "composio.toggle"; slug: string; enabled: boolean }
+  | { type: "composio.attachToAgents"; slug?: string }
   | { type: "rea.analyze"; agentId: string; target: string; question: string }
   | { type: "keep-working"; messageId: string };
 
@@ -102,6 +115,8 @@ export interface Snapshot {
   skills: Skill[];
   mcpServers: McpServer[];
   accounts: ProviderAccount[];
+  memories: AgentMemoryEntry[];
+  composio: ComposioState;
   settings: AppSettings;
   profile: UserProfile;
   servers: ServerConnection[];
@@ -144,6 +159,9 @@ export type ServerEvent =
   | { type: "skill.remove"; id: string }
   | { type: "mcp.upsert"; server: McpServer }
   | { type: "mcp.remove"; id: string }
+  | { type: "memory.upsert"; memory: AgentMemoryEntry }
+  | { type: "memory.remove"; id: string }
+  | { type: "composio.updated"; composio: ComposioState }
   | { type: "member.upsert"; member: Member }
   | { type: "activity"; event: ActivityEvent }
   | { type: "run.started"; agentId: string; runId: string; conversationId: string }

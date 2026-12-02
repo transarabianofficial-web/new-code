@@ -26,6 +26,7 @@ export function BrowserView() {
     browserFrames,
     browserStatus: status,
     connected,
+    settings,
     request,
     syncBrowserStatus,
     syncBrowserFrame,
@@ -250,6 +251,11 @@ winget install Hibbiki.Chromium # Windows</pre>
           <div className="text-[10px] text-ink-400 flex items-center gap-1.5">
             <span className={cx("h-1.5 w-1.5 rounded-full", status.connected ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]" : "bg-amber-400")} />
             {status.connected ? status.version ?? "Chromium" : "Ready · opens on demand"}
+            {settings.autoConnectBrowser && (
+              <span className="ml-1 px-1.5 py-0.2 rounded-full bg-[var(--badge-green-bg)] text-[var(--badge-green-fg)] border border-[var(--badge-green-border)]">
+                Auto-attached to agents
+              </span>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-0.5 bg-[var(--chip-bg)] border border-[var(--line-subtle)] rounded-xl p-0.5">
@@ -342,7 +348,8 @@ winget install Hibbiki.Chromium # Windows</pre>
             onWheel={(event) => void handleViewportWheel(event)}
             onKeyDown={(event) => void handleViewportKeyDown(event)}
             className={cx(
-              "flex-1 min-h-0 relative bg-[#080a10] flex items-center justify-center overflow-hidden outline-none",
+              "flex-1 min-h-0 relative flex items-center justify-center overflow-hidden outline-none",
+              active ? "bg-[#080a10]" : "bg-ink-950/60",
               active?.humanControlled && "ring-1 ring-inset ring-amber-400/50",
             )}
           >
