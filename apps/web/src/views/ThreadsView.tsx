@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, CheckCircle2, ChevronDown, Clock, AlertCircle, Mic, MicOff, MessageSquare } from "lucide-react";
-import { Avatar, Badge, EmptyState } from "../components/ui";
+import { Avatar, Badge, EmptyState, SectionHeader } from "../components/ui";
 import { cx, timeAgo } from "../lib/format";
 import { useStore } from "../lib/store";
 
@@ -100,15 +100,14 @@ export function ThreadsView() {
   return (
     <div className="h-full overflow-y-auto bg-transparent">
       <div className="max-w-4xl mx-auto px-6 py-6 space-y-6">
-        <header className="flex items-center justify-between">
-          <div>
-            <h1 className="text-lg font-semibold tracking-tight text-ink-100">Threads</h1>
-            <p className="text-xs text-ink-400">Dispatch quick tasks to any teammate and track threads that need your input.</p>
-          </div>
-        </header>
+        <SectionHeader
+          icon="threads"
+          title="Threads"
+          subtitle="Dispatch quick tasks to any teammate and track threads that need your input."
+        />
 
-        {/* Top quick composer matching Page 3 */}
-        <div className="relative rounded-2xl border border-[var(--line-strong)] surface-card px-3 py-2 flex items-center gap-2">
+        {/* Top quick composer */}
+        <div className="relative rounded-2xl bevel-card px-3 py-2 flex items-center gap-2">
           <div className="relative">
             <button
               onClick={() => setAgentMenuOpen((v) => !v)}

@@ -19,6 +19,7 @@ import {
 import type { Agent, ProviderId, Skill } from "@opencrew/contracts";
 import { PROVIDERS, defaultModelForProvider, modelsForProvider } from "@opencrew/contracts";
 import { Avatar, AvatarPicker, Badge, Button, Card, EmptyState, Input, Modal, Select, StatusDot, Textarea, Toggle } from "../components/ui";
+import { Section3DIcon } from "../components/Bevel3DIcons";
 import { useGsapStagger } from "../components/MotionStudio";
 import { useAgentTasks, useStore } from "../lib/store";
 import { cx, timeAgo } from "../lib/format";
@@ -33,11 +34,14 @@ export function AgentsView({ onNew }: { onNew: () => void }) {
 
   return (
     <div className="h-full flex min-w-0">
-      <div className="w-[340px] shrink-0 border-r border-[var(--line-subtle)] overflow-y-auto">
-        <div className="p-5 flex items-center justify-between">
-          <div>
-            <h1 className="text-lg font-semibold">Agents</h1>
-            <p className="text-xs text-ink-400 mt-0.5">{store.agents.length} persistent teammates</p>
+      <div className="w-[340px] shrink-0 border-r bevel-panel overflow-y-auto">
+        <div className="p-5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <Section3DIcon name="agents" size="md" active />
+            <div>
+              <h1 className="text-lg font-semibold">Agents</h1>
+              <p className="text-xs text-ink-400 mt-0.5">{store.agents.length} persistent teammates</p>
+            </div>
           </div>
           <Button size="sm" variant="primary" onClick={onNew}><Plus size={14} /> New</Button>
         </div>
@@ -48,9 +52,9 @@ export function AgentsView({ onNew }: { onNew: () => void }) {
               data-gsap-card="1"
               onClick={() => setSelectedId(agent.id)}
               className={cx(
-                "w-full flex items-center gap-3 p-2.5 rounded-xl text-left transition-colors border",
+                "w-full flex items-center gap-3 p-2.5 rounded-2xl text-left transition-all border",
                 selected?.id === agent.id
-                  ? "bg-[var(--chip-hover)] border-[var(--line-strong)]"
+                  ? "bevel-card border-[var(--color-accent)]/45"
                   : "border-transparent hover:bg-[var(--chip-bg)]",
               )}
             >

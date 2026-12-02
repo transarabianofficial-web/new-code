@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshCw, Loader2 } from "lucide-react";
 import type { UsageReport } from "@opencrew/contracts";
-import { Avatar, Card, Select } from "../components/ui";
+import { Avatar, Card, SectionHeader, Select } from "../components/ui";
 import { cx, formatCost, formatTokens } from "../lib/format";
 import { useStore } from "../lib/store";
 
@@ -85,48 +85,49 @@ export function UsageView() {
   return (
     <div className="h-full overflow-y-auto bg-transparent">
       <div className="max-w-5xl mx-auto px-6 py-6 space-y-6">
-        {/* Top bar matching Page 4 */}
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <h1 className="text-lg font-semibold tracking-tight text-ink-100">Usage</h1>
-            {loading && report && <Loader2 size={14} className="animate-spin text-ink-400" />}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {quotas.map((q) => (
-              <div key={`${q.provider}-${q.label}`} className="h-8 px-2.5 rounded-full border border-[var(--line-subtle)] bg-[var(--chip-bg)] flex items-center gap-1.5 text-xs text-ink-200" title={`${q.label} quota`}>
-                <span
-                  className="h-3.5 w-3.5 rounded-full border-2 flex items-center justify-center"
-                  style={{ borderColor: providerColor(q.provider) }}
-                />
-                <span>{q.pct}%</span>
-              </div>
-            ))}
-            <Select value={agentId} onChange={(e) => setAgentId(e.target.value)} className="h-8 text-xs">
-              <option value="">All agents</option>
-              {store.agents.map((a) => (
-                <option key={a.id} value={a.id}>{a.name}</option>
+        <SectionHeader
+          icon="usage"
+          title="Usage & Analytics"
+          subtitle="Track provider spend, token throughput, cache efficiency, and per-agent breakdowns."
+          actions={
+            <>
+              {loading && report && <Loader2 size={14} className="animate-spin text-ink-400" />}
+              {quotas.map((q) => (
+                <div key={`${q.provider}-${q.label}`} className="h-8 px-2.5 rounded-full bevel-pill flex items-center gap-1.5 text-xs text-ink-200" title={`${q.label} quota`}>
+                  <span
+                    className="h-3.5 w-3.5 rounded-full border-2 flex items-center justify-center"
+                    style={{ borderColor: providerColor(q.provider) }}
+                  />
+                  <span>{q.pct}%</span>
+                </div>
               ))}
-            </Select>
-            <Select value={metric} onChange={(e) => setMetric(e.target.value as "cost" | "tokens")} className="h-8 text-xs">
-              <option value="cost">Cost</option>
-              <option value="tokens">Tokens</option>
-            </Select>
-            <Select value={String(days)} onChange={(e) => setDays(Number(e.target.value))} className="h-8 text-xs">
-              <option value="7">7 days</option>
-              <option value="30">30 days</option>
-              <option value="90">90 days</option>
-              <option value="0">All time</option>
-            </Select>
-            <button
-              onClick={() => void load()}
-              disabled={loading}
-              aria-label="Refresh usage"
-              className="h-8 w-8 rounded-lg border border-ink-800 bg-ink-900 hover:bg-ink-800 flex items-center justify-center text-ink-300"
-            >
-              <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
-            </button>
-          </div>
-        </header>
+              <Select value={agentId} onChange={(e) => setAgentId(e.target.value)} className="h-8 text-xs">
+                <option value="">All agents</option>
+                {store.agents.map((a) => (
+                  <option key={a.id} value={a.id}>{a.name}</option>
+                ))}
+              </Select>
+              <Select value={metric} onChange={(e) => setMetric(e.target.value as "cost" | "tokens")} className="h-8 text-xs">
+                <option value="cost">Cost</option>
+                <option value="tokens">Tokens</option>
+              </Select>
+              <Select value={String(days)} onChange={(e) => setDays(Number(e.target.value))} className="h-8 text-xs">
+                <option value="7">7 days</option>
+                <option value="30">30 days</option>
+                <option value="90">90 days</option>
+                <option value="0">All time</option>
+              </Select>
+              <button
+                onClick={() => void load()}
+                disabled={loading}
+                aria-label="Refresh usage"
+                className="h-8 w-8 rounded-xl bevel-btn flex items-center justify-center text-ink-300"
+              >
+                <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
+              </button>
+            </>
+          }
+        />
 
         {!report ? (
           <div className="py-20 text-center text-xs text-ink-400">

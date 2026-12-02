@@ -80,6 +80,13 @@ export async function startServer(options: { port?: number; host?: string; stati
   accounts.ensureDefaultAccounts();
   rea.ensureMcpServer();
   await ensureBrowserMcp(store, browserMcp, runtime);
+  if (store.composioApiKey || store.composioToolkits.some((t) => t.connected)) {
+    syncComposioMcpServers(store);
+    attachComposioToAllAgents(store);
+    if (store.composioApiKey) {
+      void syncComposioRemoteAccounts(store.composioApiKey, store.composioToolkits).catch(() => undefined);
+    }
+  }
   if (store.settings.autoConnectBrowser) {
     for (const agent of store.agents) {
       let dirty = false;
@@ -537,12 +544,18 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       store.updateComposioToolkit(tk.slug, {
         connected: true,
         enabled: true,
-        accountLabel: tk.authMode === "mcp-local" ? "Local MCP Ready" : store.composioApiKey ? "Composio OAuth" : "MCP Ready",
+        accountLabel: tk.authMode === "mcp-local" ? "Local MCP Ready" : store.composioApiKey ? "Composio Cloud" : "MCP Ready",
         connectedAt: now(),
       });
       syncComposioMcpServers(store);
       attachComposioToAllAgents(store, tk.slug);
       return { composio: store.publicComposioState(), detail: remote.detail, redirectUrl: remote.redirectUrl };
+    }
+    case "composio.connectAll": {
+      const state = store.connectComposioBulk({ category: request.category, connected: true });
+      syncComposioMcpServers(store);
+      attachComposioToAllAgents(store);
+      return { composio: state, count: state.toolkits.filter((t) => t.connected).length };
     }
     case "composio.disconnect": {
       store.updateComposioToolkit(request.slug, {

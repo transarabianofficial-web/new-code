@@ -181,6 +181,7 @@ export interface ComposioState {
   configured: boolean;
   apiKeyMasked?: string;
   mcpAttached: boolean;
+  totalCatalogCount?: number;
   toolkits: ComposioToolkit[];
 }
 

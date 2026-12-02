@@ -98,6 +98,7 @@ export type ClientRequest =
   | { type: "composio.status" }
   | { type: "composio.setApiKey"; apiKey: string }
   | { type: "composio.connect"; slug: string }
+  | { type: "composio.connectAll"; category?: "design" | "productivity" | "code" | "communication" | "commerce" | "media" }
   | { type: "composio.disconnect"; slug: string }
   | { type: "composio.toggle"; slug: string; enabled: boolean }
   | { type: "composio.attachToAgents"; slug?: string }

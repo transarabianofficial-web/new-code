@@ -1,6 +1,8 @@
 import React from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { cx } from "../lib/format";
+import { Section3DIcon, type SectionIconId } from "./Bevel3DIcons";
+import { triggerAnimePop } from "./MotionStudio";
 
 export interface AgentAvatarOption {
   id: string;
@@ -10,12 +12,12 @@ export interface AgentAvatarOption {
 }
 
 export const AGENT_AVATARS: readonly AgentAvatarOption[] = [
-  { id: "atlas", label: "Atlas · Architect", path: "/avatars/atlas.png", accent: "#6366f1" },
-  { id: "scout", label: "Scout · Recon", path: "/avatars/scout.png", accent: "#10b981" },
-  { id: "gem", label: "Gem · Crystal", path: "/avatars/gem.png", accent: "#8b5cf6" },
-  { id: "forge", label: "Forge · Systems", path: "/avatars/forge.png", accent: "#f97316" },
-  { id: "nova", label: "Nova · Studio", path: "/avatars/nova.png", accent: "#ec4899" },
-  { id: "cipher", label: "Cipher · Sentinel", path: "/avatars/cipher.png", accent: "#06b6d4" },
+  { id: "atlas", label: "Atlas · Headphones", path: "/avatars/atlas.png", accent: "#2563eb" },
+  { id: "scout", label: "Scout · Top Hat", path: "/avatars/scout.png", accent: "#84cc16" },
+  { id: "gem", label: "Gem · Glasses", path: "/avatars/gem.png", accent: "#eab308" },
+  { id: "forge", label: "Forge · Hard Hat", path: "/avatars/forge.png", accent: "#ef4444" },
+  { id: "nova", label: "Nova · Sunhat", path: "/avatars/nova.png", accent: "#ec4899" },
+  { id: "cipher", label: "Cipher · Beanie", path: "/avatars/cipher.png", accent: "#8b5cf6" },
 ] as const;
 
 const LEGACY_EMOJI_AVATAR_MAP: Record<string, string> = {
@@ -49,23 +51,31 @@ export function Button({
   variant = "secondary",
   size = "md",
   className,
+  onClick,
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "primary" | "secondary" | "ghost" | "danger" | "soft";
   size?: "sm" | "md" | "lg" | "icon";
 }) {
   const base =
-    "inline-flex items-center justify-center gap-2 font-medium transition-all duration-150 disabled:opacity-40 disabled:pointer-events-none rounded-xl select-none active:scale-[0.98]";
-  const sizes = { sm: "h-7.5 px-3 text-xs", md: "h-9 px-3.5 text-sm", lg: "h-11 px-5 text-sm", icon: "h-8 w-8" };
+    "inline-flex items-center justify-center gap-2 font-medium transition-all duration-150 disabled:opacity-40 disabled:pointer-events-none rounded-xl select-none";
+  const sizes = { sm: "h-8 px-3 text-xs", md: "h-9 px-3.5 text-sm", lg: "h-11 px-5 text-sm", icon: "h-8 w-8" };
   const variants = {
     primary: "btn-primary-sheen text-white",
-    secondary: "bg-[var(--chip-bg)] border border-[var(--line-strong)] text-ink-100 hover:bg-[var(--chip-hover)]",
-    soft: "bg-ink-800 border border-[var(--line-subtle)] text-ink-100 hover:bg-ink-700",
-    ghost: "text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-bg)]",
-    danger: "bg-[var(--danger-bg)] text-[var(--danger-fg)] border border-[var(--danger-border)] hover:brightness-110",
+    secondary: "bevel-btn text-ink-100",
+    soft: "bevel-btn text-ink-100",
+    ghost: "text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-bg)] active:translate-y-[1px]",
+    danger: "bg-[var(--danger-bg)] text-[var(--danger-fg)] border border-[var(--danger-border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.14),inset_0_-2px_0_rgba(0,0,0,0.3)] hover:brightness-110 active:translate-y-[1px]",
   };
   return (
-    <button className={cx(base, sizes[size], variants[variant], className)} {...props}>
+    <button
+      className={cx(base, sizes[size], variants[variant], className)}
+      onClick={(e) => {
+        if (variant === "primary") triggerAnimePop(e.currentTarget);
+        onClick?.(e);
+      }}
+      {...props}
+    >
       {children}
     </button>
   );
@@ -81,9 +91,9 @@ export const IconButton = React.forwardRef<
       aria-label={label}
       title={label}
       className={cx(
-        "h-8 w-8 inline-flex items-center justify-center rounded-xl transition-all duration-150 active:scale-95",
+        "h-8 w-8 inline-flex items-center justify-center rounded-xl transition-all duration-150 active:translate-y-[1px]",
         active
-          ? "bg-[var(--chip-hover)] text-ink-100 border border-[var(--line-strong)]"
+          ? "bevel-pill text-ink-100"
           : "text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-bg)]",
         className,
       )}
@@ -98,7 +108,7 @@ export function Input({ className, ...props }: React.InputHTMLAttributes<HTMLInp
   return (
     <input
       className={cx(
-        "w-full h-9 px-3 rounded-xl bg-[var(--input-bg)] border border-[var(--line-strong)] text-sm text-ink-100 placeholder:text-ink-500 transition-all focus:outline-none focus:border-[var(--color-accent)] focus:ring-2 focus:ring-[var(--color-accent)]/25",
+        "w-full h-9 px-3 rounded-xl bevel-input text-sm text-ink-100 placeholder:text-ink-500 transition-all focus:outline-none focus:border-[var(--color-accent)] focus:ring-2 focus:ring-[var(--color-accent)]/25",
         className,
       )}
       {...props}
@@ -110,7 +120,7 @@ export function Textarea({ className, ...props }: React.TextareaHTMLAttributes<H
   return (
     <textarea
       className={cx(
-        "w-full px-3 py-2.5 rounded-xl bg-[var(--input-bg)] border border-[var(--line-strong)] text-sm text-ink-100 placeholder:text-ink-500 resize-none transition-all focus:outline-none focus:border-[var(--color-accent)] focus:ring-2 focus:ring-[var(--color-accent)]/25",
+        "w-full px-3 py-2.5 rounded-xl bevel-input text-sm text-ink-100 placeholder:text-ink-500 resize-none transition-all focus:outline-none focus:border-[var(--color-accent)] focus:ring-2 focus:ring-[var(--color-accent)]/25",
         className,
       )}
       {...props}
@@ -122,7 +132,7 @@ export function Select({ className, children, ...props }: React.SelectHTMLAttrib
   return (
     <select
       className={cx(
-        "h-9 px-2.5 rounded-xl bg-[var(--input-bg)] border border-[var(--line-strong)] text-sm text-ink-100 transition-colors focus:outline-none focus:border-[var(--color-accent)] focus:ring-2 focus:ring-[var(--color-accent)]/20",
+        "h-9 px-2.5 rounded-xl bevel-input text-sm text-ink-100 transition-colors focus:outline-none focus:border-[var(--color-accent)] focus:ring-2 focus:ring-[var(--color-accent)]/20",
         className,
       )}
       {...props}
@@ -150,14 +160,53 @@ export function Badge({
     blue: "bg-[var(--badge-blue-bg)] text-[var(--badge-blue-fg)] border-[var(--badge-blue-border)]",
   };
   return (
-    <span className={cx("inline-flex items-center gap-1 px-2 h-5 rounded-full text-[11px] font-medium border whitespace-nowrap shrink-0", tones[tone], className)}>
+    <span
+      className={cx(
+        "inline-flex items-center gap-1 px-2 h-5 rounded-full text-[11px] font-medium border whitespace-nowrap shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_2px_4px_-2px_rgba(0,0,0,0.3)]",
+        tones[tone],
+        className,
+      )}
+    >
       {children}
     </span>
   );
 }
 
-export function Card({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <div className={cx("rounded-2xl surface-card", className)}>{children}</div>;
+export function Card({
+  children,
+  className,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div className={cx("rounded-2xl bevel-card", className)} {...props}>
+      {children}
+    </div>
+  );
+}
+
+export function SectionHeader({
+  icon,
+  title,
+  subtitle,
+  actions,
+}: {
+  icon: SectionIconId;
+  title: string;
+  subtitle?: string;
+  actions?: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4 pb-2">
+      <div className="flex items-center gap-3.5 min-w-0">
+        <Section3DIcon name={icon} size="lg" active />
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold tracking-tight text-ink-100 truncate">{title}</h1>
+          {subtitle && <p className="text-xs text-ink-400 mt-0.5 leading-relaxed">{subtitle}</p>}
+        </div>
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    </div>
+  );
 }
 
 export function SectionTitle({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
@@ -191,7 +240,7 @@ export function Modal({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
-            className="absolute inset-0 bg-black/70 backdrop-blur-md"
+            className="absolute inset-0 bg-black/70 backdrop-blur-sm"
             onClick={onClose}
           />
           <motion.div
@@ -199,7 +248,7 @@ export function Modal({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.97 }}
             transition={{ type: "spring", stiffness: 440, damping: 32 }}
-            className={cx("relative w-full rounded-2xl border border-[var(--line-strong)] glass-popover overflow-hidden", width)}
+            className={cx("relative w-full rounded-2xl glass-popover overflow-hidden", width)}
           >
             <div className="flex items-center justify-between px-5 h-14 border-b border-[var(--line-subtle)]">
               <h2 className="text-sm font-semibold tracking-tight">{title}</h2>
@@ -254,16 +303,16 @@ export function Toggle({
           toggle();
         }}
         className={cx(
-          "relative inline-flex items-center text-left h-5 w-9 rounded-full transition-all duration-150 shrink-0 mt-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]",
+          "relative inline-flex items-center text-left h-5.5 w-10 rounded-full transition-all duration-150 shrink-0 mt-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]",
           checked
-            ? "bg-[var(--color-accent)] shadow-[0_0_14px_color-mix(in_oklab,var(--color-accent)_55%,transparent)]"
-            : "bg-ink-700 border border-[var(--line-strong)]",
+            ? "bg-[var(--color-accent)] border border-white/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_0_14px_color-mix(in_oklab,var(--color-accent)_55%,transparent)]"
+            : "bevel-input",
         )}
       >
         <span
           className={cx(
-            "pointer-events-none block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-150",
-            checked ? "translate-x-[18px]" : "translate-x-[3px]",
+            "pointer-events-none block h-4 w-4 rounded-full bg-white shadow-[0_2px_4px_rgba(0,0,0,0.4)] transition-transform duration-150",
+            checked ? "translate-x-[20px]" : "translate-x-[3px]",
           )}
         />
       </button>
@@ -308,7 +357,7 @@ export function Avatar({
   className?: string;
 }) {
   const { src, fallbackText } = resolveAvatarSrc(value);
-  const accent = color || "#7c6cff";
+  const accent = color || "#6c5ce7";
   const radius = size >= 48 ? "rounded-2xl" : size >= 28 ? "rounded-xl" : "rounded-lg";
   return (
     <div
@@ -321,16 +370,19 @@ export function Avatar({
         width: size,
         height: size,
         fontSize: Math.round(size * 0.5),
-        background: `radial-gradient(circle at 30% 25%, ${accent}38, rgba(10,12,20,0.92))`,
-        boxShadow: size >= 32 ? `inset 0 1px 0 rgba(255,255,255,0.22), 0 6px 18px -6px ${accent}55` : `inset 0 1px 0 rgba(255,255,255,0.16)`,
+        background: `linear-gradient(180deg, #eff6ff 0%, #dbeafe 100%)`,
+        boxShadow:
+          size >= 32
+            ? `inset 0 1.5px 0 rgba(255,255,255,0.85), inset 0 -2px 0 rgba(15,23,42,0.22), 0 6px 16px -6px ${accent}66`
+            : `inset 0 1px 0 rgba(255,255,255,0.75), inset 0 -1px 0 rgba(15,23,42,0.2)`,
       }}
     >
       {src ? (
         <img src={src} alt="" className="w-full h-full object-cover" draggable={false} />
       ) : (
-        <span className="text-white font-semibold">{fallbackText}</span>
+        <span className="text-ink-900 font-semibold">{fallbackText}</span>
       )}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/[0.12] via-transparent to-black/25" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/[0.14] via-transparent to-black/15" />
     </div>
   );
 }
@@ -351,17 +403,20 @@ export function AvatarPicker({
           <button
             key={item.id}
             type="button"
-            onClick={() => onChange(item.path)}
+            onClick={(e) => {
+              triggerAnimePop(e.currentTarget);
+              onChange(item.path);
+            }}
             title={item.label}
             className={cx(
               "group flex flex-col items-center gap-1 p-1.5 rounded-xl border transition-all",
               active
-                ? "border-[var(--color-accent)] bg-[var(--color-accent)]/15 shadow-[0_0_16px_rgba(124,108,255,0.28)]"
-                : "border-[var(--line-subtle)] bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] hover:border-[var(--line-strong)]",
+                ? "bevel-card border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/35"
+                : "bevel-btn",
             )}
           >
-            <Avatar value={item.path} size={40} color={item.accent} className="group-hover:scale-105 transition-transform" />
-            <span className="text-[10px] text-ink-300 font-medium truncate max-w-full capitalize">{item.id}</span>
+            <Avatar value={item.path} size={42} color={item.accent} className="group-hover:scale-105 transition-transform" />
+            <span className="text-[10px] text-ink-200 font-medium truncate max-w-full capitalize">{item.id}</span>
           </button>
         );
       })}

@@ -15,7 +15,8 @@ import {
   X,
 } from "lucide-react";
 import type { BrowserFrame, BrowserStatus, BrowserTab, ClientRequest } from "@opencrew/contracts";
-import { Avatar, Badge, Button, Card, EmptyState, IconButton, Input } from "../components/ui";
+import { Avatar, Badge, Button, Card, EmptyState, IconButton, Input, SectionHeader } from "../components/ui";
+import { Section3DIcon } from "../components/Bevel3DIcons";
 import { useStore } from "../lib/store";
 import { cx, timeAgo } from "../lib/format";
 
@@ -235,7 +236,8 @@ winget install Hibbiki.Chromium # Windows</pre>
 
   return (
     <div className="h-full flex flex-col min-w-0">
-      <header className="h-14 shrink-0 border-b border-[var(--line-subtle)] px-4 flex items-center gap-2.5 glass">
+      <header className="h-14 shrink-0 border-b bevel-panel px-4 flex items-center gap-2.5">
+        <Section3DIcon name="browser" size="sm" active />
         <Avatar
           value={activeAgent ? activeAgent.avatar : "/avatars/browser-core.png"}
           size={34}

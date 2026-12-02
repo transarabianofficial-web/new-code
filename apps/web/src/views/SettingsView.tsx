@@ -29,6 +29,7 @@ import {
 import type { AppSettings, ProviderId } from "@opencrew/contracts";
 import { BUILTIN_MODELS, PROVIDERS } from "@opencrew/contracts";
 import { Badge, Button, Card, Input, SectionTitle, Select, Toggle } from "../components/ui";
+import { Section3DIcon } from "../components/Bevel3DIcons";
 import { useStore } from "../lib/store";
 import { cx } from "../lib/format";
 import {
@@ -146,11 +147,14 @@ export function SettingsView() {
 
       <div className="flex-1 min-h-0 flex">
         {/* Sidebar */}
-        <aside className="w-64 shrink-0 border-r border-[var(--line-subtle)] bg-ink-900/65 glass flex flex-col min-h-0">
+        <aside className="w-64 shrink-0 border-r bevel-panel flex flex-col min-h-0">
           {scope === "user" ? (
             <>
               <div className="p-4 pb-2 space-y-3">
-                <h1 className="text-base font-semibold px-1">Your settings</h1>
+                <div className="flex items-center gap-2.5 px-1">
+                  <Section3DIcon name="settings" size="sm" active />
+                  <h1 className="text-base font-semibold">Your settings</h1>
+                </div>
                 <div className="relative">
                   <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
                   <Input

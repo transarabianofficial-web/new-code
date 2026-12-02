@@ -437,12 +437,12 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
       <div className={cx("flex-1 min-w-0 flex flex-col relative", store.settings.chatBackground === "subtle-grid" && "dotted-canvas")}>
         {/* Top Bar */}
         <header
-          className="h-12 shrink-0 border-b border-[var(--line-subtle)] px-4 flex items-center gap-2 glass z-20"
+          className="h-12 shrink-0 border-b bevel-panel px-4 flex items-center gap-2 z-20"
           onClick={(e) => e.stopPropagation()}
         >
-          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={28} color={agent?.color ?? "#7c6cff"} />
+          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={30} color={agent?.color ?? "#7c6cff"} />
 
-          <span className="text-xs font-semibold uppercase tracking-wide px-2 py-0.5 rounded-lg bg-[var(--chip-bg)] border border-[var(--line-strong)] text-ink-100">
+          <span className="text-xs font-semibold uppercase tracking-wide px-2.5 py-1 rounded-xl bevel-pill text-ink-100">
             {agent?.name ?? conversation.title}
           </span>
 
@@ -526,7 +526,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                     setBrowseProvider(agent.provider);
                     setModelDropdownOpen((v) => !v);
                   }}
-                  className="h-7 px-2.5 rounded-full bg-[var(--chip-bg)] border border-[var(--line-strong)] hover:bg-[var(--chip-hover)] flex items-center gap-1.5 text-xs text-ink-200 transition-all"
+                  className="h-7 px-2.5 rounded-full bevel-pill flex items-center gap-1.5 text-xs text-ink-100 font-medium transition-all"
                 >
                   <Monitor size={12} className="text-[var(--color-accent-soft)]" />
                   <span className="max-w-[135px] truncate">{agent.model}</span>
@@ -907,7 +907,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
               </div>
             </MotionPopover>
 
-            <div className="rounded-3xl border border-[var(--line-strong)] bg-ink-900/75 glass focus-within:border-[var(--color-accent)] focus-within:shadow-[0_0_0_1px_var(--color-accent),0_12px_36px_-12px_color-mix(in_oklab,var(--color-accent)_45%,transparent)] transition-all px-3 py-2 flex items-end gap-2 shadow-2xl">
+            <div className="rounded-3xl bevel-card focus-within:border-[var(--color-accent)] focus-within:ring-2 focus-within:ring-[var(--color-accent)]/25 transition-all px-3 py-2 flex items-end gap-2">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -925,8 +925,8 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                 className={cx(
                   "h-8 w-8 shrink-0 rounded-full flex items-center justify-center transition-all",
                   plusMenuOpen
-                    ? "bg-[var(--color-accent)] text-white rotate-45"
-                    : "text-ink-400 hover:text-ink-100 hover:bg-[var(--chip-hover)]",
+                    ? "btn-primary-sheen text-white rotate-45"
+                    : "bevel-btn text-ink-200 hover:text-ink-100",
                 )}
               >
                 {uploading ? <Loader2 size={15} className="animate-spin" /> : <Plus size={17} />}
@@ -952,7 +952,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                 aria-label="Voice dictation"
                 className={cx(
                   "h-8 w-8 shrink-0 rounded-full flex items-center justify-center transition-colors",
-                  listening ? "bg-rose-500/20 text-rose-300" : "text-ink-400 hover:text-ink-100 hover:bg-[var(--chip-hover)]",
+                  listening ? "bg-rose-500/20 text-rose-300 border border-rose-400/40" : "bevel-btn text-ink-300 hover:text-ink-100",
                 )}
                 title="Voice dictation"
               >
@@ -969,8 +969,8 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                 className={cx(
                   "h-8 w-8 shrink-0 rounded-full flex items-center justify-center transition-all",
                   text.trim() || attachments.length > 0
-                    ? "bg-[var(--color-accent)] text-white hover:opacity-90"
-                    : "bg-[var(--chip-bg)] border border-[var(--line-strong)] text-ink-200 hover:text-ink-100 hover:bg-[var(--chip-hover)]",
+                    ? "btn-primary-sheen text-white"
+                    : "bevel-btn text-ink-100",
                 )}
               >
                 {text.trim() || attachments.length > 0 ? <ArrowUp size={15} /> : <AudioLines size={15} />}
@@ -983,7 +983,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
       {/* Right Workspace & Agent Details Inspector */}
       {inspectorOpen && agent && (
         <aside
-          className="w-72 shrink-0 border-l border-[var(--line-subtle)] bg-ink-900/70 backdrop-blur-xl flex flex-col overflow-y-auto p-4 space-y-5 z-10"
+          className="w-72 shrink-0 border-l bevel-panel flex flex-col overflow-y-auto p-4 space-y-5 z-10"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center justify-between">
@@ -1389,9 +1389,19 @@ function MessageBlock({
   const chatColor = settings.chatColor || "#db2777";
   const userBubbleStyle: React.CSSProperties | undefined = isUser
     ? settings.bubbleStyle === "solid"
-      ? { backgroundColor: chatColor, color: "#ffffff", borderColor: "transparent" }
+      ? {
+          background: `linear-gradient(180deg, color-mix(in oklab, ${chatColor} 88%, #ffffff), ${chatColor})`,
+          color: "#ffffff",
+          borderColor: "rgba(255,255,255,0.28)",
+          boxShadow: "inset 0 1.5px 0 rgba(255,255,255,0.34), inset 0 -2px 0 rgba(0,0,0,0.32), 0 8px 18px -6px rgba(0,0,0,0.45)",
+        }
       : settings.bubbleStyle === "gradient"
-        ? { backgroundImage: `linear-gradient(135deg, ${chatColor}, #7c3aed)`, color: "#ffffff", borderColor: "transparent" }
+        ? {
+            backgroundImage: `linear-gradient(135deg, ${chatColor}, #7c3aed)`,
+            color: "#ffffff",
+            borderColor: "rgba(255,255,255,0.28)",
+            boxShadow: "inset 0 1.5px 0 rgba(255,255,255,0.34), inset 0 -2px 0 rgba(0,0,0,0.32), 0 8px 18px -6px rgba(0,0,0,0.45)",
+          }
         : { backgroundColor: `${chatColor}26`, borderColor: `${chatColor}55` }
     : undefined;
 
@@ -1443,8 +1453,8 @@ function MessageBlock({
           className={cx(
             "rounded-2xl px-4 py-2.5 border text-sm",
             isUser
-              ? "rounded-tr-sm shadow-sm"
-              : "bg-ink-850 border-[var(--line-subtle)] rounded-tl-sm",
+              ? "rounded-tr-sm"
+              : "bevel-card rounded-tl-sm",
           )}
         >
           {message.text ? (

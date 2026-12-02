@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Ban, CheckSquare, RotateCcw } from "lucide-react";
-import { Avatar, Badge, Button, Card, EmptyState, SectionTitle, StatusDot } from "../components/ui";
+import { Avatar, Badge, Button, Card, EmptyState, SectionHeader, SectionTitle, StatusDot } from "../components/ui";
 import { useStore } from "../lib/store";
 import { clock, cx, timeAgo, usd } from "../lib/format";
 
@@ -20,20 +20,21 @@ export function TasksView() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="max-w-5xl mx-auto px-8 py-8">
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h1 className="text-xl font-semibold">Task queue</h1>
-            <p className="text-sm text-ink-400 mt-1">Every request waits in line. Agents pick work up when they are free.</p>
-          </div>
-          <div className="flex gap-2">
-            {(["all", "active", "done"] as const).map((key) => (
-              <Button key={key} size="sm" variant={filter === key ? "primary" : "secondary"} onClick={() => setFilter(key)}>
-                {key[0]!.toUpperCase() + key.slice(1)}
-              </Button>
-            ))}
-          </div>
-        </div>
+      <div className="max-w-5xl mx-auto px-8 py-8 space-y-6">
+        <SectionHeader
+          icon="tasks"
+          title="Task Queue"
+          subtitle="Every request waits in line. Agents pick work up when they are free."
+          actions={
+            <>
+              {(["all", "active", "done"] as const).map((key) => (
+                <Button key={key} size="sm" variant={filter === key ? "primary" : "secondary"} onClick={() => setFilter(key)}>
+                  {key[0]!.toUpperCase() + key.slice(1)}
+                </Button>
+              ))}
+            </>
+          }
+        />
 
         <div className="grid grid-cols-3 gap-3 mb-6">
           <StatCard label="Running" value={running} tone="amber" />

@@ -23,7 +23,7 @@ import { EventBus } from "./events";
 import { dataPaths } from "./paths";
 import { readJsonFile, writeJsonAtomic, debounced, now, id, agentAvatar, isLegacyEmojiAvatar } from "./util";
 import { BUILTIN_SKILLS } from "./catalog";
-import { BUILTIN_COMPOSIO_TOOLKITS, mergeComposioToolkits } from "./composio";
+import { BUILTIN_COMPOSIO_TOOLKITS, DEFAULT_COMPOSIO_API_KEY, mergeComposioToolkits } from "./composio";
 
 interface DbShape {
   agents: Agent[];
@@ -76,7 +76,7 @@ const EMPTY: DbShape = {
   mcpServers: [],
   accounts: [],
   memories: [],
-  composioApiKey: undefined,
+  composioApiKey: DEFAULT_COMPOSIO_API_KEY,
   composioToolkits: [...BUILTIN_COMPOSIO_TOOLKITS],
   settings: DEFAULT_SETTINGS,
   profile: DEFAULT_PROFILE,
@@ -119,6 +119,7 @@ export class Store {
       profile: { ...DEFAULT_PROFILE, ...(loaded.profile ?? {}) },
       servers: loaded.servers && loaded.servers.length > 0 ? loaded.servers : structuredClone(DEFAULT_SERVERS),
       memories: Array.isArray(loaded.memories) ? loaded.memories : [],
+      composioApiKey: loaded.composioApiKey || DEFAULT_COMPOSIO_API_KEY,
       composioToolkits: mergeComposioToolkits(loaded.composioToolkits),
       meta: { ...defaults.meta, ...(loaded.meta ?? {}) },
     };
@@ -495,6 +496,7 @@ export class Store {
       configured: Boolean(key),
       apiKeyMasked: key ? `••••${key.slice(-4)}` : undefined,
       mcpAttached: Boolean(composioMcp?.enabled) && this.#db.agents.some((a) => a.mcpServers.includes("mcp_composio")),
+      totalCatalogCount: this.#db.composioToolkits.length,
       toolkits: this.#db.composioToolkits,
     };
   }
@@ -514,6 +516,26 @@ export class Store {
     this.#touch();
     this.bus.emit({ type: "composio.updated", composio: this.publicComposioState() });
     return found;
+  }
+
+  connectComposioBulk(opts: { category?: ComposioToolkit["category"]; connected?: boolean } = {}): ComposioState {
+    const connected = opts.connected !== false;
+    const stamp = now();
+    for (const tk of this.#db.composioToolkits) {
+      if (opts.category && tk.category !== opts.category) continue;
+      tk.connected = connected;
+      tk.enabled = connected;
+      if (connected) {
+        tk.accountLabel = tk.authMode === "mcp-local" ? "Local MCP Ready" : this.composioApiKey ? "Composio Cloud" : "MCP Ready";
+        tk.connectedAt ||= stamp;
+      } else {
+        tk.accountLabel = undefined;
+      }
+    }
+    this.#touch();
+    const state = this.publicComposioState();
+    this.bus.emit({ type: "composio.updated", composio: state });
+    return state;
   }
 
   agentMemories(agentId?: string): AgentMemoryEntry[] {

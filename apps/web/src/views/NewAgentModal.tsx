@@ -40,13 +40,15 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
   useEffect(() => {
     if (!open) return;
     setName("");
-    setAvatar(AGENT_AVATARS[0]!.path);
+    const used = new Set(store.agents.map((a) => a.avatar));
+    const nextAvatar = AGENT_AVATARS.find((opt) => !used.has(opt.path))?.path ?? AGENT_AVATARS[store.agents.length % AGENT_AVATARS.length]!.path;
+    setAvatar(nextAvatar);
     setRole("AI teammate");
     setProvider("opencode");
     setModel("opencode/big-pickle");
     setInstructions("");
     setSkills(["skill_code_review", "skill_browser"]);
-  }, [open]);
+  }, [open, store.agents]);
 
   const { request } = store;
   useEffect(() => {

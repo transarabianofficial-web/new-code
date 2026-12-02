@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, Clock, GitBranch, Play, Plus, ShieldCheck, Trash2, X, Zap } from "lucide-react";
 import type { Workflow, WorkflowStep } from "@opencrew/contracts";
-import { Badge, Button, Card, Input, Modal, Textarea, Toggle } from "../components/ui";
+import { Badge, Button, Card, Input, Modal, SectionHeader, Textarea, Toggle } from "../components/ui";
+import { Section3DIcon } from "../components/Bevel3DIcons";
 import { useStore } from "../lib/store";
 import { cx, timeAgo } from "../lib/format";
 
@@ -143,8 +144,9 @@ export function WorkflowsView() {
 
   return (
     <div className="h-full flex flex-col min-w-0 bg-transparent">
-      {/* Top tab bar matching Page 2 */}
-      <div className="h-11 shrink-0 border-b border-[var(--line-subtle)] px-3 flex items-center gap-1.5 bg-ink-900/65 glass overflow-x-auto">
+      {/* Top tab bar */}
+      <div className="h-12 shrink-0 border-b bevel-panel px-3 flex items-center gap-2 overflow-x-auto">
+        <Section3DIcon name={subMode === "schedule" ? "schedule" : "workflows"} size="xs" active />
         <div className="relative">
           <button
             onClick={() => setDropdownOpen((v) => !v)}

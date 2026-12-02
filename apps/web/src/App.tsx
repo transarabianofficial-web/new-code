@@ -1,36 +1,25 @@
 import { useEffect, useMemo, useState } from "react";
+import { motion } from "motion/react";
 import {
-  Archive,
   ArrowLeft,
   ArrowRight,
-  BarChart3,
   Bookmark,
-  CalendarClock,
   Check,
-  CheckSquare,
   CircleDot,
-  Globe,
   Hash,
-  HelpCircle,
-  KeyRound,
-  MessageSquare,
-  MoreHorizontal,
   PanelLeft,
   Pin,
-  Plug,
   Plus,
   Search,
-  Settings,
   SlidersHorizontal,
   Sparkles,
   Star,
-  Workflow,
   X,
-  Zap,
 } from "lucide-react";
 import type { Conversation } from "@opencrew/contracts";
-import { Avatar, Badge, Button, Input, Modal, StatusDot } from "./components/ui";
-import { SpatialAuroraCanvas } from "./components/MotionStudio";
+import { Avatar, Button, Input, Modal, StatusDot } from "./components/ui";
+import { Section3DIcon, type SectionIconId } from "./components/Bevel3DIcons";
+import { MotionPopover, MotionViewShell, triggerAnimePop } from "./components/MotionStudio";
 import {
   BuyCreditsModal,
   CHANGELOG_ENTRIES,
@@ -56,22 +45,22 @@ import { WorkflowsView } from "./views/WorkflowsView";
 interface RailItemDef {
   id: string;
   label: string;
-  icon: React.ReactNode;
+  icon3d: SectionIconId;
   isActive: (viewKind: string, viewTab?: string) => boolean;
   go: (store: ReturnType<typeof useStore>) => void;
 }
 
 const PINNABLE_ITEMS: RailItemDef[] = [
-  { id: "workflows", label: "Workflows", icon: <Workflow size={17} />, isActive: (k, t) => k === "workflows" && t !== "schedule", go: (s) => s.setView({ kind: "workflows", tab: "canvas" }) },
-  { id: "threads", label: "Threads", icon: <CheckSquare size={17} />, isActive: (k) => k === "threads", go: (s) => s.setView({ kind: "threads" }) },
-  { id: "composio", label: "Composio Apps", icon: <Plug size={17} />, isActive: (k) => k === "composio", go: (s) => s.setView({ kind: "composio" }) },
-  { id: "schedule", label: "Schedule", icon: <CalendarClock size={17} />, isActive: (k, t) => k === "workflows" && t === "schedule", go: (s) => s.setView({ kind: "workflows", tab: "schedule" }) },
-  { id: "usage", label: "Usage", icon: <BarChart3 size={17} />, isActive: (k) => k === "usage", go: (s) => s.setView({ kind: "usage" }) },
-  { id: "library", label: "Library", icon: <Archive size={17} />, isActive: (k) => k === "library", go: (s) => s.setView({ kind: "library" }) },
-  { id: "providers", label: "Providers", icon: <KeyRound size={17} />, isActive: (k, t) => k === "settings" && t === "providers", go: (s) => s.setView({ kind: "settings", scope: "server", tab: "providers" }) },
-  { id: "browser", label: "Browser", icon: <Globe size={17} />, isActive: (k) => k === "browser", go: (s) => s.setView({ kind: "browser" }) },
-  { id: "tasks", label: "Tasks", icon: <Zap size={17} />, isActive: (k) => k === "tasks", go: (s) => s.setView({ kind: "tasks" }) },
-  { id: "rea", label: "REA Lab", icon: <Sparkles size={17} />, isActive: (k) => k === "rea", go: (s) => s.setView({ kind: "rea" }) },
+  { id: "workflows", label: "Workflows", icon3d: "workflows", isActive: (k, t) => k === "workflows" && t !== "schedule", go: (s) => s.setView({ kind: "workflows", tab: "canvas" }) },
+  { id: "threads", label: "Threads", icon3d: "threads", isActive: (k) => k === "threads", go: (s) => s.setView({ kind: "threads" }) },
+  { id: "composio", label: "Composio Apps", icon3d: "composio", isActive: (k) => k === "composio", go: (s) => s.setView({ kind: "composio" }) },
+  { id: "schedule", label: "Schedule", icon3d: "schedule", isActive: (k, t) => k === "workflows" && t === "schedule", go: (s) => s.setView({ kind: "workflows", tab: "schedule" }) },
+  { id: "usage", label: "Usage", icon3d: "usage", isActive: (k) => k === "usage", go: (s) => s.setView({ kind: "usage" }) },
+  { id: "library", label: "Library", icon3d: "library", isActive: (k) => k === "library", go: (s) => s.setView({ kind: "library" }) },
+  { id: "providers", label: "Providers", icon3d: "providers", isActive: (k, t) => k === "settings" && t === "providers", go: (s) => s.setView({ kind: "settings", scope: "server", tab: "providers" }) },
+  { id: "browser", label: "Browser", icon3d: "browser", isActive: (k) => k === "browser", go: (s) => s.setView({ kind: "browser" }) },
+  { id: "tasks", label: "Tasks", icon3d: "tasks", isActive: (k) => k === "tasks", go: (s) => s.setView({ kind: "tasks" }) },
+  { id: "rea", label: "REA Lab", icon3d: "rea", isActive: (k) => k === "rea", go: (s) => s.setView({ kind: "rea" }) },
 ];
 
 export default function App() {
@@ -99,7 +88,6 @@ function Shell() {
   const [chatSearchTrigger, setChatSearchTrigger] = useState(0);
   const [promoDismissed, setPromoDismissed] = useState(() => localStorage.getItem("opencrew.promoDismissed") === "1");
 
-  // Default to the first DM once the snapshot arrives.
   useEffect(() => {
     if (!store.activeConversationId && store.conversations.length > 0) {
       const firstDm = store.conversations.find((c) => c.kind === "dm") ?? store.conversations[0]!;
@@ -107,7 +95,6 @@ function Shell() {
     }
   }, [store.conversations, store.activeConversationId]);
 
-  // Apply appearance tokens dynamically.
   useEffect(() => {
     document.documentElement.classList.toggle("no-blur", !store.settings.blurEffects);
   }, [store.settings.blurEffects]);
@@ -118,12 +105,11 @@ function Shell() {
       store.settings.theme === "light" ||
       (store.settings.theme === "system" && !matchMedia("(prefers-color-scheme: dark)").matches);
     root.setAttribute("data-theme", isLight ? "light" : "dark");
-    root.style.setProperty("--chat-color", store.settings.chatColor || "#db2777");
+    root.style.setProperty("--chat-color", store.settings.chatColor || "#6c5ce7");
     root.style.setProperty("--logo-color", store.settings.logoColor || "#c4b5fd");
     root.style.fontSize = `${store.settings.interfaceSize || 100}%`;
   }, [store.settings.theme, store.settings.chatColor, store.settings.logoColor, store.settings.interfaceSize]);
 
-  // Global keyboard shortcuts matching Page 11!
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -213,12 +199,6 @@ function Shell() {
   }, [store.conversations, query, chatTab, store.settings.chatSort]);
 
   const savedCount = store.conversations.filter((c) => !c.archived && (c.starred || c.saved)).length;
-  const resolvedTheme: "dark" | "light" =
-    store.settings.theme === "light" ||
-    (store.settings.theme === "system" && typeof matchMedia !== "undefined" && !matchMedia("(prefers-color-scheme: dark)").matches)
-      ? "light"
-      : "dark";
-
   const pinnedIds = store.settings.pinnedNavItems?.length
     ? Array.from(new Set([...store.settings.pinnedNavItems, "composio"]))
     : ["workflows", "threads", "composio", "usage", "library", "browser"];
@@ -229,6 +209,7 @@ function Shell() {
   const activeViewTab = store.view.kind === "workflows" ? store.view.tab : store.view.kind === "settings" ? store.view.tab : undefined;
   const inFullScreenSettings = store.view.kind === "settings";
   const currentServer = store.servers.find((s) => s.local) ?? store.servers[0];
+  const viewKey = `${store.view.kind}-${activeViewTab ?? ""}`;
 
   const togglePinNav = (navId: string) => {
     const next = pinnedIds.includes(navId) ? pinnedIds.filter((x) => x !== navId) : [...pinnedIds, navId];
@@ -249,190 +230,183 @@ function Shell() {
   };
 
   return (
-    <div className="h-full flex bg-transparent text-ink-100 relative" onClick={closeAllPopovers}>
-      <SpatialAuroraCanvas theme={resolvedTheme} />
-
-      {/* Live Dynamic Island (Page 18) */}
+    <div className="h-full flex bg-ink-950 text-ink-100 relative" onClick={closeAllPopovers}>
       {store.settings.dynamicIslandEnabled && <DynamicIslandOverlay />}
-
-      {/* Live Agent Dock (Page 19) */}
       {store.settings.agentDockEnabled && <AgentDockOverlay />}
 
-      {/* Full-screen Settings mode (Pages 7-21) OR Main 3-tier workspace */}
       {inFullScreenSettings ? (
         <main className="flex-1 min-w-0 relative z-10">
           <SettingsView />
         </main>
       ) : (
         <>
-          {/* Tier 1: Leftmost Slim Icon Rail */}
+          {/* Tier 1: Leftmost 3D Beveled Section Icon Rail */}
           <nav
-            className="w-[56px] shrink-0 border-r border-[var(--line-subtle)] bg-ink-950/75 glass flex flex-col items-center py-2.5 gap-1.5 z-30"
+            className="w-[64px] shrink-0 border-r bevel-panel flex flex-col items-center py-2.5 gap-1.5 z-30"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Original 3D App Brand Logo */}
+            {/* Brand Logo */}
             <button
-              onClick={() => store.setView({ kind: "chat", conversationId: store.activeConversationId ?? undefined })}
-              className="h-9 w-9 rounded-xl overflow-hidden border border-[var(--line-strong)] shadow-md hover:scale-105 transition-transform mb-1 bg-ink-900"
+              onClick={(e) => {
+                triggerAnimePop(e.currentTarget);
+                store.setView({ kind: "chat", conversationId: store.activeConversationId ?? undefined });
+              }}
+              className="h-10 w-10 rounded-2xl bevel-tile overflow-hidden hover:scale-105 transition-transform mb-1 bg-ink-900"
               title="OpenCrew Home"
             >
               <img src="/brand-logo.png" alt="OpenCrew" className="w-full h-full object-cover" draggable={false} />
             </button>
 
-            {/* Primary Chats/Agents icon */}
             <RailButton
-              active={store.view.kind === "chat" || store.view.kind === "agents"}
-              label="Chats & Agents"
+              active={store.view.kind === "chat"}
+              label="Chats"
+              icon3d="chat"
               onClick={() => store.setView({ kind: "chat", conversationId: store.activeConversationId ?? undefined })}
-            >
-              <MessageSquare size={17} />
-            </RailButton>
+            />
 
-            {/* Pinned workspace views */}
+            <RailButton
+              active={store.view.kind === "agents"}
+              label="Agents"
+              icon3d="agents"
+              onClick={() => store.setView({ kind: "agents" })}
+            />
+
             {pinnedRailItems.map((item) => (
               <RailButton
                 key={item.id}
                 active={item.isActive(store.view.kind, activeViewTab)}
                 label={item.label}
+                icon3d={item.icon3d}
                 onClick={() => item.go(store)}
-              >
-                {item.icon}
-              </RailButton>
+              />
             ))}
 
-            {/* "..." More Popover (Page 6) */}
+            {/* "..." More Views Popover */}
             <div className="relative">
               <RailButton
                 active={moreMenuOpen}
                 label="More views"
+                icon3d="more"
                 onClick={() => {
                   setHelpMenuOpen(false);
                   setServerMenuOpen(false);
                   setMoreMenuOpen((v) => !v);
                 }}
-              >
-                <MoreHorizontal size={17} />
-              </RailButton>
+              />
 
-              {moreMenuOpen && (
-                <div className="absolute left-12 top-0 z-50 w-56 rounded-xl border border-ink-700 glass-popover p-1.5 shadow-2xl space-y-0.5">
-                  {PINNABLE_ITEMS.map((item) => {
-                    const isPinned = pinnedIds.includes(item.id);
-                    return (
-                      <div key={item.id} className="flex items-center gap-1 rounded-lg hover:bg-ink-800/80 pr-1.5">
-                        <button
-                          onClick={() => {
-                            item.go(store);
-                            setMoreMenuOpen(false);
-                          }}
-                          className="flex-1 flex items-center gap-2.5 px-2.5 py-2 text-xs text-ink-200 hover:text-ink-100 text-left"
-                        >
-                          <span className="text-ink-400">{item.icon}</span>
-                          <span>{item.label}</span>
-                        </button>
-                        <button
-                          onClick={() => togglePinNav(item.id)}
-                          title={isPinned ? "Unpin from rail" : "Pin to rail"}
-                          className={cx("h-6 w-6 rounded flex items-center justify-center", isPinned ? "text-ink-200" : "text-ink-600 hover:text-ink-300")}
-                        >
-                          <Pin size={12} />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+              <MotionPopover open={moreMenuOpen} className="absolute left-14 top-0 z-50 w-60 rounded-2xl glass-popover p-2 space-y-1">
+                {PINNABLE_ITEMS.map((item) => {
+                  const isPinned = pinnedIds.includes(item.id);
+                  return (
+                    <div key={item.id} className="flex items-center gap-1.5 rounded-xl hover:bg-[var(--chip-hover)] pr-1.5">
+                      <button
+                        onClick={() => {
+                          item.go(store);
+                          setMoreMenuOpen(false);
+                        }}
+                        className="flex-1 flex items-center gap-2.5 px-2 py-1.5 text-xs font-medium text-ink-200 hover:text-ink-100 text-left"
+                      >
+                        <Section3DIcon name={item.icon3d} size="xs" />
+                        <span>{item.label}</span>
+                      </button>
+                      <button
+                        onClick={() => togglePinNav(item.id)}
+                        title={isPinned ? "Unpin from rail" : "Pin to rail"}
+                        className={cx("h-6 w-6 rounded-lg flex items-center justify-center", isPinned ? "text-ink-100" : "text-ink-500 hover:text-ink-300")}
+                      >
+                        <Pin size={12} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </MotionPopover>
             </div>
 
             {/* Bottom Utility Stack */}
-            <div className="mt-auto flex flex-col items-center gap-1.5 w-full">
-              {/* Credits sparkle pill */}
+            <div className="mt-auto flex flex-col items-center gap-1.5 w-full pt-1">
               <button
-                onClick={() => setBuyCreditsOpen(true)}
-                className="flex flex-col items-center gap-0.5 py-1 px-1.5 rounded-lg hover:bg-ink-800/70 transition-colors"
+                onClick={(e) => {
+                  triggerAnimePop(e.currentTarget);
+                  setBuyCreditsOpen(true);
+                }}
+                className="flex flex-col items-center gap-1 py-1 px-1.5 rounded-xl hover:bg-[var(--chip-hover)] transition-colors"
                 title={`Credits: ${store.profile.credits}`}
               >
-                <Sparkles size={14} className="text-[var(--color-accent-soft)]" />
-                <span className="text-[10px] font-medium px-1.5 py-0.2 rounded-full bg-ink-800 text-ink-200 border border-ink-700">
+                <Section3DIcon name="credits" size="xs" />
+                <span className="text-[10px] font-semibold px-1.5 rounded-full bevel-pill text-ink-100 flex items-center gap-0.5">
+                  <Sparkles size={8} className="text-[var(--color-accent-soft)]" />
                   {store.profile.credits}
                 </span>
               </button>
 
-              {/* Help "?" Popover (Page 23) */}
               <div className="relative">
                 <RailButton
                   active={helpMenuOpen}
                   label="Help & What's new"
+                  icon3d="help"
                   onClick={() => {
                     setMoreMenuOpen(false);
                     setServerMenuOpen(false);
                     setHelpMenuOpen((v) => !v);
                   }}
-                >
-                  <HelpCircle size={17} />
-                </RailButton>
+                />
 
-                {helpMenuOpen && (
-                  <div className="absolute left-12 bottom-0 z-50 w-72 rounded-xl border border-ink-700 glass-popover p-2 shadow-2xl space-y-2">
-                    <div className="px-2 py-1 text-[11px] font-semibold text-ink-400">What's new</div>
-                    <div className="space-y-1">
-                      {CHANGELOG_ENTRIES.map((c) => (
-                        <button
-                          key={c.title}
-                          onClick={() => {
-                            setHelpMenuOpen(false);
-                            setChangelogOpen(true);
-                          }}
-                          className="w-full px-2 py-1.5 rounded-lg hover:bg-ink-800 text-left flex items-center justify-between gap-2"
-                        >
-                          <span className="text-xs text-ink-200 truncate">{c.title}</span>
-                          <span className="text-[10px] text-ink-500 shrink-0">{c.date}</span>
-                        </button>
-                      ))}
-                    </div>
-                    <button
-                      onClick={() => {
-                        setHelpMenuOpen(false);
-                        setChangelogOpen(true);
-                      }}
-                      className="w-full px-2 py-1.5 rounded-lg hover:bg-ink-800 text-xs text-[var(--color-accent-soft)] text-left"
-                    >
-                      Full changelog →
-                    </button>
-                    <div className="border-t border-ink-700/70 pt-1.5 space-y-0.5 text-xs">
+                <MotionPopover open={helpMenuOpen} className="absolute left-14 bottom-0 z-50 w-72 rounded-2xl glass-popover p-2.5 space-y-2">
+                  <div className="px-2 py-1 text-[11px] font-semibold text-ink-400">What's new</div>
+                  <div className="space-y-1">
+                    {CHANGELOG_ENTRIES.map((c) => (
                       <button
-                        onClick={() => { setHelpMenuOpen(false); setShortcutsOpen(true); }}
-                        className="w-full px-2 py-1.5 rounded-lg hover:bg-ink-800 text-left text-ink-300"
+                        key={c.title}
+                        onClick={() => {
+                          setHelpMenuOpen(false);
+                          setChangelogOpen(true);
+                        }}
+                        className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left flex items-center justify-between gap-2"
                       >
-                        Keyboard shortcuts
+                        <span className="text-xs text-ink-200 truncate">{c.title}</span>
+                        <span className="text-[10px] text-ink-500 shrink-0">{c.date}</span>
                       </button>
-                      <button
-                        onClick={() => { setHelpMenuOpen(false); store.setView({ kind: "settings", scope: "user", tab: "billing" }); }}
-                        className="w-full px-2 py-1.5 rounded-lg hover:bg-ink-800 text-left text-ink-300"
-                      >
-                        What are credits?
-                      </button>
-                      <button
-                        onClick={() => { setHelpMenuOpen(false); store.setView({ kind: "settings", scope: "user", tab: "computer-use" }); }}
-                        className="w-full px-2 py-1.5 rounded-lg hover:bg-ink-800 text-left text-ink-300"
-                      >
-                        Computer Use & Virtual Browser
-                      </button>
-                    </div>
+                    ))}
                   </div>
-                )}
+                  <button
+                    onClick={() => {
+                      setHelpMenuOpen(false);
+                      setChangelogOpen(true);
+                    }}
+                    className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-xs text-[var(--color-accent-soft)] text-left"
+                  >
+                    Full changelog →
+                  </button>
+                  <div className="border-t border-[var(--line-subtle)] pt-1.5 space-y-0.5 text-xs">
+                    <button
+                      onClick={() => { setHelpMenuOpen(false); setShortcutsOpen(true); }}
+                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left text-ink-200"
+                    >
+                      Keyboard shortcuts
+                    </button>
+                    <button
+                      onClick={() => { setHelpMenuOpen(false); store.setView({ kind: "settings", scope: "user", tab: "billing" }); }}
+                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left text-ink-200"
+                    >
+                      What are credits?
+                    </button>
+                    <button
+                      onClick={() => { setHelpMenuOpen(false); store.setView({ kind: "settings", scope: "user", tab: "computer-use" }); }}
+                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left text-ink-200"
+                    >
+                      Computer Use &amp; Virtual Browser
+                    </button>
+                  </div>
+                </MotionPopover>
               </div>
 
-              {/* Settings gear */}
               <RailButton
                 active={false}
                 label="Your settings"
+                icon3d="settings"
                 onClick={() => store.setView({ kind: "settings", scope: "user", tab: "general" })}
-              >
-                <Settings size={17} />
-              </RailButton>
+              />
 
-              {/* Server Switcher Avatar (Page 22) */}
               <div className="relative pt-0.5">
                 <button
                   onClick={() => {
@@ -441,89 +415,86 @@ function Shell() {
                     setServerMenuOpen((v) => !v);
                   }}
                   style={{ backgroundColor: currentServer?.color || "#ea580c" }}
-                  className="h-8 w-8 rounded-lg text-white font-bold text-xs flex items-center justify-center shadow hover:opacity-90 transition-opacity"
+                  className="h-8 w-8 rounded-xl bevel-tile text-white font-bold text-xs flex items-center justify-center hover:scale-105 transition-transform"
                   title={currentServer?.name ?? "Server"}
                 >
                   {(currentServer?.name ?? "O").slice(0, 1).toUpperCase()}
                 </button>
 
-                {serverMenuOpen && (
-                  <div className="absolute left-12 bottom-0 z-50 w-64 rounded-xl border border-ink-700 glass-popover p-2 shadow-2xl space-y-2">
-                    <div className="px-2 py-1.5 flex items-center justify-between text-xs">
-                      <span className="text-ink-400">Your credits</span>
-                      <span className="font-semibold text-ink-100 flex items-center gap-1">
-                        <Sparkles size={11} className="text-[var(--color-accent-soft)]" />
-                        {store.profile.credits}
-                      </span>
-                    </div>
-                    <div className="px-2 pb-1 flex items-center justify-between">
-                      <span className="text-xs text-ink-300">Buy credits</span>
-                      <button
-                        onClick={() => { setServerMenuOpen(false); setBuyCreditsOpen(true); }}
-                        className="px-2.5 h-6 rounded-full bg-[var(--color-accent)] text-white text-[11px] font-medium hover:opacity-90"
-                      >
-                        Get
-                      </button>
-                    </div>
-
-                    <div className="border-t border-ink-700/70 pt-2">
-                      <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-500">Servers</div>
-                      {store.servers.map((srv) => (
-                        <div key={srv.id} className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-ink-800 text-xs">
-                          <span
-                            style={{ backgroundColor: srv.color }}
-                            className="h-5 w-5 rounded text-white text-[10px] font-bold flex items-center justify-center shrink-0"
-                          >
-                            {srv.name.slice(0, 1).toUpperCase()}
-                          </span>
-                          <span className="flex-1 truncate text-ink-100">{srv.name}</span>
-                          {srv.connected && <Check size={12} className="text-emerald-400" />}
-                        </div>
-                      ))}
-                      <button
-                        onClick={() => { setServerMenuOpen(false); setAddServerOpen(true); }}
-                        className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-ink-800 text-xs text-ink-300 text-left mt-0.5"
-                      >
-                        <Plus size={13} /> Add a server
-                      </button>
-                    </div>
-
-                    <div className="border-t border-ink-700/70 pt-1.5 space-y-0.5 text-xs">
-                      <button
-                        onClick={() => {
-                          setServerMenuOpen(false);
-                          store.setView({ kind: "settings", scope: "server", tab: "server-general" });
-                        }}
-                        className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-ink-800 text-ink-200"
-                      >
-                        <span>Server settings</span>
-                        <span className="text-ink-500">›</span>
-                      </button>
-                      <button
-                        onClick={() => {
-                          setServerMenuOpen(false);
-                          store.setView({ kind: "agents" });
-                        }}
-                        className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-ink-800 text-ink-200"
-                      >
-                        <span>Manage teammates</span>
-                        <span className="text-ink-500">›</span>
-                      </button>
-                    </div>
+                <MotionPopover open={serverMenuOpen} className="absolute left-14 bottom-0 z-50 w-64 rounded-2xl glass-popover p-2.5 space-y-2">
+                  <div className="px-2 py-1.5 flex items-center justify-between text-xs">
+                    <span className="text-ink-400">Your credits</span>
+                    <span className="font-semibold text-ink-100 flex items-center gap-1">
+                      <Sparkles size={11} className="text-[var(--color-accent-soft)]" />
+                      {store.profile.credits}
+                    </span>
                   </div>
-                )}
+                  <div className="px-2 pb-1 flex items-center justify-between">
+                    <span className="text-xs text-ink-300">Buy credits</span>
+                    <button
+                      onClick={() => { setServerMenuOpen(false); setBuyCreditsOpen(true); }}
+                      className="px-2.5 h-6 rounded-full btn-primary-sheen text-white text-[11px] font-medium"
+                    >
+                      Get
+                    </button>
+                  </div>
+
+                  <div className="border-t border-[var(--line-subtle)] pt-2">
+                    <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-500">Servers</div>
+                    {store.servers.map((srv) => (
+                      <div key={srv.id} className="flex items-center gap-2 px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-xs">
+                        <span
+                          style={{ backgroundColor: srv.color }}
+                          className="h-5 w-5 rounded-lg bevel-tile text-white text-[10px] font-bold flex items-center justify-center shrink-0"
+                        >
+                          {srv.name.slice(0, 1).toUpperCase()}
+                        </span>
+                        <span className="flex-1 truncate text-ink-100">{srv.name}</span>
+                        {srv.connected && <Check size={12} className="text-emerald-400" />}
+                      </div>
+                    ))}
+                    <button
+                      onClick={() => { setServerMenuOpen(false); setAddServerOpen(true); }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-xs text-ink-300 text-left mt-0.5"
+                    >
+                      <Plus size={13} /> Add a server
+                    </button>
+                  </div>
+
+                  <div className="border-t border-[var(--line-subtle)] pt-1.5 space-y-0.5 text-xs">
+                    <button
+                      onClick={() => {
+                        setServerMenuOpen(false);
+                        store.setView({ kind: "settings", scope: "server", tab: "server-general" });
+                      }}
+                      className="w-full flex items-center justify-between px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-ink-200"
+                    >
+                      <span>Server settings</span>
+                      <span className="text-ink-500">›</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        setServerMenuOpen(false);
+                        store.setView({ kind: "agents" });
+                      }}
+                      className="w-full flex items-center justify-between px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-ink-200"
+                    >
+                      <span>Manage teammates</span>
+                      <span className="text-ink-500">›</span>
+                    </button>
+                  </div>
+                </MotionPopover>
               </div>
             </div>
           </nav>
 
-          {/* Tier 2: Collapsible Conversations Sidebar (Pages 1 & 3) */}
+          {/* Tier 2: Collapsible Beveled Conversations Sidebar */}
           <aside
             className={cx(
-              "shrink-0 border-r border-[var(--line-subtle)] bg-ink-900/65 glass flex flex-col transition-all overflow-hidden",
-              sidebarOpen ? "w-[276px]" : "w-0 border-0",
+              "shrink-0 border-r bevel-panel flex flex-col transition-all overflow-hidden",
+              sidebarOpen ? "w-[280px]" : "w-0 border-0",
             )}
           >
-            {/* Top Search + Filter + New Agent */}
             <div className="p-3 pb-2 flex items-center gap-1.5">
               <div className="relative flex-1">
                 <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
@@ -537,20 +508,22 @@ function Shell() {
               <button
                 onClick={cycleSort}
                 title={`Sort: ${store.settings.chatSort}`}
-                className="h-8 w-8 shrink-0 rounded-lg border border-ink-800 bg-ink-950/60 hover:bg-ink-800 flex items-center justify-center text-ink-400 hover:text-ink-100"
+                className="h-8 w-8 shrink-0 rounded-xl bevel-btn flex items-center justify-center text-ink-300 hover:text-ink-100"
               >
                 <SlidersHorizontal size={13} />
               </button>
               <button
-                onClick={() => setNewAgentOpen(true)}
+                onClick={(e) => {
+                  triggerAnimePop(e.currentTarget);
+                  setNewAgentOpen(true);
+                }}
                 title="New AI teammate (Ctrl+Shift+E)"
-                className="h-8 w-8 shrink-0 rounded-lg border border-ink-800 bg-ink-950/60 hover:bg-ink-800 flex items-center justify-center text-ink-300 hover:text-ink-100"
+                className="h-8 w-8 shrink-0 rounded-xl btn-primary-sheen text-white flex items-center justify-center"
               >
                 <Plus size={14} />
               </button>
             </div>
 
-            {/* All | Unread | Saved Tabs */}
             <div className="px-3 pb-2 flex items-center gap-1">
               {(
                 [
@@ -563,8 +536,8 @@ function Shell() {
                   key={t.id}
                   onClick={() => setChatTab(t.id)}
                   className={cx(
-                    "px-2 h-7 rounded-lg text-[11px] transition-colors whitespace-nowrap",
-                    chatTab === t.id ? "bg-[var(--chip-hover)] text-ink-100 font-medium" : "text-ink-400 hover:text-ink-200",
+                    "px-2.5 h-7 rounded-xl text-[11px] transition-all whitespace-nowrap",
+                    chatTab === t.id ? "bevel-pill text-ink-100 font-semibold" : "text-ink-400 hover:text-ink-200",
                   )}
                 >
                   {t.label}
@@ -572,14 +545,13 @@ function Shell() {
               ))}
               <button
                 onClick={() => store.setView({ kind: "agents" })}
-                className="ml-auto text-[11px] text-ink-400 hover:text-ink-200 px-1.5 h-7 rounded-lg hover:bg-[var(--chip-hover)]"
+                className="ml-auto text-[11px] text-ink-300 hover:text-ink-100 px-2 h-7 rounded-xl hover:bg-[var(--chip-hover)] font-medium"
               >
                 Crew ({store.agents.length})
               </button>
             </div>
 
-            {/* Conversation List */}
-            <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-0.5">
+            <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-1">
               {showUnreadGroup && (
                 <>
                   <div className="px-2 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-400">
@@ -627,16 +599,15 @@ function Shell() {
               )}
             </div>
 
-            {/* Dismissible bottom card matching Page 1 */}
             {!promoDismissed && (
               <div className="p-3 pt-1">
-                <div className="relative rounded-2xl border border-[var(--line-subtle)] surface-card p-3 flex items-center gap-3">
-                  <Avatar value="/avatars/browser-core.png" size={36} color="#0ea5e9" />
+                <div className="relative rounded-2xl bevel-card p-3 flex items-center gap-3">
+                  <Avatar value="/avatars/browser-core.png" size={38} color="#0ea5e9" />
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-semibold text-ink-100">Agents in Browser</div>
                     <button
                       onClick={() => store.setView({ kind: "browser" })}
-                      className="text-[11px] text-[var(--color-accent-soft)] hover:underline"
+                      className="text-[11px] text-[var(--color-accent-soft)] hover:underline font-medium"
                     >
                       Open Virtual Browser →
                     </button>
@@ -658,12 +629,11 @@ function Shell() {
 
           {/* Tier 3: Main Content Area */}
           <div className="flex-1 min-w-0 flex flex-col relative z-10">
-            {/* Global Top Bar (History arrows + Sidebar toggle + Search trigger) */}
-            <div className="h-11 shrink-0 border-b border-[var(--line-subtle)] px-3.5 flex items-center gap-1.5 bg-ink-950/60 backdrop-blur-xl">
+            <div className="h-12 shrink-0 border-b bevel-panel px-3.5 flex items-center gap-1.5">
               <button
                 onClick={store.goBack}
                 disabled={!store.canGoBack}
-                className="h-7 w-7 rounded-lg flex items-center justify-center text-ink-400 hover:text-ink-100 hover:bg-[var(--chip-hover)] disabled:opacity-30 transition-colors"
+                className="h-8 w-8 rounded-xl bevel-btn flex items-center justify-center text-ink-300 hover:text-ink-100 disabled:opacity-30"
                 title="Back (Alt+←)"
               >
                 <ArrowLeft size={14} />
@@ -671,27 +641,27 @@ function Shell() {
               <button
                 onClick={store.goForward}
                 disabled={!store.canGoForward}
-                className="h-7 w-7 rounded-lg flex items-center justify-center text-ink-400 hover:text-ink-100 hover:bg-[var(--chip-hover)] disabled:opacity-30 transition-colors"
+                className="h-8 w-8 rounded-xl bevel-btn flex items-center justify-center text-ink-300 hover:text-ink-100 disabled:opacity-30"
                 title="Forward (Alt+→)"
               >
                 <ArrowRight size={14} />
               </button>
               <button
                 onClick={() => setSidebarOpen((v) => !v)}
-                className="h-7 w-7 rounded-lg flex items-center justify-center text-ink-400 hover:text-ink-100 hover:bg-[var(--chip-hover)] transition-colors"
+                className="h-8 w-8 rounded-xl bevel-btn flex items-center justify-center text-ink-300 hover:text-ink-100"
                 title="Toggle sidebar (Ctrl+B)"
               >
                 <PanelLeft size={14} />
               </button>
 
               <div className="ml-auto flex items-center gap-2.5">
-                <span className="text-[11px] text-ink-400 flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-[var(--chip-bg)] border border-[var(--line-subtle)]">
+                <span className="text-[11px] text-ink-200 flex items-center gap-1.5 px-3 h-7 rounded-full bevel-pill font-medium">
                   <StatusDot status={store.connected ? "idle" : "error"} />
                   <span className="hidden sm:inline">{store.connected ? "Live" : "Reconnecting…"}</span>
                 </span>
                 <button
                   onClick={() => setPaletteOpen(true)}
-                  className="h-7 px-3 rounded-full border border-[var(--line-subtle)] bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] text-[11px] text-ink-300 hover:text-ink-100 flex items-center gap-2 transition-colors"
+                  className="h-7 px-3 rounded-full bevel-pill text-[11px] text-ink-200 hover:text-ink-100 flex items-center gap-2 font-medium"
                 >
                   <Search size={11} />
                   <span className="hidden md:inline">Command</span>
@@ -700,23 +670,24 @@ function Shell() {
               </div>
             </div>
 
-            <main className="flex-1 min-h-0">
-              {store.view.kind === "chat" && <ChatView searchTrigger={chatSearchTrigger} />}
-              {store.view.kind === "workflows" && <WorkflowsView />}
-              {store.view.kind === "threads" && <ThreadsView />}
-              {store.view.kind === "composio" && <ComposioView />}
-              {store.view.kind === "usage" && <UsageView />}
-              {store.view.kind === "library" && <LibraryView />}
-              {store.view.kind === "tasks" && <TasksView />}
-              {store.view.kind === "agents" && <AgentsView onNew={() => setNewAgentOpen(true)} />}
-              {store.view.kind === "rea" && <ReaView />}
-              {store.view.kind === "browser" && <BrowserView />}
+            <main className="flex-1 min-h-0 overflow-hidden">
+              <MotionViewShell viewKey={viewKey}>
+                {store.view.kind === "chat" && <ChatView searchTrigger={chatSearchTrigger} />}
+                {store.view.kind === "workflows" && <WorkflowsView />}
+                {store.view.kind === "threads" && <ThreadsView />}
+                {store.view.kind === "composio" && <ComposioView />}
+                {store.view.kind === "usage" && <UsageView />}
+                {store.view.kind === "library" && <LibraryView />}
+                {store.view.kind === "tasks" && <TasksView />}
+                {store.view.kind === "agents" && <AgentsView onNew={() => setNewAgentOpen(true)} />}
+                {store.view.kind === "rea" && <ReaView />}
+                {store.view.kind === "browser" && <BrowserView />}
+              </MotionViewShell>
             </main>
           </div>
         </>
       )}
 
-      {/* Global Modals & Overlays */}
       <NewAgentModal open={newAgentOpen} onClose={() => setNewAgentOpen(false)} />
       <CommandPaletteModal open={paletteOpen} onClose={() => setPaletteOpen(false)} onNewAgent={() => setNewAgentOpen(true)} />
       <KeyboardShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
@@ -731,27 +702,34 @@ function Shell() {
 function RailButton({
   active,
   label,
+  icon3d,
   onClick,
-  children,
 }: {
   active: boolean;
   label: string;
+  icon3d: SectionIconId;
   onClick: () => void;
-  children: React.ReactNode;
 }) {
   return (
     <button
-      onClick={onClick}
+      onClick={(e) => {
+        triggerAnimePop(e.currentTarget);
+        onClick();
+      }}
       title={label}
       aria-label={label}
       className={cx(
-        "h-9 w-9 rounded-xl flex items-center justify-center transition-all duration-150",
-        active
-          ? "bg-[var(--color-accent)]/20 text-ink-100 border border-[var(--color-accent)]/45 shadow-[0_0_16px_-4px_color-mix(in_oklab,var(--color-accent)_65%,transparent)]"
-          : "text-ink-400 hover:text-ink-100 hover:bg-[var(--chip-hover)]",
+        "relative p-1 rounded-2xl flex items-center justify-center transition-transform duration-150 hover:scale-105 active:translate-y-[1px]",
       )}
     >
-      {children}
+      {active && (
+        <motion.span
+          layoutId="rail-active-bevel"
+          transition={{ type: "spring", stiffness: 520, damping: 34 }}
+          className="absolute inset-0 rounded-2xl ring-2 ring-[var(--color-accent)] bg-[var(--color-accent)]/16 shadow-[0_0_16px_color-mix(in_oklab,var(--color-accent)_55%,transparent)]"
+        />
+      )}
+      <Section3DIcon name={icon3d} size="sm" active={active} className="relative z-10" />
     </button>
   );
 }
@@ -766,19 +744,19 @@ function ConversationRow({ conversation, active, onClick }: { conversation: Conv
     <button
       onClick={onClick}
       className={cx(
-        "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all border",
+        "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-2xl text-left transition-all border",
         active
-          ? "bg-[var(--chip-bg)] border-[var(--line-strong)] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+          ? "bevel-card border-[var(--color-accent)]/45"
           : "border-transparent hover:bg-[var(--chip-hover)]",
       )}
     >
       <div className="relative shrink-0">
         {conversation.kind === "channel" ? (
-          <div className="h-9 w-9 rounded-xl bg-ink-800 border border-[var(--line-strong)] flex items-center justify-center text-ink-300">
+          <div className="h-9 w-9 rounded-xl bevel-tile bg-ink-800 flex items-center justify-center text-ink-100">
             <Hash size={15} />
           </div>
         ) : (
-          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={36} color={agent?.color} />
+          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={38} color={agent?.color} />
         )}
         {running && <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-amber-400 border-2 border-ink-900 pulse-dot" />}
       </div>
@@ -797,7 +775,7 @@ function ConversationRow({ conversation, active, onClick }: { conversation: Conv
             {conversation.lastMessagePreview ?? (agent ? `${agent.provider}/${agent.model}` : "No messages yet")}
           </span>
           {conversation.unread > 0 && (
-            <span className="ml-auto h-4 min-w-4 px-1 rounded-full bg-[var(--color-accent)] text-white text-[10px] flex items-center justify-center shrink-0">
+            <span className="ml-auto h-4 min-w-4 px-1 rounded-full btn-primary-sheen text-white text-[10px] flex items-center justify-center shrink-0">
               {conversation.unread}
             </span>
           )}
@@ -825,7 +803,7 @@ function DynamicIslandOverlay() {
         }
       }}
       style={{ width: `${widthPx}px` }}
-      className="fixed top-1.5 left-1/2 -translate-x-1/2 z-50 h-7 px-3 rounded-full bg-black/90 border border-ink-700/80 shadow-xl flex items-center justify-center gap-2 text-[11px] text-ink-100 hover:border-ink-500 transition-all"
+      className="fixed top-1.5 left-1/2 -translate-x-1/2 z-50 h-7 px-3 rounded-full bevel-pill flex items-center justify-center gap-2 text-[11px] text-ink-100 transition-all"
     >
       <span className={cx("h-2 w-2 rounded-full shrink-0", workingAgent ? "bg-amber-400 pulse-dot" : "bg-emerald-400")} />
       <span className="truncate">
@@ -842,8 +820,8 @@ function AgentDockOverlay() {
     <div
       style={{ transform: `translateY(-50%) scale(${scale})` }}
       className={cx(
-        "fixed top-1/2 z-40 rounded-2xl border border-ink-700 glass-popover p-1.5 shadow-2xl flex flex-col gap-1.5",
-        store.settings.agentDockEdge === "left" ? "left-16" : "right-3",
+        "fixed top-1/2 z-40 rounded-2xl glass-popover p-1.5 flex flex-col gap-1.5",
+        store.settings.agentDockEdge === "left" ? "left-18" : "right-3",
       )}
     >
       {store.agents.slice(0, 8).map((agent) => {
@@ -915,7 +893,7 @@ function Toasts() {
   return (
     <div className="fixed bottom-5 right-5 z-50 space-y-2 w-[340px]">
       {toasts.map((toast) => (
-        <div key={toast.id} className="glass-popover border border-ink-700 rounded-xl px-4 py-3 text-sm shadow-xl flex items-start gap-2 fade-in">
+        <div key={toast.id} className="glass-popover rounded-2xl px-4 py-3 text-sm flex items-start gap-2 fade-in">
           <span className={toast.level === "error" ? "text-red-400" : toast.level === "success" ? "text-emerald-400" : "text-sky-400"}>●</span>
           <span className="flex-1 text-ink-100">{toast.text}</span>
           <button onClick={() => dismissToast(toast.id)} className="text-ink-400 hover:text-ink-100">

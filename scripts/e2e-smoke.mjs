@@ -223,9 +223,13 @@ const genSkill = await req({ type: "skill.generate", goal: "Design banners in Ca
 check("auto skill generated & attached", Boolean(genSkill.id) && snapAfterRename.agents.some((a) => a.id === agent.id));
 
 const compCanva = await req({ type: "composio.connect", slug: "canva" });
+check("Composio backend key configured", compCanva.composio?.configured === true && Boolean(compCanva.composio?.apiKeyMasked));
+check("Composio 1000+ apps indexed", (compCanva.composio?.toolkits?.length ?? 0) >= 1000, `${compCanva.composio?.toolkits?.length} apps`);
 check("Composio Canva connected", compCanva.composio?.toolkits?.some((t) => t.slug === "canva" && t.connected));
 const compPs = await req({ type: "composio.connect", slug: "adobe-photoshop" });
 check("Composio Adobe Photoshop MCP connected", compPs.composio?.toolkits?.some((t) => t.slug === "adobe-photoshop" && t.connected));
+const compBulk = await req({ type: "composio.connectAll", category: "design" });
+check("Composio bulk connect works", compBulk.count > 20);
 
 const memEntry = await req({ type: "memory.upsert", entry: { agentId: agent.id, topic: "Brand Colors", summary: "Always use cosmic indigo and mint", pinned: true } });
 check("agent memory persisted", Boolean(memEntry.id));

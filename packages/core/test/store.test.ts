@@ -173,6 +173,12 @@ test("generateSkillFromGoal and Composio state behave cleanly", async () => {
   const dir = await mkdtemp(join(tmpdir(), "opencrew-comp-"));
   const store = new Store(join(dir, "db.json"));
   await store.ready;
+  const initialComp = store.publicComposioState();
+  assert.equal(initialComp.configured, true);
+  assert.equal(initialComp.apiKeyMasked, "••••xIWM");
+  assert.ok(initialComp.toolkits.length >= 1000, `Expected >=1000 Composio toolkits, got ${initialComp.toolkits.length}`);
+  const bulk = store.connectComposioBulk({ category: "design", connected: true });
+  assert.ok(bulk.toolkits.filter((t) => t.category === "design").every((t) => t.connected));
   const state = store.setComposioApiKey("ak_secret_9876");
   assert.equal(state.configured, true);
   assert.equal(state.apiKeyMasked, "••••9876");

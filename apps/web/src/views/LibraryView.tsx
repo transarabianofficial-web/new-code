@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type { LibraryFile, LibraryListing } from "@opencrew/contracts";
 import { Avatar, Badge, Button, Card, EmptyState, Input, Modal } from "../components/ui";
+import { Section3DIcon } from "../components/Bevel3DIcons";
 import { cx, formatBytes, timeAgo } from "../lib/format";
 import { useStore } from "../lib/store";
 
@@ -114,8 +115,15 @@ export function LibraryView() {
 
   return (
     <div className="h-full flex min-w-0 bg-transparent">
-      {/* Left Library sidebar matching Page 5 */}
-      <aside className="w-60 shrink-0 border-r border-[var(--line-subtle)] bg-ink-900/65 glass p-3 flex flex-col gap-4">
+      {/* Left Library sidebar */}
+      <aside className="w-60 shrink-0 border-r bevel-panel p-3 flex flex-col gap-4">
+        <div className="flex items-center gap-2.5 px-1">
+          <Section3DIcon name="library" size="sm" active />
+          <div>
+            <h1 className="text-sm font-semibold text-ink-100">Library</h1>
+            <p className="text-[11px] text-ink-400">{counts.all} workspace items</p>
+          </div>
+        </div>
         <div className="relative">
           <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
           <Input

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Binary, ExternalLink, FileSearch, Globe, Play, ShieldCheck, Terminal } from "lucide-react";
-import { Avatar, Button, Card, Input, Select, Textarea } from "../components/ui";
+import { Avatar, Button, Card, Input, SectionHeader, Select, Textarea } from "../components/ui";
 import { useStore } from "../lib/store";
 
 const TARGETS = [
@@ -39,16 +39,15 @@ export function ReaView() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="max-w-4xl mx-auto px-8 py-8">
-        <div className="flex items-center gap-3.5 mb-1">
-          <Avatar value={store.agents.find((a) => a.id === agentId)?.avatar ?? "/avatars/scout.png"} size={44} color="#8b5cf6" />
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">REA Lab</h1>
-            <p className="text-sm text-ink-400">Reverse-engineer any app, then build a clean equivalent in the workspace.</p>
-          </div>
-        </div>
+      <div className="max-w-4xl mx-auto px-8 py-8 space-y-6">
+        <SectionHeader
+          icon="rea"
+          title="REA Lab"
+          subtitle="Reverse-engineer any app, then build a clean equivalent in the workspace."
+          actions={<Avatar value={store.agents.find((a) => a.id === agentId)?.avatar ?? "/avatars/scout.png"} size={42} color="#8b5cf6" />}
+        />
 
-        <Card className="p-5 mt-6">
+        <Card className="p-5">
           <div className="grid grid-cols-3 gap-3 mb-5">
             {TARGETS.map((item) => (
               <div key={item.id} className="rounded-xl border border-ink-800 bg-ink-900 p-3.5">
