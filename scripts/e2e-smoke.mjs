@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import WebSocket from "ws";
 
 const url = process.env.OPENCREW_WS ?? "ws://127.0.0.1:4777/ws";
+const baseHttpUrl = url.replace(/^ws/, "http").replace(/\/ws$/, "");
 const ws = new WebSocket(url);
 const pending = new Map();
 const events = [];
@@ -222,14 +223,39 @@ check("DM title synced on rename", snapAfterRename.conversations.some((c) => c.i
 const genSkill = await req({ type: "skill.generate", goal: "Design banners in Canva and touch up in Photoshop", agentId: agent.id });
 check("auto skill generated & attached", Boolean(genSkill.id) && snapAfterRename.agents.some((a) => a.id === agent.id));
 
+const compStatus = await req({ type: "composio.status" });
+check("Composio hosted MCP URL configured", compStatus.mcpUrl === "https://connect.composio.dev/mcp" && compStatus.mcpHeaderName === "x-consumer-api-key");
+check("Composio Tool Router meta-tools listed", compStatus.mcpTools?.some((t) => t.name === "COMPOSIO_MANAGE_CONNECTIONS"));
+
+let akRejected = false;
+try {
+  await req({ type: "composio.setApiKey", apiKey: "ak_should_reject" });
+} catch {
+  akRejected = true;
+}
+check("Composio rejects ak_ platform keys in favor of ck_", akRejected);
+
 const compCanva = await req({ type: "composio.connect", slug: "canva" });
 check("Composio backend key configured", compCanva.composio?.configured === true && Boolean(compCanva.composio?.apiKeyMasked));
 check("Composio 1000+ apps indexed", (compCanva.composio?.toolkits?.length ?? 0) >= 1000, `${compCanva.composio?.toolkits?.length} apps`);
 check("Composio Canva connected", compCanva.composio?.toolkits?.some((t) => t.slug === "canva" && t.connected));
+
+const compShopify = await req({ type: "composio.connect", slug: "shopify" });
+check("Composio API-key app returns dynamic schema fields", Array.isArray(compShopify.authFields) && compShopify.authFields.length > 0);
+const compShopifySubmit = await req({ type: "composio.submitAuth", slug: "shopify", fields: { shop_domain: "demo.myshopify.com", access_token: "shpat_test" } });
+check("Composio submitAuth connects API-key app", compShopifySubmit.composio?.toolkits?.some((t) => t.slug === "shopify" && t.connected));
+
 const compPs = await req({ type: "composio.connect", slug: "adobe-photoshop" });
 check("Composio Adobe Photoshop MCP connected", compPs.composio?.toolkits?.some((t) => t.slug === "adobe-photoshop" && t.connected));
 const compBulk = await req({ type: "composio.connectAll", category: "design" });
 check("Composio bulk connect works", compBulk.count > 20);
+
+const oldAvatarRes = await fetch(`${baseHttpUrl}/avatars/browser-core.png`);
+check("Old browser-core.png avatar removed", !(oldAvatarRes.headers.get("content-type") ?? "").startsWith("image/"));
+for (const name of ["atlas", "scout", "gem", "forge", "nova", "cipher"]) {
+  const r = await fetch(`${baseHttpUrl}/avatars/${name}.png`);
+  check(`Uploaded agent avatar ${name}.png served`, r.status === 200 && (r.headers.get("content-type") ?? "").startsWith("image/"));
+}
 
 const memEntry = await req({ type: "memory.upsert", entry: { agentId: agent.id, topic: "Brand Colors", summary: "Always use cosmic indigo and mint", pinned: true } });
 check("agent memory persisted", Boolean(memEntry.id));

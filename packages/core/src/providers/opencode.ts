@@ -201,7 +201,7 @@ async function readVersion(binary: string, signal?: AbortSignal): Promise<string
 
 export function buildOpenCodeConfig(
   ctx: RunContext,
-  mcpServers: { id: string; name: string; transport: string; command?: string; args: string[]; url?: string; env: Record<string, string>; enabled: boolean }[] = [],
+  mcpServers: { id: string; name: string; transport: string; command?: string; args: string[]; url?: string; headers?: Record<string, string>; env: Record<string, string>; enabled: boolean }[] = [],
 ): Record<string, unknown> {
   const config: Record<string, unknown> = {
     $schema: "https://opencode.ai/config.json",
@@ -258,7 +258,12 @@ export function buildOpenCodeConfig(
           enabled: true,
         };
       } else if (server.url) {
-        mcp[server.name] = { type: "remote", url: server.url, enabled: true };
+        mcp[server.name] = {
+          type: "remote",
+          url: server.url,
+          ...(server.headers && Object.keys(server.headers).length > 0 ? { headers: server.headers } : {}),
+          enabled: true,
+        };
       }
     }
     config.mcp = mcp;

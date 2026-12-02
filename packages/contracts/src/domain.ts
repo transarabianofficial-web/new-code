@@ -163,6 +163,14 @@ export interface AgentMemoryEntry {
   updatedAt: string;
 }
 
+export interface ComposioAuthField {
+  name: string;
+  label: string;
+  type: "text" | "password" | "url";
+  required?: boolean;
+  placeholder?: string;
+}
+
 export interface ComposioToolkit {
   readonly slug: string;
   readonly name: string;
@@ -175,12 +183,16 @@ export interface ComposioToolkit {
   accountLabel?: string;
   connectedAt?: string;
   mcpCommand?: string;
+  authFields?: ComposioAuthField[];
 }
 
 export interface ComposioState {
   configured: boolean;
   apiKeyMasked?: string;
   mcpAttached: boolean;
+  mcpUrl?: string;
+  mcpHeaderName?: string;
+  mcpTools?: { name: string; description?: string }[];
   totalCatalogCount?: number;
   toolkits: ComposioToolkit[];
 }
@@ -292,6 +304,7 @@ export interface McpServer {
   command?: string;
   args: string[];
   url?: string;
+  headers?: Record<string, string>;
   env: Record<string, string>;
   enabled: boolean;
 }

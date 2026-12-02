@@ -1,16 +1,19 @@
 import { useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
+  ExternalLink,
   KeyRound,
   Layers,
   RefreshCw,
   Search,
+  Server,
+  ShieldCheck,
   Sparkles,
   Wand2,
   Zap,
 } from "lucide-react";
-import type { ComposioToolkit } from "@opencrew/contracts";
-import { Badge, Button, Card, Input, SectionHeader } from "../components/ui";
+import type { ComposioAuthField, ComposioToolkit } from "@opencrew/contracts";
+import { Badge, Button, Card, Input, Modal, SectionHeader } from "../components/ui";
 import { triggerAnimePop, useGsapStagger } from "../components/MotionStudio";
 import { useStore } from "../lib/store";
 import { cx } from "../lib/format";
@@ -63,14 +66,20 @@ export function ComposioView() {
   const [category, setCategory] = useState<"all" | ComposioToolkit["category"]>("all");
   const [onlyConnected, setOnlyConnected] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState("");
+  const [keyError, setKeyError] = useState<string | null>(null);
   const [busySlug, setBusySlug] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(60);
+  const [authModal, setAuthModal] = useState<{ toolkit: ComposioToolkit; fields: ComposioAuthField[]; values: Record<string, string> } | null>(null);
+  const [oauthModal, setOauthModal] = useState<{ toolkit: ComposioToolkit; redirectUrl: string } | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
   const toolkits = store.composio.toolkits;
   const totalCount = store.composio.totalCatalogCount ?? toolkits.length;
   const connectedCount = useMemo(() => toolkits.filter((t) => t.connected).length, [toolkits]);
+  const mcpTools = store.composio.mcpTools ?? [];
+  const mcpUrl = store.composio.mcpUrl ?? "https://connect.composio.dev/mcp";
+  const mcpHeader = store.composio.mcpHeaderName ?? "x-consumer-api-key";
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -87,13 +96,29 @@ export function ComposioView() {
   useGsapStagger(gridRef, [category, onlyConnected, visibleApps.length]);
 
   const saveKey = async () => {
+    const trimmed = apiKeyInput.trim();
+    if (trimmed.startsWith("ak_")) {
+      const msg = "Invalid key type: paste a Composio Connect Key (ck_...), not a platform/developer API key (ak_...).";
+      setKeyError(msg);
+      store.pushToast("error", msg);
+      return;
+    }
+    if (trimmed && !trimmed.startsWith("ck_")) {
+      const msg = "Composio Connect Keys must start with 'ck_'.";
+      setKeyError(msg);
+      store.pushToast("error", msg);
+      return;
+    }
+    setKeyError(null);
     setSyncing(true);
     try {
-      await store.request({ type: "composio.setApiKey", apiKey: apiKeyInput.trim() });
+      const res = await store.request<{ detail?: string }>({ type: "composio.setApiKey", apiKey: trimmed });
       setApiKeyInput("");
-      store.pushToast("success", "Composio backend key updated & MCP synced.");
+      store.pushToast("success", res?.detail ?? "Composio Connect Key (ck_) updated & hosted MCP synced.");
     } catch (err) {
-      store.pushToast("error", err instanceof Error ? err.message : "Failed to save key");
+      const msg = err instanceof Error ? err.message : "Failed to save key";
+      setKeyError(msg);
+      store.pushToast("error", msg);
     } finally {
       setSyncing(false);
     }
@@ -102,8 +127,8 @@ export function ComposioView() {
   const syncStatus = async () => {
     setSyncing(true);
     try {
-      await store.request({ type: "composio.status" });
-      store.pushToast("info", `Synced ${totalCount.toLocaleString()} Composio apps & connected accounts.`);
+      const res = await store.request<{ detail?: string; live?: boolean }>({ type: "composio.listTools" });
+      store.pushToast("info", res?.detail ?? `Hosted MCP verified (${totalCount.toLocaleString()} apps indexed).`);
     } finally {
       setSyncing(false);
     }
@@ -116,7 +141,7 @@ export function ComposioView() {
         type: "composio.connectAll",
         category: category === "all" ? undefined : category,
       });
-      store.pushToast("success", `Connected ${res.count.toLocaleString()} Composio apps & synced MCP to all agents.`);
+      store.pushToast("success", `Connected ${res.count.toLocaleString()} Composio apps & synced hosted MCP to all agents.`);
     } finally {
       setSyncing(false);
     }
@@ -126,10 +151,43 @@ export function ComposioView() {
     if (el) triggerAnimePop(el);
     setBusySlug(tk.slug);
     try {
-      const res = await store.request<{ detail?: string }>({ type: "composio.connect", slug: tk.slug });
+      const res = await store.request<{
+        detail?: string;
+        redirectUrl?: string;
+        authFields?: ComposioAuthField[];
+      }>({ type: "composio.connect", slug: tk.slug });
+
+      if (res?.redirectUrl) {
+        setOauthModal({ toolkit: tk, redirectUrl: res.redirectUrl });
+        return;
+      }
+      if (res?.authFields && res.authFields.length > 0) {
+        const initial: Record<string, string> = {};
+        for (const f of res.authFields) initial[f.name] = "";
+        setAuthModal({ toolkit: tk, fields: res.authFields, values: initial });
+        return;
+      }
       store.pushToast("success", `${tk.name} connected & attached to agents. ${res?.detail ?? ""}`.trim());
     } catch (err) {
       store.pushToast("error", err instanceof Error ? err.message : `Failed to connect ${tk.name}`);
+    } finally {
+      setBusySlug(null);
+    }
+  };
+
+  const submitDynamicAuth = async () => {
+    if (!authModal) return;
+    setBusySlug(authModal.toolkit.slug);
+    try {
+      const res = await store.request<{ detail?: string }>({
+        type: "composio.submitAuth",
+        slug: authModal.toolkit.slug,
+        fields: authModal.values,
+      });
+      store.pushToast("success", res?.detail ?? `${authModal.toolkit.name} authenticated.`);
+      setAuthModal(null);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Authentication failed");
     } finally {
       setBusySlug(null);
     }
@@ -148,7 +206,7 @@ export function ComposioView() {
   const generateSkillForApp = async (tk: ComposioToolkit) => {
     setBusySlug(tk.slug);
     try {
-      const goal = `Use ${tk.name} cleanly: inspect workspace assets, perform ${tk.name} actions via MCP, and save outputs cleanly.`;
+      const goal = `Use ${tk.name} cleanly: inspect workspace assets, perform ${tk.name} actions via Composio Hosted MCP, and save outputs cleanly.`;
       const created = await store.request<{ name: string }>({
         type: "skill.generate",
         goal,
@@ -166,15 +224,15 @@ export function ComposioView() {
       <div className="max-w-6xl mx-auto px-6 sm:px-8 py-8 space-y-6">
         <SectionHeader
           icon="composio"
-          title={`Composio Apps & MCP Hub (${totalCount.toLocaleString()}+ Apps)`}
-          subtitle="Backend key connected across 1,000+ apps — Canva, Adobe Photoshop, Figma, Gmail, Slack, Notion, GitHub, CRM, Cloud & DevTools via Composio MCP."
+          title={`Composio Apps & Hosted MCP (${totalCount.toLocaleString()}+ Apps)`}
+          subtitle="Bring Your Own Connect Key (ck_) — directly attaches OpenCrew agents to Composio Hosted MCP (connect.composio.dev/mcp) with dynamic OAuth & schema forms."
           actions={
             <>
               <Badge tone="green">
                 <CheckCircle2 size={11} /> {connectedCount.toLocaleString()} connected
               </Badge>
               <Badge tone={store.composio.mcpAttached ? "purple" : "neutral"}>
-                <Layers size={11} /> {store.composio.mcpAttached ? "MCP attached" : "MCP ready"}
+                <Layers size={11} /> {store.composio.mcpAttached ? "Hosted MCP attached" : "MCP ready"}
               </Badge>
               <Button size="sm" variant="primary" disabled={syncing} onClick={() => void connectAll()}>
                 <Zap size={13} /> Connect {category === "all" ? `all ${totalCount.toLocaleString()}+` : category}
@@ -182,7 +240,7 @@ export function ComposioView() {
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={() => void store.request({ type: "composio.attachToAgents" }).then(() => store.pushToast("success", "Synced Composio MCP to all agents."))}
+                onClick={() => void store.request({ type: "composio.attachToAgents" }).then(() => store.pushToast("success", "Synced Hosted Composio MCP to all agents."))}
               >
                 <Sparkles size={13} /> Sync agents
               </Button>
@@ -190,40 +248,68 @@ export function ComposioView() {
           }
         />
 
-        <Card className="p-4 flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2.5 text-xs text-ink-300 min-w-[230px]">
-            <div className="h-9 w-9 rounded-xl bevel-tile bg-gradient-to-br from-emerald-400 to-teal-700 flex items-center justify-center text-white shrink-0">
-              <KeyRound size={16} />
+        <Card className="p-4 space-y-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2.5 text-xs text-ink-300 min-w-[260px]">
+              <div className="h-10 w-10 rounded-xl bevel-tile bg-gradient-to-br from-emerald-400 to-teal-700 flex items-center justify-center text-white shrink-0">
+                <KeyRound size={17} />
+              </div>
+              <div>
+                <div className="font-semibold text-ink-100 flex items-center gap-2">
+                  <span>Composio Connect Key (BYOK · ck_)</span>
+                  <Badge tone={store.composio.configured ? "green" : "neutral"}>
+                    {store.composio.configured ? "Connected" : "Unset"}
+                  </Badge>
+                </div>
+                <div className="text-[11px] text-ink-400">
+                  {store.composio.configured
+                    ? `Active (${store.composio.apiKeyMasked ?? "ck_"}) · ${mcpUrl} · header ${mcpHeader}`
+                    : "Paste your ck_ key from Composio → Connect → Settings → Sessions & API Key (ak_ keys rejected)"}
+                </div>
+              </div>
             </div>
-            <div>
-              <div className="font-semibold text-ink-100 flex items-center gap-2">
-                <span>Composio Backend API Key</span>
-                <Badge tone={store.composio.configured ? "green" : "neutral"}>
-                  {store.composio.configured ? "Connected" : "Unset"}
-                </Badge>
-              </div>
-              <div className="text-[11px] text-ink-400">
-                {store.composio.configured
-                  ? `Active (${store.composio.apiKeyMasked ?? "connected"}) · ${totalCount.toLocaleString()}+ apps indexed`
-                  : "Add a Composio key to connect cloud OAuth accounts"}
-              </div>
+            <div className="flex-1 min-w-[260px] flex items-center gap-2">
+              <Input
+                type="password"
+                value={apiKeyInput}
+                onChange={(e) => {
+                  setApiKeyInput(e.target.value);
+                  setKeyError(null);
+                }}
+                placeholder="Paste Composio Connect Key (ck_...)"
+                className="flex-1"
+              />
+              <Button size="sm" variant="secondary" onClick={() => void saveKey()} disabled={!apiKeyInput.trim() || syncing}>
+                Save Connect Key
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => void syncStatus()} disabled={syncing} title="Probe Hosted MCP Tool Router">
+                <RefreshCw size={13} className={syncing ? "animate-spin" : ""} /> Test MCP
+              </Button>
             </div>
           </div>
-          <div className="flex-1 min-w-[240px] flex items-center gap-2">
-            <Input
-              type="password"
-              value={apiKeyInput}
-              onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder="Update Composio key (currently active)"
-              className="flex-1"
-            />
-            <Button size="sm" variant="secondary" onClick={() => void saveKey()} disabled={!apiKeyInput.trim() || syncing}>
-              Update key
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => void syncStatus()} disabled={syncing} title="Sync Composio accounts & catalog">
-              <RefreshCw size={13} className={syncing ? "animate-spin" : ""} />
-            </Button>
-          </div>
+
+          {keyError && (
+            <div className="px-3 py-2 rounded-xl text-xs bg-red-500/12 border border-red-400/35 text-red-300">
+              {keyError}
+            </div>
+          )}
+
+          {store.composio.configured && (
+            <div className="pt-2 border-t border-[var(--line-subtle)] flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="inline-flex items-center gap-1 font-semibold text-ink-200">
+                <Server size={12} className="text-emerald-400" /> Hosted MCP Tools ({mcpTools.length}):
+              </span>
+              {mcpTools.map((tool) => (
+                <span
+                  key={tool.name}
+                  title={tool.description}
+                  className="px-2 py-0.5 rounded-lg bevel-pill font-mono text-[10px] text-ink-200"
+                >
+                  {tool.name}
+                </span>
+              ))}
+            </div>
+          )}
         </Card>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -356,6 +442,95 @@ export function ComposioView() {
           </div>
         )}
       </div>
+
+      <Modal
+        open={Boolean(authModal)}
+        onClose={() => setAuthModal(null)}
+        title={authModal ? `Authenticate ${authModal.toolkit.name}` : "Authenticate"}
+        width="max-w-md"
+      >
+        {authModal && (
+          <div className="space-y-4">
+            <p className="text-xs text-ink-400">
+              Credentials are validated and routed via <code className="font-mono">COMPOSIO_MANAGE_CONNECTIONS</code> with your Connect Key (<code className="font-mono">ck_</code>).
+            </p>
+            {authModal.fields.map((field) => (
+              <div key={field.name} className="space-y-1.5">
+                <label className="text-xs font-medium text-ink-200 flex items-center gap-1.5">
+                  <ShieldCheck size={12} className="text-emerald-400" />
+                  <span>{field.label}</span>
+                  {field.required && <span className="text-rose-400">*</span>}
+                </label>
+                <Input
+                  type={field.type}
+                  value={authModal.values[field.name] ?? ""}
+                  onChange={(e) =>
+                    setAuthModal((cur) =>
+                      cur ? { ...cur, values: { ...cur.values, [field.name]: e.target.value } } : cur,
+                    )
+                  }
+                  placeholder={field.placeholder ?? `Enter ${field.label}`}
+                />
+              </div>
+            ))}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="secondary" onClick={() => setAuthModal(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                disabled={busySlug === authModal.toolkit.slug}
+                onClick={() => void submitDynamicAuth()}
+              >
+                {busySlug === authModal.toolkit.slug ? "Linking…" : "Submit Credentials"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(oauthModal)}
+        onClose={() => setOauthModal(null)}
+        title={oauthModal ? `Authorize ${oauthModal.toolkit.name}` : "OAuth Authorization"}
+        width="max-w-md"
+      >
+        {oauthModal && (
+          <div className="space-y-4">
+            <p className="text-xs text-ink-400">
+              Composio Managed OAuth redirect link returned by <code className="font-mono">COMPOSIO_MANAGE_CONNECTIONS</code>.
+            </p>
+            <div className="p-3 rounded-xl bevel-inset text-xs font-mono text-ink-300 break-all">
+              {oauthModal.redirectUrl}
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="secondary" onClick={() => setOauthModal(null)}>
+                Close
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  const target = oauthModal.redirectUrl;
+                  setOauthModal(null);
+                  void store.request({ type: "browser.open", url: target }).then(() => {
+                    store.setView({ kind: "browser" });
+                  });
+                }}
+              >
+                Open in Virtual Browser
+              </Button>
+              <a
+                href={oauthModal.redirectUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl btn-primary-sheen text-xs font-semibold text-white"
+              >
+                Continue OAuth <ExternalLink size={12} />
+              </a>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

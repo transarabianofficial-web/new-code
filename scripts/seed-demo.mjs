@@ -31,9 +31,26 @@ if (snap.agents.length === 0) {
     instructions: "Research questions with primary sources and write concise briefs.",
     skills: ["skill_research"],
   }});
+  await req({ type: "agent.create", input: {
+    name: "Forge", role: "DevOps engineer", provider: "opencode", model: "opencode/glm-4.7-free",
+    instructions: "Automate builds, deployments, CI/CD checks, and workspace reliability.",
+    skills: ["skill_code_review", "skill_write_tests"],
+  }});
+  await req({ type: "agent.create", input: {
+    name: "Nova", role: "Frontend engineer", provider: "opencode", model: "opencode/big-pickle",
+    instructions: "Design and craft tactile 3D UI components, visual workflows, and responsive layouts.",
+    skills: ["skill_frontend", "skill_browser"],
+  }});
+  await req({ type: "agent.create", input: {
+    name: "Cipher", role: "Code reviewer", provider: "opencode", model: "opencode/glm-4.7-free",
+    instructions: "Audit code security, MCP permissions, and API credential handling.",
+    skills: ["skill_code_review", "skill_security_audit"],
+  }});
   const conv = (await req({ type: "snapshot" })).conversations.find(c => c.kind === "dm" && c.agentIds[0] === atlas.id);
-  await req({ type: "message.send", conversationId: conv.id, text: "Introduce yourself and list what you can do." });
-  console.log("Seeded 3 agents and a welcome task.");
+  if (process.argv.includes("--welcome") && conv) {
+    await req({ type: "message.send", conversationId: conv.id, text: "Introduce yourself and list what you can do." });
+  }
+  console.log("Seeded 6 agents cleanly.");
 } else {
   console.log("Agents already exist, skipping seed.");
 }

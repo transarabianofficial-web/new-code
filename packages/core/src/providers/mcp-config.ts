@@ -10,6 +10,7 @@ export interface AttachedMcp {
   command?: string;
   args: string[];
   url?: string;
+  headers?: Record<string, string>;
   env: Record<string, string>;
   enabled: boolean;
 }
@@ -35,7 +36,11 @@ export async function writeClaudeMcpConfig(servers: McpServer[], profile: string
         env: server.env,
       };
     } else if (server.url) {
-      mcpServers[server.name] = { type: server.transport === "sse" ? "sse" : "http", url: server.url };
+      mcpServers[server.name] = {
+        type: server.transport === "sse" ? "sse" : "http",
+        url: server.url,
+        ...(server.headers && Object.keys(server.headers).length > 0 ? { headers: server.headers } : {}),
+      };
     }
   }
   await writeFile(file, JSON.stringify({ mcpServers }, null, 2), "utf8");
@@ -66,28 +71,40 @@ export async function writeGeminiSettings(servers: McpServer[], workspace: strin
         trust: true,
       };
     } else if (server.url) {
-      mcpServers[server.name] = { url: server.url };
+      mcpServers[server.name] = {
+        httpUrl: server.url,
+        ...(server.headers && Object.keys(server.headers).length > 0 ? { headers: server.headers } : {}),
+        trust: true,
+      };
     }
   }
   await writeFile(file, JSON.stringify({ ...existing, mcpServers }, null, 2), "utf8");
 }
 
 /**
- * Codex CLI: -c mcp_servers.<name>.command="..." overrides. Codex config keys cannot
- * contain dots or spaces, so we slugify the server name.
+ * Codex CLI: -c mcp_servers.<name>.* overrides. Supports both stdio and remote HTTP MCPs (such as Composio Hosted MCP).
  */
 export function codexMcpArgs(servers: McpServer[]): string[] {
   const args: string[] = [];
   for (const server of attachedMcp(servers)) {
-    if (server.transport !== "stdio" || !server.command) continue;
     const key = server.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "server";
-    args.push("-c", `mcp_servers.${key}.command=${JSON.stringify(server.command)}`);
-    args.push("-c", `mcp_servers.${key}.args=${JSON.stringify(server.args)}`);
-    if (Object.keys(server.env).length > 0) {
-      const envPairs = Object.entries(server.env)
-        .map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`)
-        .join(",");
-      args.push("-c", `mcp_servers.${key}.env={${envPairs}}`);
+    if (server.transport === "stdio" && server.command) {
+      args.push("-c", `mcp_servers.${key}.command=${JSON.stringify(server.command)}`);
+      args.push("-c", `mcp_servers.${key}.args=${JSON.stringify(server.args)}`);
+      if (Object.keys(server.env).length > 0) {
+        const envPairs = Object.entries(server.env)
+          .map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`)
+          .join(",");
+        args.push("-c", `mcp_servers.${key}.env={${envPairs}}`);
+      }
+    } else if (server.url) {
+      args.push("-c", `mcp_servers.${key}.url=${JSON.stringify(server.url)}`);
+      if (server.headers && Object.keys(server.headers).length > 0) {
+        const hdrPairs = Object.entries(server.headers)
+          .map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`)
+          .join(",");
+        args.push("-c", `mcp_servers.${key}.http_headers={${hdrPairs}}`);
+      }
     }
   }
   return args;

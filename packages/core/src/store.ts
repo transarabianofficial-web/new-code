@@ -23,7 +23,15 @@ import { EventBus } from "./events";
 import { dataPaths } from "./paths";
 import { readJsonFile, writeJsonAtomic, debounced, now, id, agentAvatar, isLegacyEmojiAvatar } from "./util";
 import { BUILTIN_SKILLS } from "./catalog";
-import { BUILTIN_COMPOSIO_TOOLKITS, DEFAULT_COMPOSIO_API_KEY, mergeComposioToolkits } from "./composio";
+import {
+  BUILTIN_COMPOSIO_TOOLKITS,
+  COMPOSIO_HEADER_NAME,
+  COMPOSIO_HOSTED_MCP_URL,
+  COMPOSIO_META_TOOLS_FALLBACK,
+  DEFAULT_COMPOSIO_API_KEY,
+  mergeComposioToolkits,
+  validateComposioConnectKey,
+} from "./composio";
 
 interface DbShape {
   agents: Agent[];
@@ -95,6 +103,7 @@ const MAX_ACTIVITY = 2_000;
 export class Store {
   readonly bus = new EventBus();
   #db: DbShape = structuredClone(EMPTY);
+  #composioMcpTools: { name: string; description?: string }[] = [...COMPOSIO_META_TOOLS_FALLBACK];
   #file: string;
   #flush: () => void;
   #ready: Promise<void>;
@@ -496,13 +505,26 @@ export class Store {
       configured: Boolean(key),
       apiKeyMasked: key ? `••••${key.slice(-4)}` : undefined,
       mcpAttached: Boolean(composioMcp?.enabled) && this.#db.agents.some((a) => a.mcpServers.includes("mcp_composio")),
+      mcpUrl: COMPOSIO_HOSTED_MCP_URL,
+      mcpHeaderName: COMPOSIO_HEADER_NAME,
+      mcpTools: key ? this.#composioMcpTools : [],
       totalCatalogCount: this.#db.composioToolkits.length,
       toolkits: this.#db.composioToolkits,
     };
   }
 
+  setComposioMcpTools(tools: { name: string; description?: string }[]): void {
+    if (tools.length > 0) {
+      this.#composioMcpTools = tools;
+      this.bus.emit({ type: "composio.updated", composio: this.publicComposioState() });
+    }
+  }
+
   setComposioApiKey(apiKey: string): ComposioState {
-    this.#db.composioApiKey = apiKey.trim() || undefined;
+    const checked = validateComposioConnectKey(apiKey);
+    if (!checked.ok) throw new Error(checked.error);
+    this.#db.composioApiKey = checked.key || undefined;
+    this.#composioMcpTools = checked.key ? [...COMPOSIO_META_TOOLS_FALLBACK] : [];
     this.#touch();
     const state = this.publicComposioState();
     this.bus.emit({ type: "composio.updated", composio: state });

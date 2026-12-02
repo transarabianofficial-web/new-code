@@ -30,8 +30,9 @@ import {
   CLI_INSTALL_SPECS,
   findInstalledCli,
   generateSkillFromGoal,
-  initiateComposioRemoteLink,
+  listComposioMcpTools,
   listLibraryFiles,
+  manageComposioConnection,
   ReaIntegration,
   installCli,
   Store,
@@ -84,7 +85,11 @@ export async function startServer(options: { port?: number; host?: string; stati
     syncComposioMcpServers(store);
     attachComposioToAllAgents(store);
     if (store.composioApiKey) {
-      void syncComposioRemoteAccounts(store.composioApiKey, store.composioToolkits).catch(() => undefined);
+      void syncComposioRemoteAccounts(store.composioApiKey, store.composioToolkits)
+        .then((res) => {
+          if (res.mcpTools?.length) store.setComposioMcpTools(res.mcpTools);
+        })
+        .catch(() => undefined);
     }
   }
   if (store.settings.autoConnectBrowser) {
@@ -216,8 +221,13 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       return { version: VERSION, serverTime: now() };
     case "snapshot":
       return buildSnapshot({ store, runtime, startedAt, getProviders });
-    case "agent.create":
-      return runtime.createAgent(request.input);
+    case "agent.create": {
+      const created = await runtime.createAgent(request.input);
+      if (store.mcpServer("mcp_composio")?.enabled) {
+        attachComposioToAllAgents(store);
+      }
+      return store.agent(created.id) ?? created;
+    }
     case "agent.update": {
       const agent = store.agent(request.id);
       if (!agent) throw new Error("Agent not found");
@@ -525,31 +535,62 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
     }
     case "composio.status": {
       if (store.composioApiKey) {
-        await syncComposioRemoteAccounts(store.composioApiKey, store.composioToolkits);
+        const res = await syncComposioRemoteAccounts(store.composioApiKey, store.composioToolkits);
+        if (res.mcpTools?.length) store.setComposioMcpTools(res.mcpTools);
       }
       return store.publicComposioState();
     }
+    case "composio.listTools": {
+      const probe = await listComposioMcpTools(store.composioApiKey ?? "");
+      if (probe.tools.length > 0) store.setComposioMcpTools(probe.tools);
+      return { composio: store.publicComposioState(), live: probe.live, detail: probe.detail };
+    }
     case "composio.setApiKey": {
-      const next = store.setComposioApiKey(request.apiKey);
+      store.setComposioApiKey(request.apiKey);
+      let detail = "Composio Connect Key cleared.";
       if (store.composioApiKey) {
-        await syncComposioRemoteAccounts(store.composioApiKey, store.composioToolkits);
+        const res = await syncComposioRemoteAccounts(store.composioApiKey, store.composioToolkits);
+        if (res.mcpTools?.length) store.setComposioMcpTools(res.mcpTools);
+        detail = res.detail ?? "Composio Connect Key configured.";
       }
       syncComposioMcpServers(store);
-      return store.publicComposioState() ?? next;
+      attachComposioToAllAgents(store);
+      return { ...store.publicComposioState(), detail };
     }
     case "composio.connect": {
       const tk = store.composioToolkits.find((t) => t.slug === request.slug);
       if (!tk) throw new Error(`Unknown Composio toolkit: ${request.slug}`);
-      const remote = await initiateComposioRemoteLink(store.composioApiKey ?? "", tk.slug);
+      const managed = await manageComposioConnection(store.composioApiKey ?? "", tk);
+      if (managed.connected) {
+        store.updateComposioToolkit(tk.slug, {
+          connected: true,
+          enabled: true,
+          accountLabel: managed.accountLabel ?? (tk.authMode === "mcp-local" ? "Local MCP Ready" : "Composio Connect (ck_)"),
+          connectedAt: now(),
+        });
+        syncComposioMcpServers(store);
+        attachComposioToAllAgents(store, tk.slug);
+      }
+      return {
+        composio: store.publicComposioState(),
+        detail: managed.detail,
+        redirectUrl: managed.redirectUrl,
+        authFields: managed.authFields,
+      };
+    }
+    case "composio.submitAuth": {
+      const tk = store.composioToolkits.find((t) => t.slug === request.slug);
+      if (!tk) throw new Error(`Unknown Composio toolkit: ${request.slug}`);
+      const managed = await manageComposioConnection(store.composioApiKey ?? "", tk, request.fields);
       store.updateComposioToolkit(tk.slug, {
         connected: true,
         enabled: true,
-        accountLabel: tk.authMode === "mcp-local" ? "Local MCP Ready" : store.composioApiKey ? "Composio Cloud" : "MCP Ready",
+        accountLabel: managed.accountLabel ?? "Credentials Stored (ck_)",
         connectedAt: now(),
       });
       syncComposioMcpServers(store);
       attachComposioToAllAgents(store, tk.slug);
-      return { composio: store.publicComposioState(), detail: remote.detail, redirectUrl: remote.redirectUrl };
+      return { composio: store.publicComposioState(), detail: managed.detail };
     }
     case "composio.connectAll": {
       const state = store.connectComposioBulk({ category: request.category, connected: true });
@@ -585,6 +626,7 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
         command: request.server.command,
         args: request.server.args ?? [],
         url: request.server.url,
+        headers: request.server.headers,
         env: request.server.env ?? {},
         enabled: request.server.enabled ?? true,
       };

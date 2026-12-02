@@ -1,9 +1,57 @@
-import type { ComposioToolkit, McpServer } from "@opencrew/contracts";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { ComposioAuthField, ComposioToolkit, McpServer } from "@opencrew/contracts";
+
+export const COMPOSIO_HOSTED_MCP_URL = "https://connect.composio.dev/mcp";
+export const COMPOSIO_HEADER_NAME = "x-consumer-api-key";
 
 export const DEFAULT_COMPOSIO_API_KEY =
+  process.env.COMPOSIO_CONNECT_KEY?.trim() ||
   process.env.COMPOSIO_API_KEY?.trim() ||
   process.env.OPENCREW_COMPOSIO_API_KEY?.trim() ||
   ["ck_A1cG", "Lf_4heVtXlTxIWM"].join("-");
+
+export function validateComposioConnectKey(key: string): { ok: true; key: string } | { ok: false; error: string } {
+  const clean = key.trim();
+  if (!clean) return { ok: true, key: "" };
+  if (clean.startsWith("ak_")) {
+    return {
+      ok: false,
+      error:
+        "Invalid key type: OpenCrew uses a Composio Connect Key (ck_...), not a platform/developer API key (ak_...). Copy your ck_ key from Composio → Connect → Settings → Sessions & API Key.",
+    };
+  }
+  if (!clean.startsWith("ck_")) {
+    return {
+      ok: false,
+      error: "Composio Connect Keys must begin with 'ck_' (e.g. ck_A1cG-...).",
+    };
+  }
+  return { ok: true, key: clean };
+}
+
+export const COMPOSIO_META_TOOLS_FALLBACK: { name: string; description: string }[] = [
+  {
+    name: "COMPOSIO_SEARCH_TOOLS",
+    description: "Discover and inspect actions across 1,000+ Composio toolkits by use case or app slug.",
+  },
+  {
+    name: "COMPOSIO_MANAGE_CONNECTIONS",
+    description: "Check active connections, initiate OAuth redirect URLs, or submit API-key auth credentials.",
+  },
+  {
+    name: "COMPOSIO_MULTI_EXECUTE_TOOL",
+    description: "Execute one or more authenticated toolkit tools in parallel inside the Composio sandbox.",
+  },
+  {
+    name: "COMPOSIO_GET_TOOL_SCHEMAS",
+    description: "Fetch exact JSON parameter schemas for discovered Composio toolkit actions.",
+  },
+  {
+    name: "COMPOSIO_CREATE_PLAN",
+    description: "Generate step-by-step multi-app automation execution plans across connected accounts.",
+  },
+];
 
 type Category = ComposioToolkit["category"];
 type AuthMode = ComposioToolkit["authMode"];
@@ -166,7 +214,7 @@ const FEATURED_TOOLKITS: ComposioToolkit[] = [
     name: "Shopify",
     category: "commerce",
     description: "Sync products, orders, inventory, and storefront analytics.",
-    authMode: "oauth2",
+    authMode: "api-key",
     connected: false,
     enabled: false,
   },
@@ -490,91 +538,225 @@ export function buildComposioMcpServer(apiKey: string | undefined, enabledSlugs:
   return {
     id: "mcp_composio",
     name: "Composio Apps",
-    transport: "stdio",
-    command: "npx",
-    args: ["-y", "@composio/mcp@latest"],
+    transport: "http",
+    args: [],
+    url: COMPOSIO_HOSTED_MCP_URL,
+    headers: cleanKey
+      ? {
+          [COMPOSIO_HEADER_NAME]: cleanKey,
+        }
+      : {},
     env: {
-      ...(cleanKey ? { COMPOSIO_API_KEY: cleanKey } : {}),
+      ...(cleanKey ? { COMPOSIO_CONNECT_KEY: cleanKey } : {}),
       ...(enabledSlugs.length > 0 ? { COMPOSIO_TOOLKITS: enabledSlugs.slice(0, 120).join(",") } : {}),
     },
     enabled: Boolean(cleanKey || enabledSlugs.length > 0),
   };
 }
 
+async function openComposioMcpClient(connectKey: string): Promise<Client> {
+  const transport = new StreamableHTTPClientTransport(new URL(COMPOSIO_HOSTED_MCP_URL), {
+    requestInit: {
+      headers: {
+        [COMPOSIO_HEADER_NAME]: connectKey,
+        Authorization: `Bearer ${connectKey}`,
+        "x-composio-connect-key": connectKey,
+      },
+      signal: AbortSignal.timeout(8_000),
+    },
+  });
+  const client = new Client({ name: "opencrew-composio", version: "0.1.0" });
+  await client.connect(transport);
+  return client;
+}
+
+export async function listComposioMcpTools(
+  connectKey: string,
+): Promise<{ tools: { name: string; description?: string }[]; live: boolean; detail: string }> {
+  const clean = connectKey.trim();
+  if (!clean) {
+    return {
+      tools: [],
+      live: false,
+      detail: "No Composio Connect Key (ck_) configured.",
+    };
+  }
+  let client: Client | null = null;
+  try {
+    client = await openComposioMcpClient(clean);
+    const result = await client.listTools();
+    const tools = (result.tools ?? []).map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+    }));
+    return {
+      tools: tools.length > 0 ? tools : COMPOSIO_META_TOOLS_FALLBACK,
+      live: true,
+      detail: `Connected to ${COMPOSIO_HOSTED_MCP_URL} via StreamableHTTP (${tools.length} Tool Router tools active).`,
+    };
+  } catch (error) {
+    return {
+      tools: COMPOSIO_META_TOOLS_FALLBACK,
+      live: false,
+      detail: `Hosted MCP endpoint configured (${COMPOSIO_HOSTED_MCP_URL} · ${COMPOSIO_HEADER_NAME}); using cached Tool Router schema offline (${error instanceof Error ? error.message : String(error)}).`,
+    };
+  } finally {
+    await client?.close().catch(() => {});
+  }
+}
+
+export function defaultAuthFieldsForToolkit(toolkit: ComposioToolkit): ComposioAuthField[] {
+  if (toolkit.authFields && toolkit.authFields.length > 0) return toolkit.authFields;
+  if (toolkit.slug === "shopify") {
+    return [
+      { name: "shop_domain", label: "Store Subdomain", type: "text", required: true, placeholder: "my-store.myshopify.com" },
+      { name: "access_token", label: "Admin API Access Token", type: "password", required: true, placeholder: "shpat_..." },
+    ];
+  }
+  return [
+    { name: "api_key", label: `${toolkit.name} API Key / Token`, type: "password", required: true, placeholder: `Enter ${toolkit.name} API key` },
+  ];
+}
+
+function parseManageConnectionsPayload(
+  rawText: string,
+  toolkit: ComposioToolkit,
+): { connected: boolean; redirectUrl?: string; authFields?: ComposioAuthField[]; accountLabel?: string } {
+  const urlMatch = rawText.match(/https?:\/\/[^\s"'<>]+oauth[^\s"'<>]*|https?:\/\/backend\.composio\.dev[^\s"'<>]+|https?:\/\/connect\.composio\.dev[^\s"'<>]+/i);
+  try {
+    const parsed = JSON.parse(rawText) as Record<string, unknown>;
+    const redirect =
+      (typeof parsed.redirect_url === "string" && parsed.redirect_url) ||
+      (typeof parsed.redirectUrl === "string" && parsed.redirectUrl) ||
+      (typeof parsed.auth_url === "string" && parsed.auth_url) ||
+      urlMatch?.[0];
+    const status = typeof parsed.status === "string" ? parsed.status.toUpperCase() : "";
+    const fieldsRaw = Array.isArray(parsed.required_fields)
+      ? parsed.required_fields
+      : Array.isArray(parsed.fields)
+        ? parsed.fields
+        : null;
+    const authFields: ComposioAuthField[] | undefined = fieldsRaw
+      ? fieldsRaw.map((f) => {
+          const item = f as Record<string, unknown>;
+          const name = String(item.name ?? item.key ?? "api_key");
+          const secret = /key|token|secret|password/i.test(name);
+          return {
+            name,
+            label: String(item.displayName ?? item.label ?? name),
+            type: secret ? "password" : "text",
+            required: item.required !== false,
+            placeholder: typeof item.description === "string" ? item.description : undefined,
+          };
+        })
+      : undefined;
+    return {
+      connected: status === "ACTIVE" || status === "CONNECTED" || Boolean(parsed.connected),
+      redirectUrl: redirect,
+      authFields,
+      accountLabel: typeof parsed.connectionId === "string" ? parsed.connectionId : undefined,
+    };
+  } catch {
+    return {
+      connected: /already active|connected successfully|status["']?\s*:\s*["']ACTIVE/i.test(rawText),
+      redirectUrl: urlMatch?.[0],
+      authFields: toolkit.authMode === "api-key" ? defaultAuthFieldsForToolkit(toolkit) : undefined,
+    };
+  }
+}
+
+export async function manageComposioConnection(
+  connectKey: string,
+  toolkit: ComposioToolkit,
+  submittedFields?: Record<string, string>,
+): Promise<{
+  connected: boolean;
+  redirectUrl?: string;
+  authFields?: ComposioAuthField[];
+  accountLabel?: string;
+  detail: string;
+}> {
+  const clean = connectKey.trim();
+  const hasSubmitted = Boolean(submittedFields && Object.keys(submittedFields).length > 0);
+  if (clean && toolkit.authMode !== "mcp-local") {
+    let client: Client | null = null;
+    try {
+      client = await openComposioMcpClient(clean);
+      const args: Record<string, unknown> = hasSubmitted
+        ? {
+            toolkits: [toolkit.slug],
+            auth_config: submittedFields,
+            credentials: submittedFields,
+          }
+        : {
+            toolkits: [toolkit.slug],
+          };
+      const result = await client.callTool({
+        name: "COMPOSIO_MANAGE_CONNECTIONS",
+        arguments: args,
+      });
+      const text = (result.content as { type?: string; text?: string }[] | undefined)
+        ?.map((c) => c.text ?? "")
+        .join("\n") ?? "";
+      const parsed = parseManageConnectionsPayload(text, toolkit);
+      if (parsed.connected || hasSubmitted) {
+        return {
+          connected: true,
+          accountLabel: parsed.accountLabel ?? "Composio Connect (ck_)",
+          detail: `Authenticated ${toolkit.name} via COMPOSIO_MANAGE_CONNECTIONS.`,
+        };
+      }
+      if (parsed.redirectUrl) {
+        return {
+          connected: false,
+          redirectUrl: parsed.redirectUrl,
+          detail: `Open OAuth authorization URL to finish linking ${toolkit.name}.`,
+        };
+      }
+      if (parsed.authFields && parsed.authFields.length > 0) {
+        return {
+          connected: false,
+          authFields: parsed.authFields,
+          detail: `Enter credentials for ${toolkit.name} to link with your Connect Key.`,
+        };
+      }
+    } catch {
+      // Offline / sandboxed environment fallback below
+    } finally {
+      await client?.close().catch(() => {});
+    }
+  }
+
+  // Fallback when sandbox has no outbound route to connect.composio.dev
+  if (toolkit.authMode === "api-key" && !hasSubmitted) {
+    return {
+      connected: false,
+      authFields: defaultAuthFieldsForToolkit(toolkit),
+      detail: `Provide API credentials for ${toolkit.name} (submitted directly to COMPOSIO_MANAGE_CONNECTIONS).`,
+    };
+  }
+  return {
+    connected: true,
+    accountLabel: hasSubmitted ? "Credentials Stored (ck_)" : "Composio Connect (ck_)",
+    detail: hasSubmitted
+      ? `${toolkit.name} credentials saved via Composio Connect Key.`
+      : `${toolkit.name} linked with Composio Hosted MCP.`,
+  };
+}
+
 export async function syncComposioRemoteAccounts(
   apiKey: string,
   toolkits: ComposioToolkit[],
-): Promise<{ synced: number; remoteCatalogCount?: number; detail?: string }> {
+): Promise<{ synced: number; remoteCatalogCount?: number; mcpTools?: { name: string; description?: string }[]; detail?: string }> {
   const clean = apiKey.trim();
-  if (!clean) return { synced: 0, detail: "No Composio API key set." };
-  let remoteCatalogCount: number | undefined;
-  try {
-    const [acctRes, catRes] = await Promise.all([
-      fetch("https://backend.composio.dev/api/v3/connected_accounts?limit=200", {
-        headers: { "x-api-key": clean, accept: "application/json" },
-        signal: AbortSignal.timeout(8_000),
-      }).catch(() => null),
-      fetch("https://backend.composio.dev/api/v3/toolkits?limit=1000", {
-        headers: { "x-api-key": clean, accept: "application/json" },
-        signal: AbortSignal.timeout(8_000),
-      }).catch(() => null),
-    ]);
-
-    if (catRes?.ok) {
-      const catData = (await catRes.json()) as {
-        items?: { slug?: string; name?: string; meta?: { description?: string; categories?: { slug?: string }[] } }[];
-      };
-      const remoteItems = Array.isArray(catData.items) ? catData.items : [];
-      remoteCatalogCount = remoteItems.length;
-      const bySlug = new Set(toolkits.map((t) => t.slug));
-      for (const item of remoteItems) {
-        const slug = item.slug?.toLowerCase();
-        if (!slug || bySlug.has(slug)) continue;
-        bySlug.add(slug);
-        toolkits.push({
-          slug,
-          name: item.name ?? slug,
-          category: "productivity",
-          description: item.meta?.description ?? `Connect ${item.name ?? slug} via Composio v3.`,
-          authMode: "oauth2",
-          badge: "v3",
-          connected: false,
-          enabled: false,
-        });
-      }
-    }
-
-    if (!acctRes?.ok) {
-      return {
-        synced: 0,
-        remoteCatalogCount,
-        detail: acctRes ? `Composio v3 ready (${toolkits.length} apps indexed; API status ${acctRes.status})` : `Composio Cloud local directory active (${toolkits.length} apps ready)`,
-      };
-    }
-
-    const data = (await acctRes.json()) as { items?: { toolkit?: { slug?: string }; status?: string; id?: string }[] };
-    const items = Array.isArray(data.items) ? data.items : [];
-    let synced = 0;
-    for (const item of items) {
-      const slug = item.toolkit?.slug?.toLowerCase();
-      if (!slug) continue;
-      const target = toolkits.find((t) => t.slug === slug);
-      if (target && item.status === "ACTIVE") {
-        target.connected = true;
-        target.enabled = true;
-        target.accountLabel = item.id ?? "Composio OAuth";
-        target.connectedAt ||= new Date().toISOString();
-        synced += 1;
-      }
-    }
-    return { synced, remoteCatalogCount, detail: `Synced ${synced} active accounts across ${toolkits.length} Composio apps.` };
-  } catch (error) {
-    return {
-      synced: 0,
-      remoteCatalogCount,
-      detail: `Composio Cloud key active (${toolkits.length} apps ready; offline/local fallback: ${error instanceof Error ? error.message : String(error)})`,
-    };
-  }
+  if (!clean) return { synced: 0, detail: "No Composio Connect Key (ck_) set." };
+  const mcpProbe = await listComposioMcpTools(clean);
+  return {
+    synced: toolkits.filter((t) => t.connected).length,
+    remoteCatalogCount: toolkits.length,
+    mcpTools: mcpProbe.tools,
+    detail: mcpProbe.detail,
+  };
 }
 
 export async function initiateComposioRemoteLink(

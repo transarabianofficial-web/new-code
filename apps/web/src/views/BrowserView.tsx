@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ExternalLink,
+  Globe,
   Hand,
   Loader2,
   Lock,
@@ -237,12 +238,15 @@ winget install Hibbiki.Chromium # Windows</pre>
   return (
     <div className="h-full flex flex-col min-w-0">
       <header className="h-14 shrink-0 border-b bevel-panel px-4 flex items-center gap-2.5">
-        <Section3DIcon name="browser" size="sm" active />
-        <Avatar
-          value={activeAgent ? activeAgent.avatar : "/avatars/browser-core.png"}
-          size={34}
-          color={activeAgent?.color || "#0ea5e9"}
-        />
+        {activeAgent ? (
+          <Avatar
+            value={activeAgent.avatar}
+            size={34}
+            color={activeAgent.color || "#0ea5e9"}
+          />
+        ) : (
+          <Section3DIcon name="browser" size="sm" active />
+        )}
         <div className="min-w-0 mr-2">
           <div className="text-sm font-semibold leading-tight flex items-center gap-1.5">
             {activeAgent ? `${activeAgent.name} · Browser` : "Virtual Browser"}
@@ -310,12 +314,14 @@ winget install Hibbiki.Chromium # Windows</pre>
                 >
                   {tab.loading ? (
                     <Loader2 size={13} className="animate-spin shrink-0 text-[var(--color-accent-soft)] ml-0.5" />
-                  ) : (
+                  ) : tabAgent ? (
                     <Avatar
-                      value={tabAgent ? tabAgent.avatar : "/avatars/browser-core.png"}
+                      value={tabAgent.avatar}
                       size={18}
-                      color={tabAgent?.color || "#0ea5e9"}
+                      color={tabAgent.color || "#0ea5e9"}
                     />
+                  ) : (
+                    <Globe size={13} className="shrink-0 text-sky-400" />
                   )}
                   <span className="truncate font-medium">{tab.title || "New tab"}</span>
                   {tabAgent && (
@@ -386,9 +392,9 @@ winget install Hibbiki.Chromium # Windows</pre>
               </>
             ) : (
               <EmptyState
-                icon={<Avatar value="/avatars/browser-core.png" size={76} color="#0ea5e9" />}
+                icon={<Section3DIcon name="browser" size="lg" active />}
                 title="No tab open"
-                body="Open a tab to browse manually, or ask an agent to research something — each agent's tabs show up here with its 3D icon."
+                body="Open a tab to browse manually, or ask an agent to research something — each agent's tabs show up here."
                 action={<Button variant="primary" onClick={() => void open("https://example.com")} disabled={busy}><Plus size={14} /> Open a tab</Button>}
               />
             )}
@@ -444,7 +450,7 @@ winget install Hibbiki.Chromium # Windows</pre>
         <aside className="w-64 shrink-0 border-l border-[var(--line-subtle)] bg-ink-900/65 backdrop-blur-xl flex flex-col">
           <div className="px-3.5 h-10 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-ink-400 border-b border-[var(--line-subtle)]">
             <span>Tabs · {tabs.length}</span>
-            <Avatar value="/avatars/browser-core.png" size={18} color="#0ea5e9" />
+            <Globe size={13} className="text-sky-400" />
           </div>
           <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
             {tabs.map((tab) => {
@@ -463,12 +469,14 @@ winget install Hibbiki.Chromium # Windows</pre>
                   <div className="flex items-center gap-2">
                     {tab.loading ? (
                       <Loader2 size={14} className="animate-spin text-[var(--color-accent-soft)] shrink-0" />
-                    ) : (
+                    ) : tabAgent ? (
                       <Avatar
-                        value={tabAgent ? tabAgent.avatar : "/avatars/browser-core.png"}
+                        value={tabAgent.avatar}
                         size={24}
-                        color={tabAgent?.color || "#0ea5e9"}
+                        color={tabAgent.color || "#0ea5e9"}
                       />
+                    ) : (
+                      <Section3DIcon name="browser" size="xs" active />
                     )}
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-medium text-ink-100 truncate">{tab.title || "New tab"}</div>
@@ -507,7 +515,7 @@ winget install Hibbiki.Chromium # Windows</pre>
 function Header({ status }: { status: BrowserStatus | null }) {
   return (
     <div className="flex items-center gap-3.5">
-      <Avatar value="/avatars/browser-core.png" size={44} color="#0ea5e9" />
+      <Section3DIcon name="browser" size="lg" active />
       <div>
         <h1 className="text-xl font-semibold tracking-tight">Virtual Browser</h1>
         <p className="text-sm text-ink-400">

@@ -602,7 +602,7 @@ function Shell() {
             {!promoDismissed && (
               <div className="p-3 pt-1">
                 <div className="relative rounded-2xl bevel-card p-3 flex items-center gap-3">
-                  <Avatar value="/avatars/browser-core.png" size={38} color="#0ea5e9" />
+                  <Section3DIcon name="browser" size="sm" active />
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-semibold text-ink-100">Agents in Browser</div>
                     <button

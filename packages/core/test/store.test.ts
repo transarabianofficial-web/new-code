@@ -163,8 +163,11 @@ test("pruneSingleTurnConversations memorizes uncontinued single-turn chats and p
   assert.ok(store.agentMemories("a1").some((m) => m.summary.includes("5432")));
 });
 
-test("generateSkillFromGoal and Composio state behave cleanly", async () => {
+test("generateSkillFromGoal and OpenBot Composio ck_ Hosted MCP behave cleanly", async () => {
   const { generateSkillFromGoal } = await import("../src/catalog");
+  const { buildComposioMcpServer } = await import("../src/composio");
+  const { buildOpenCodeConfig } = await import("../src/providers/opencode");
+  const { codexMcpArgs } = await import("../src/providers/mcp-config");
   const skill = generateSkillFromGoal("Design social banners in Canva and export to Photoshop");
   assert.equal(skill.builtin, false);
   assert.match(skill.instructions, /Canva/);
@@ -176,12 +179,49 @@ test("generateSkillFromGoal and Composio state behave cleanly", async () => {
   const initialComp = store.publicComposioState();
   assert.equal(initialComp.configured, true);
   assert.equal(initialComp.apiKeyMasked, "••••xIWM");
+  assert.equal(initialComp.mcpUrl, "https://connect.composio.dev/mcp");
+  assert.equal(initialComp.mcpHeaderName, "x-consumer-api-key");
+  assert.ok(initialComp.mcpTools?.some((t) => t.name === "COMPOSIO_MANAGE_CONNECTIONS"));
   assert.ok(initialComp.toolkits.length >= 1000, `Expected >=1000 Composio toolkits, got ${initialComp.toolkits.length}`);
   const bulk = store.connectComposioBulk({ category: "design", connected: true });
   assert.ok(bulk.toolkits.filter((t) => t.category === "design").every((t) => t.connected));
-  const state = store.setComposioApiKey("ak_secret_9876");
+
+  // Platform/developer keys (ak_) must be explicitly rejected in OpenBot BYOK mode
+  assert.throws(() => store.setComposioApiKey("ak_secret_9876"), /ck_/);
+
+  const state = store.setComposioApiKey("ck_secret_9876");
   assert.equal(state.configured, true);
   assert.equal(state.apiKeyMasked, "••••9876");
   assert.ok(state.toolkits.some((t) => t.slug === "canva"));
   assert.ok(state.toolkits.some((t) => t.slug === "adobe-photoshop"));
+
+  const mcp = buildComposioMcpServer("ck_secret_9876", ["canva"]);
+  assert.equal(mcp.transport, "http");
+  assert.equal(mcp.url, "https://connect.composio.dev/mcp");
+  assert.equal(mcp.headers?.["x-consumer-api-key"], "ck_secret_9876");
+
+  const ocConfig = buildOpenCodeConfig(
+    {
+      agent: { ...makeAgent("a1"), mcpServers: [mcp.id] },
+      prompt: "hello",
+      cwd: dir,
+      instructionFile: "AGENTS.md",
+      env: {},
+      mcpServers: [mcp],
+      signal: new AbortController().signal,
+      onStep: () => undefined,
+      onText: () => undefined,
+      onUsage: () => undefined,
+      onSessionId: () => undefined,
+      onLog: () => undefined,
+    },
+    [mcp],
+  ) as { mcp?: Record<string, { type?: string; url?: string; headers?: Record<string, string> }> };
+  assert.equal(ocConfig.mcp?.["Composio Apps"]?.type, "remote");
+  assert.equal(ocConfig.mcp?.["Composio Apps"]?.url, "https://connect.composio.dev/mcp");
+  assert.equal(ocConfig.mcp?.["Composio Apps"]?.headers?.["x-consumer-api-key"], "ck_secret_9876");
+
+  const cArgs = codexMcpArgs([mcp]).join(" ");
+  assert.match(cArgs, /connect\.composio\.dev\/mcp/);
+  assert.match(cArgs, /x-consumer-api-key/);
 });
