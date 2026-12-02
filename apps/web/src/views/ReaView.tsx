@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Binary, ExternalLink, FileSearch, Globe, Play, ShieldCheck, Sparkles, Terminal } from "lucide-react";
-import { Button, Card, Input, Select, Textarea } from "../components/ui";
+import { Binary, ExternalLink, FileSearch, Globe, Play, ShieldCheck, Terminal } from "lucide-react";
+import { Avatar, Button, Card, Input, Select, Textarea } from "../components/ui";
 import { useStore } from "../lib/store";
 
 const TARGETS = [
@@ -40,10 +40,10 @@ export function ReaView() {
   return (
     <div className="h-full overflow-y-auto">
       <div className="max-w-4xl mx-auto px-8 py-8">
-        <div className="flex items-center gap-3 mb-1">
-          <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-violet-500 to-fuchsia-500 flex items-center justify-center"><Sparkles size={20} /></div>
+        <div className="flex items-center gap-3.5 mb-1">
+          <Avatar value={store.agents.find((a) => a.id === agentId)?.avatar ?? "/avatars/scout.png"} size={44} color="#8b5cf6" />
           <div>
-            <h1 className="text-xl font-semibold">REA Lab</h1>
+            <h1 className="text-xl font-semibold tracking-tight">REA Lab</h1>
             <p className="text-sm text-ink-400">Reverse-engineer any app, then build a clean equivalent in the workspace.</p>
           </div>
         </div>

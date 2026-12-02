@@ -18,7 +18,7 @@ import type {
 import { DEFAULT_SETTINGS } from "@opencrew/contracts";
 import { EventBus } from "./events";
 import { dataPaths } from "./paths";
-import { readJsonFile, writeJsonAtomic, debounced, now, id } from "./util";
+import { readJsonFile, writeJsonAtomic, debounced, now, id, agentAvatar, isLegacyEmojiAvatar } from "./util";
 import { BUILTIN_SKILLS } from "./catalog";
 
 interface DbShape {
@@ -127,6 +127,16 @@ export class Store {
     }
     if (!this.#db.settings.workspacesRoot) {
       this.#db.settings.workspacesRoot = dataPaths().workspacesRoot;
+    }
+    for (const agent of this.#db.agents) {
+      if (!agent.avatar || isLegacyEmojiAvatar(agent.avatar)) {
+        agent.avatar = agentAvatar(agent.name);
+      }
+    }
+    for (const member of this.#db.members) {
+      if (member.kind === "agent" && (!member.avatar || isLegacyEmojiAvatar(member.avatar))) {
+        member.avatar = agentAvatar(member.name);
+      }
     }
   }
 

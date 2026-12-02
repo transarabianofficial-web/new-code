@@ -119,11 +119,32 @@ export function pickColor(seed: string): string {
   return colors[hash % colors.length] ?? colors[0]!;
 }
 
+export const AGENT_AVATAR_PATHS = [
+  "/avatars/atlas.png",
+  "/avatars/scout.png",
+  "/avatars/gem.png",
+  "/avatars/forge.png",
+  "/avatars/nova.png",
+  "/avatars/cipher.png",
+] as const;
+
+const LEGACY_EMOJI_SET = new Set(["🤖", "🦾", "🧠", "🛰️", "🦊", "🐼", "🦉", "🐙", "🦄", "🐝", "🦅", "🐺"]);
+
+export function isLegacyEmojiAvatar(value?: string): boolean {
+  return Boolean(value && LEGACY_EMOJI_SET.has(value.trim()));
+}
+
 export function agentAvatar(seed: string): string {
-  const faces = ["🤖", "🦾", "🧠", "🛰️", "🦊", "🐼", "🦉", "🐙", "🦄", "🐝", "🦅", "🐺"];
+  const lower = seed.trim().toLowerCase();
+  if (lower.includes("atlas")) return "/avatars/atlas.png";
+  if (lower.includes("scout") || lower.includes("recon")) return "/avatars/scout.png";
+  if (lower.includes("gem") || lower.includes("research")) return "/avatars/gem.png";
+  if (lower.includes("forge") || lower.includes("devops") || lower.includes("build")) return "/avatars/forge.png";
+  if (lower.includes("nova") || lower.includes("design") || lower.includes("ui")) return "/avatars/nova.png";
+  if (lower.includes("cipher") || lower.includes("sec") || lower.includes("review")) return "/avatars/cipher.png";
   let hash = 0;
   for (let i = 0; i < seed.length; i += 1) hash = (hash * 17 + seed.charCodeAt(i)) >>> 0;
-  return faces[hash % faces.length] ?? "🤖";
+  return AGENT_AVATAR_PATHS[hash % AGENT_AVATAR_PATHS.length] ?? "/avatars/atlas.png";
 }
 
 export function joinPath(...parts: string[]): string {

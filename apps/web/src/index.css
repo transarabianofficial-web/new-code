@@ -1,19 +1,19 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Inter", "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  --color-ink-950: #0b0b0e;
-  --color-ink-900: #111116;
-  --color-ink-850: #16161c;
-  --color-ink-800: #1c1c24;
-  --color-ink-700: #272731;
-  --color-ink-600: #363644;
-  --color-ink-500: #525264;
-  --color-ink-400: #77778c;
-  --color-ink-300: #a2a2b6;
-  --color-ink-200: #d1d1df;
-  --color-ink-100: #f2f2f7;
+  --color-ink-950: #06070c;
+  --color-ink-900: #0b0d14;
+  --color-ink-850: #111521;
+  --color-ink-800: #181d2c;
+  --color-ink-700: #252c40;
+  --color-ink-600: #37405a;
+  --color-ink-500: #55607e;
+  --color-ink-400: #808ba8;
+  --color-ink-300: #adb6cd;
+  --color-ink-200: #d9dfee;
+  --color-ink-100: #f4f6fb;
   --color-accent: #7c6cff;
   --color-accent-soft: #b8adff;
 }
@@ -21,6 +21,32 @@
 :root {
   --chat-color: #db2777;
   --logo-color: #c4b5fd;
+  --line-subtle: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --chip-bg: rgba(255, 255, 255, 0.05);
+  --chip-hover: rgba(255, 255, 255, 0.1);
+  --input-bg: rgba(6, 7, 12, 0.72);
+  --danger-bg: rgba(239, 68, 68, 0.15);
+  --danger-fg: #fca5a5;
+  --danger-border: rgba(239, 68, 68, 0.35);
+  --badge-neutral-bg: rgba(255, 255, 255, 0.06);
+  --badge-neutral-fg: #d9dfee;
+  --badge-neutral-border: rgba(255, 255, 255, 0.11);
+  --badge-green-bg: rgba(16, 185, 129, 0.14);
+  --badge-green-fg: #6ee7b7;
+  --badge-green-border: rgba(16, 185, 129, 0.3);
+  --badge-yellow-bg: rgba(245, 158, 11, 0.14);
+  --badge-yellow-fg: #fcd34d;
+  --badge-yellow-border: rgba(245, 158, 11, 0.3);
+  --badge-red-bg: rgba(239, 68, 68, 0.14);
+  --badge-red-fg: #fca5a5;
+  --badge-red-border: rgba(239, 68, 68, 0.3);
+  --badge-purple-bg: rgba(139, 92, 246, 0.16);
+  --badge-purple-fg: #ddd6fe;
+  --badge-purple-border: rgba(167, 139, 250, 0.32);
+  --badge-blue-bg: rgba(14, 165, 233, 0.14);
+  --badge-blue-fg: #7dd3fc;
+  --badge-blue-border: rgba(56, 189, 248, 0.3);
   color-scheme: dark;
   font-family: var(--font-sans);
   background: var(--color-ink-950);
@@ -28,20 +54,49 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 [data-theme="light"] {
-  --color-ink-950: #f5f5f8;
+  --color-ink-950: #f1f4fa;
   --color-ink-900: #ffffff;
-  --color-ink-850: #fafafd;
-  --color-ink-800: #ededf3;
-  --color-ink-700: #dcdce6;
-  --color-ink-600: #c7c7d6;
-  --color-ink-500: #9090a4;
-  --color-ink-400: #66667a;
-  --color-ink-300: #464656;
-  --color-ink-200: #282834;
-  --color-ink-100: #111118;
+  --color-ink-850: #f8faff;
+  --color-ink-800: #eaedf5;
+  --color-ink-700: #d5dce8;
+  --color-ink-600: #b8c2d6;
+  --color-ink-500: #76829b;
+  --color-ink-400: #515b72;
+  --color-ink-300: #333b4e;
+  --color-ink-200: #1b202e;
+  --color-ink-100: #0c101b;
+  --color-accent: #6355eb;
+  --color-accent-soft: #5b4de0;
+  --line-subtle: rgba(15, 23, 42, 0.09);
+  --line-strong: rgba(15, 23, 42, 0.16);
+  --chip-bg: rgba(15, 23, 42, 0.045);
+  --chip-hover: rgba(15, 23, 42, 0.09);
+  --input-bg: rgba(255, 255, 255, 0.88);
+  --danger-bg: rgba(220, 38, 38, 0.1);
+  --danger-fg: #b91c1c;
+  --danger-border: rgba(220, 38, 38, 0.28);
+  --badge-neutral-bg: rgba(15, 23, 42, 0.06);
+  --badge-neutral-fg: #334155;
+  --badge-neutral-border: rgba(15, 23, 42, 0.12);
+  --badge-green-bg: rgba(5, 150, 105, 0.12);
+  --badge-green-fg: #047857;
+  --badge-green-border: rgba(5, 150, 105, 0.26);
+  --badge-yellow-bg: rgba(217, 119, 6, 0.12);
+  --badge-yellow-fg: #b45309;
+  --badge-yellow-border: rgba(217, 119, 6, 0.26);
+  --badge-red-bg: rgba(220, 38, 38, 0.11);
+  --badge-red-fg: #b91c1c;
+  --badge-red-border: rgba(220, 38, 38, 0.26);
+  --badge-purple-bg: rgba(109, 40, 217, 0.11);
+  --badge-purple-fg: #6d28d9;
+  --badge-purple-border: rgba(109, 40, 217, 0.25);
+  --badge-blue-bg: rgba(2, 132, 199, 0.11);
+  --badge-blue-fg: #0369a1;
+  --badge-blue-border: rgba(2, 132, 199, 0.25);
   color-scheme: light;
 }
 
@@ -54,55 +109,104 @@ body,
 
 body {
   overflow: hidden;
+  background:
+    radial-gradient(1100px 620px at 20% -10%, color-mix(in oklab, var(--color-accent) 16%, transparent), transparent 60%),
+    radial-gradient(900px 560px at 88% 12%, color-mix(in oklab, #06b6d4 11%, transparent), transparent 62%),
+    radial-gradient(800px 480px at 65% 105%, color-mix(in oklab, var(--chat-color) 10%, transparent), transparent 60%),
+    var(--color-ink-950);
+}
+
+[data-theme="light"] body {
+  background:
+    radial-gradient(1000px 580px at 20% -10%, color-mix(in oklab, var(--color-accent) 11%, transparent), transparent 60%),
+    radial-gradient(850px 520px at 90% 10%, color-mix(in oklab, #06b6d4 9%, transparent), transparent 60%),
+    var(--color-ink-950);
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--color-ink-600) transparent;
+  scrollbar-color: color-mix(in oklab, var(--color-ink-500) 45%, transparent) transparent;
 }
 
 *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
 }
 *::-webkit-scrollbar-thumb {
-  background: var(--color-ink-600);
+  background: color-mix(in oklab, var(--color-ink-500) 45%, transparent);
   border-radius: 999px;
 }
 
 .glass {
-  background: color-mix(in oklab, var(--color-ink-850) 76%, transparent);
-  backdrop-filter: blur(20px) saturate(1.45);
-  -webkit-backdrop-filter: blur(20px) saturate(1.45);
+  background: color-mix(in oklab, var(--color-ink-900) 76%, transparent);
+  backdrop-filter: blur(24px) saturate(1.55);
+  -webkit-backdrop-filter: blur(24px) saturate(1.55);
 }
 
 .glass-popover {
-  background: color-mix(in oklab, var(--color-ink-800) 84%, transparent);
-  backdrop-filter: blur(24px) saturate(1.5);
-  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  background: color-mix(in oklab, var(--color-ink-850) 90%, transparent);
+  backdrop-filter: blur(28px) saturate(1.6);
+  -webkit-backdrop-filter: blur(28px) saturate(1.6);
+  box-shadow:
+    inset 0 1px 0 var(--line-subtle),
+    0 22px 60px -12px rgba(0, 0, 0, 0.45);
+}
+
+.surface-card {
+  background: color-mix(in oklab, var(--color-ink-850) 84%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--line-subtle);
+  box-shadow:
+    inset 0 1px 0 var(--line-subtle),
+    0 12px 32px -12px rgba(0, 0, 0, 0.35);
+}
+
+[data-theme="light"] .surface-card {
+  background: color-mix(in oklab, var(--color-ink-900) 90%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 8px 24px -10px rgba(15, 23, 42, 0.08);
 }
 
 .no-blur .glass,
-.no-blur .glass-popover {
-  background: var(--color-ink-850);
+.no-blur .glass-popover,
+.no-blur .surface-card {
+  background: var(--color-ink-900);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
 .dotted-canvas {
-  background-image: radial-gradient(color-mix(in oklab, var(--color-ink-500) 35%, transparent) 1px, transparent 1px);
-  background-size: 18px 18px;
+  background-image:
+    radial-gradient(color-mix(in oklab, var(--color-accent-soft) 16%, transparent) 1px, transparent 1px),
+    radial-gradient(color-mix(in oklab, var(--color-ink-500) 24%, transparent) 1px, transparent 1px);
+  background-size: 36px 36px, 18px 18px;
+  background-position: 0 0, 9px 9px;
+}
+
+.btn-primary-sheen {
+  background: linear-gradient(135deg, var(--color-accent), color-mix(in oklab, var(--color-accent) 72%, #3b82f6));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 8px 22px -6px color-mix(in oklab, var(--color-accent) 60%, transparent);
+}
+.btn-primary-sheen:hover {
+  filter: brightness(1.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 10px 28px -5px color-mix(in oklab, var(--color-accent) 70%, transparent);
 }
 
 .prose-chat {
-  line-height: 1.65;
+  line-height: 1.68;
   font-size: 14.5px;
   overflow-wrap: anywhere;
 }
 .prose-chat pre {
   background: var(--color-ink-950);
-  border: 1px solid var(--color-ink-700);
-  border-radius: 10px;
+  border: 1px solid var(--line-subtle);
+  border-radius: 12px;
   padding: 12px 14px;
   overflow-x: auto;
   font-family: var(--font-mono);
@@ -112,10 +216,10 @@ body {
 .prose-chat code {
   font-family: var(--font-mono);
   font-size: 0.9em;
-  background: var(--color-ink-800);
-  border: 1px solid var(--color-ink-700);
-  border-radius: 5px;
-  padding: 1px 5px;
+  background: var(--chip-bg);
+  border: 1px solid var(--line-subtle);
+  border-radius: 6px;
+  padding: 1px 6px;
 }
 .prose-chat pre code {
   background: transparent;
@@ -138,9 +242,10 @@ body {
 .prose-chat a {
   color: var(--color-accent-soft);
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .prose-chat blockquote {
-  border-left: 3px solid var(--color-ink-600);
+  border-left: 3px solid color-mix(in oklab, var(--color-accent) 65%, transparent);
   padding-left: 12px;
   color: var(--color-ink-300);
   margin: 8px 0;
@@ -156,7 +261,7 @@ body {
   top: 22px;
   bottom: -6px;
   width: 1px;
-  background: var(--color-ink-700);
+  background: var(--line-subtle);
 }
 .step-line:last-child::before {
   display: none;
@@ -192,16 +297,16 @@ body {
 }
 
 .fade-in {
-  animation: fade-in 0.25s ease-out;
+  animation: fade-in 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 @keyframes fade-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(5px) scale(0.99);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
   }
 }
 

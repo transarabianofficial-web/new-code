@@ -196,6 +196,12 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       const agent = store.agent(request.id);
       if (!agent) throw new Error("Agent not found");
       Object.assign(agent, request.patch, { updatedAt: now() });
+      const member = store.member(`member_${agent.id}`);
+      if (member && (request.patch.avatar || request.patch.name)) {
+        if (request.patch.avatar) member.avatar = agent.avatar;
+        if (request.patch.name) member.name = agent.name;
+        store.upsertMember(member);
+      }
       if (request.patch.name || request.patch.instructions || request.patch.skills) {
         await runtime.ensureWorkspace(agent);
       }

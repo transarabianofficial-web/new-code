@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { Bot, FolderOpen, MessageSquare, Play, Plus, Square, Trash2, Zap } from "lucide-react";
+import { FolderOpen, MessageSquare, Play, Plus, Square, Trash2, Zap } from "lucide-react";
 import type { Agent, ProviderId } from "@opencrew/contracts";
 import { PROVIDERS, defaultModelForProvider, modelsForProvider } from "@opencrew/contracts";
-import { Avatar, Badge, Button, Card, EmptyState, Select, StatusDot, Toggle } from "../components/ui";
+import { Avatar, AvatarPicker, Badge, Button, Card, EmptyState, Select, StatusDot, Toggle } from "../components/ui";
 import { useAgentTasks, useStore } from "../lib/store";
 import { cx, timeAgo } from "../lib/format";
 
@@ -37,13 +37,13 @@ export function AgentsView({ onNew }: { onNew: () => void }) {
             </button>
           ))}
           {store.agents.length === 0 && (
-            <EmptyState icon={<Bot size={32} />} title="No agents" body="Create a teammate with a provider, a workspace and a role." action={<Button variant="primary" onClick={onNew}>Create agent</Button>} />
+            <EmptyState icon={<Avatar value="/avatars/atlas.png" size={60} />} title="No agents" body="Create a teammate with a provider, a workspace and a role." action={<Button variant="primary" onClick={onNew}>Create agent</Button>} />
           )}
         </div>
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        {selected ? <AgentDetail agent={selected} /> : <EmptyState icon={<Bot size={36} />} title="Select an agent" body="Pick a teammate to see its workspace, queue and settings." />}
+        {selected ? <AgentDetail agent={selected} /> : <EmptyState icon={<Avatar value="/avatars/atlas.png" size={64} />} title="Select an agent" body="Pick a teammate to see its workspace, queue and settings." />}
       </div>
     </div>
   );
@@ -130,6 +130,15 @@ function AgentDetail({ agent }: { agent: Agent }) {
       </div>
 
       <Card className="p-5 space-y-4">
+        <div>
+          <label className="text-xs font-medium text-ink-300 block mb-2">3D Agent Icon</label>
+          <AvatarPicker
+            value={agent.avatar}
+            onChange={(nextAvatar) =>
+              void store.request({ type: "agent.update", id: agent.id, patch: { avatar: nextAvatar } })
+            }
+          />
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="text-xs font-medium text-ink-300">Provider CLI / runtime</label>

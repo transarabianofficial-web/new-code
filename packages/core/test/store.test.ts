@@ -4,6 +4,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/store";
+import { agentAvatar } from "../src/util";
 import type { Agent } from "@opencrew/contracts";
 
 function makeAgent(id: string): Agent {
@@ -41,8 +42,31 @@ test("store persists and reloads", async () => {
   const reloaded = new Store(file);
   await reloaded.ready;
   assert.equal(reloaded.agent("a1")?.name, "Test");
+  assert.match(reloaded.agent("a1")?.avatar ?? "", /^\/avatars\/.*\.png$/);
   assert.ok(reloaded.members.some((m) => m.id === "me"));
   assert.ok(reloaded.skills.some((s) => s.id === "skill_rea_reverse_engineer"));
+});
+
+test("agentAvatar maps roles to 3D portraits and store migrates legacy emojis", async () => {
+  assert.equal(agentAvatar("Atlas"), "/avatars/atlas.png");
+  assert.equal(agentAvatar("Scout"), "/avatars/scout.png");
+  assert.equal(agentAvatar("Gem"), "/avatars/gem.png");
+  assert.equal(agentAvatar("Forge"), "/avatars/forge.png");
+  assert.equal(agentAvatar("Nova"), "/avatars/nova.png");
+  assert.equal(agentAvatar("Cipher"), "/avatars/cipher.png");
+
+  const dir = await mkdtemp(join(tmpdir(), "opencrew-avatar-"));
+  const file = join(dir, "db.json");
+  const store = new Store(file);
+  await store.ready;
+  store.upsertAgent({ ...makeAgent("a_scout"), name: "Scout", avatar: "🦅" });
+  store.upsertAgent({ ...makeAgent("a_custom"), name: "Custom", avatar: "/avatars/nova.png" });
+  await store.persist();
+
+  const reloaded = new Store(file);
+  await reloaded.ready;
+  assert.equal(reloaded.agent("a_scout")?.avatar, "/avatars/scout.png");
+  assert.equal(reloaded.agent("a_custom")?.avatar, "/avatars/nova.png");
 });
 
 test("publicAccount masks api keys", async () => {

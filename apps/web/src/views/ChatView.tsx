@@ -300,14 +300,14 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
 
       <div className={cx("flex-1 min-w-0 flex flex-col relative", store.settings.chatBackground === "subtle-grid" && "dotted-canvas")}>
         {/* Page 1 Chat Top Bar */}
-        <header className="h-12 shrink-0 border-b border-ink-800 px-4 flex items-center gap-2.5 glass z-20">
+        <header className="h-12 shrink-0 border-b border-[var(--line-subtle)] px-4 flex items-center gap-2.5 glass z-20">
           {agent ? (
-            <Avatar value={agent.avatar} size={26} color={agent.color} />
+            <Avatar value={agent.avatar} size={28} color={agent.color} />
           ) : (
-            <div className="h-6 w-6 rounded-lg bg-ink-800 flex items-center justify-center"><Bot size={14} /></div>
+            <Avatar value="/avatars/atlas.png" size={28} color="#7c6cff" />
           )}
 
-          <span className="text-xs font-semibold uppercase tracking-wide px-2 py-0.5 rounded-md bg-ink-800 border border-ink-700 text-ink-100">
+          <span className="text-xs font-semibold uppercase tracking-wide px-2 py-0.5 rounded-lg bg-[var(--chip-bg)] border border-[var(--line-strong)] text-ink-100">
             {agent?.name ?? conversation.title}
           </span>
 
@@ -369,7 +369,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
               <div className="relative">
                 <button
                   onClick={() => setModelDropdownOpen((v) => !v)}
-                  className="h-7 px-2.5 rounded-lg bg-ink-800/80 border border-ink-700 hover:border-ink-600 flex items-center gap-1.5 text-xs text-ink-200"
+                  className="h-7 px-2.5 rounded-full bg-[var(--chip-bg)] border border-[var(--line-strong)] hover:border-[var(--line-strong)] hover:bg-[var(--chip-hover)] flex items-center gap-1.5 text-xs text-ink-200 transition-all"
                 >
                   <Monitor size={12} className="text-ink-400" />
                   <span className="max-w-[130px] truncate">
@@ -463,8 +463,10 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
           <div className="max-w-3xl mx-auto px-5 py-6 space-y-5">
             {visibleMessages.length === 0 ? (
               <div className="text-center py-16">
-                <Avatar value={agent?.avatar ?? "🤖"} size={56} color={agent?.color} />
-                <h2 className="mt-4 text-lg font-semibold">{agent?.name ?? conversation.title}</h2>
+                <div className="flex justify-center">
+                  <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={68} color={agent?.color} />
+                </div>
+                <h2 className="mt-4 text-xl font-semibold tracking-tight">{agent?.name ?? conversation.title}</h2>
                 <p className="text-sm text-ink-400 mt-1 max-w-md mx-auto">
                   {agent?.role ?? "AI teammate"}. Messages queue while it works, and it keeps its workspace between sessions.
                 </p>
@@ -473,7 +475,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                     <button
                       key={suggestion}
                       onClick={() => setText(suggestion)}
-                      className="px-3 h-8 rounded-full border border-ink-700 bg-ink-850 text-xs text-ink-300 hover:text-ink-100 hover:border-ink-600 transition-colors"
+                      className="px-3.5 h-8 rounded-full border border-[var(--line-strong)] bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] text-xs text-ink-200 hover:text-ink-100 transition-all"
                     >
                       {suggestion}
                     </button>
@@ -540,7 +542,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
               </div>
             )}
 
-            <div className="rounded-3xl border border-ink-700/90 bg-ink-900/95 glass focus-within:border-[var(--color-accent)] transition-colors px-3 py-2 flex items-end gap-2 shadow-lg">
+            <div className="rounded-3xl border border-[var(--line-strong)] bg-ink-900/75 glass focus-within:border-[var(--color-accent)] focus-within:shadow-[0_0_0_1px_var(--color-accent),0_12px_36px_-12px_color-mix(in_oklab,var(--color-accent)_45%,transparent)] transition-all px-3 py-2 flex items-end gap-2 shadow-2xl">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -607,7 +609,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
 
       {/* Right Workspace & Agent Details Inspector */}
       {inspectorOpen && agent && (
-        <aside className="w-72 shrink-0 border-l border-ink-800 bg-ink-900/90 flex flex-col overflow-y-auto p-4 space-y-5 z-10">
+        <aside className="w-72 shrink-0 border-l border-[var(--line-subtle)] bg-ink-900/70 backdrop-blur-xl flex flex-col overflow-y-auto p-4 space-y-5 z-10">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-ink-400">Inspector</span>
             <button onClick={() => setInspectorOpen(false)} className="text-ink-400 hover:text-ink-100"><X size={14} /></button>
@@ -647,9 +649,9 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                 <button
                   key={tab.id}
                   onClick={() => store.setView({ kind: "browser" })}
-                  className="w-full text-left px-2.5 py-2 rounded-lg bg-ink-800/70 hover:bg-ink-800 text-xs flex items-center gap-2"
+                  className="w-full text-left px-2.5 py-2 rounded-xl bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] border border-[var(--line-subtle)] text-xs flex items-center gap-2 transition-colors"
                 >
-                  <Globe size={12} className="text-sky-400 shrink-0" />
+                  <Avatar value={agent.avatar} size={18} color={agent.color} />
                   <span className="truncate">{tab.title || tab.url}</span>
                 </button>
               ))}

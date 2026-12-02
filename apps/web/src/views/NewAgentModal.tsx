@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ProviderId } from "@opencrew/contracts";
 import { PROVIDERS, defaultModelForProvider, modelsForProvider } from "@opencrew/contracts";
-import { Badge, Button, Input, Modal, Select, Textarea } from "../components/ui";
+import { AGENT_AVATARS, Avatar, AvatarPicker, Badge, Button, Input, Modal, Select, Textarea } from "../components/ui";
 import { useStore } from "../lib/store";
 
 const ROLES = [
@@ -27,6 +27,7 @@ interface LiveModelOption {
 export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const store = useStore();
   const [name, setName] = useState("");
+  const [avatar, setAvatar] = useState<string>(AGENT_AVATARS[0]!.path);
   const [role, setRole] = useState("AI teammate");
   const [provider, setProvider] = useState<ProviderId>("opencode");
   const [model, setModel] = useState("opencode/big-pickle");
@@ -39,6 +40,7 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
   useEffect(() => {
     if (!open) return;
     setName("");
+    setAvatar(AGENT_AVATARS[0]!.path);
     setRole("AI teammate");
     setProvider("opencode");
     setModel("opencode/big-pickle");
@@ -88,6 +90,7 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
         input: {
           name: name.trim(),
           role,
+          avatar,
           provider,
           model,
           instructions,
@@ -105,21 +108,29 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
   return (
     <Modal open={open} onClose={onClose} title="New AI teammate" width="max-w-xl">
       <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="text-xs font-medium text-ink-300">Name</label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Atlas" className="mt-1.5" autoFocus />
+        <div className="flex items-center gap-3 p-3 rounded-xl bg-[var(--chip-bg)] border border-[var(--line-subtle)]">
+          <Avatar value={avatar} size={46} />
+          <div className="flex-1 grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-medium text-ink-300">Name</label>
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Atlas" className="mt-1" autoFocus />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-ink-300">Role</label>
+              <Select value={role} onChange={(e) => setRole(e.target.value)} className="mt-1 w-full">
+                {ROLES.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </Select>
+            </div>
           </div>
-          <div>
-            <label className="text-xs font-medium text-ink-300">Role</label>
-            <Select value={role} onChange={(e) => setRole(e.target.value)} className="mt-1.5 w-full">
-              {ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </Select>
-          </div>
+        </div>
+
+        <div>
+          <label className="text-xs font-medium text-ink-300 block mb-1.5">3D Agent Icon</label>
+          <AvatarPicker value={avatar} onChange={setAvatar} />
         </div>
 
         <div className="grid grid-cols-2 gap-3">

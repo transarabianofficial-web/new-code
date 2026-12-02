@@ -142,9 +142,9 @@ export function WorkflowsView() {
   };
 
   return (
-    <div className="h-full flex flex-col min-w-0 bg-ink-950">
+    <div className="h-full flex flex-col min-w-0 bg-transparent">
       {/* Top tab bar matching Page 2 */}
-      <div className="h-11 shrink-0 border-b border-ink-800 px-3 flex items-center gap-1.5 bg-ink-900/70 overflow-x-auto">
+      <div className="h-11 shrink-0 border-b border-[var(--line-subtle)] px-3 flex items-center gap-1.5 bg-ink-900/65 glass overflow-x-auto">
         <div className="relative">
           <button
             onClick={() => setDropdownOpen((v) => !v)}

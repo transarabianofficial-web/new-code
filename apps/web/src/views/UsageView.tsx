@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshCw, Loader2 } from "lucide-react";
 import type { UsageReport } from "@opencrew/contracts";
-import { Card, Select } from "../components/ui";
+import { Avatar, Card, Select } from "../components/ui";
 import { cx, formatCost, formatTokens } from "../lib/format";
 import { useStore } from "../lib/store";
 
@@ -83,17 +83,17 @@ export function UsageView() {
   const hoveredDay = hoverIndex !== null && report ? report.daily[hoverIndex] : null;
 
   return (
-    <div className="h-full overflow-y-auto bg-ink-950">
+    <div className="h-full overflow-y-auto bg-transparent">
       <div className="max-w-5xl mx-auto px-6 py-6 space-y-6">
         {/* Top bar matching Page 4 */}
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <h1 className="text-lg font-semibold text-ink-100">Usage</h1>
+            <h1 className="text-lg font-semibold tracking-tight text-ink-100">Usage</h1>
             {loading && report && <Loader2 size={14} className="animate-spin text-ink-400" />}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {quotas.map((q) => (
-              <div key={`${q.provider}-${q.label}`} className="h-8 px-2.5 rounded-full border border-ink-800 bg-ink-900 flex items-center gap-1.5 text-xs text-ink-200" title={`${q.label} quota`}>
+              <div key={`${q.provider}-${q.label}`} className="h-8 px-2.5 rounded-full border border-[var(--line-subtle)] bg-[var(--chip-bg)] flex items-center gap-1.5 text-xs text-ink-200" title={`${q.label} quota`}>
                 <span
                   className="h-3.5 w-3.5 rounded-full border-2 flex items-center justify-center"
                   style={{ borderColor: providerColor(q.provider) }}
@@ -295,15 +295,25 @@ export function UsageView() {
                       <th className="px-4 py-2.5 font-medium text-right">Tokens</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-ink-800/70">
-                    {rows.map((row) => (
-                      <tr key={row.key} className="hover:bg-ink-800/40">
-                        <td className="px-4 py-2.5 font-medium text-ink-100">{row.label}</td>
-                        <td className="px-4 py-2.5 text-right font-mono text-ink-200">{formatCost(row.costUsd) || "$0.00"}</td>
-                        <td className="px-4 py-2.5 text-right text-ink-400">{row.sharePct.toFixed(1)}%</td>
-                        <td className="px-4 py-2.5 text-right font-mono text-ink-300">{formatTokens(row.tokens)}</td>
-                      </tr>
-                    ))}
+                  <tbody className="divide-y divide-white/[0.06]">
+                    {rows.map((row) => {
+                      const rowAgent = breakdownTab === "agent"
+                        ? store.agents.find((a) => a.id === row.key || a.name === row.label)
+                        : undefined;
+                      return (
+                        <tr key={row.key} className="hover:bg-[var(--chip-hover)] transition-colors">
+                          <td className="px-4 py-2.5 font-medium text-ink-100">
+                            <span className="inline-flex items-center gap-2">
+                              {rowAgent && <Avatar value={rowAgent.avatar} size={20} color={rowAgent.color} />}
+                              {row.label}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono text-ink-200">{formatCost(row.costUsd) || "$0.00"}</td>
+                          <td className="px-4 py-2.5 text-right text-ink-400">{row.sharePct.toFixed(1)}%</td>
+                          <td className="px-4 py-2.5 text-right font-mono text-ink-300">{formatTokens(row.tokens)}</td>
+                        </tr>
+                      );
+                    })}
                     {rows.length === 0 && (
                       <tr>
                         <td colSpan={4} className="px-4 py-8 text-center text-ink-400">

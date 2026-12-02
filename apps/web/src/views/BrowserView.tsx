@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
   ExternalLink,
-  Globe,
   Hand,
   Loader2,
+  Lock,
   Monitor,
   MousePointer2,
   Plus,
@@ -15,12 +15,13 @@ import {
   X,
 } from "lucide-react";
 import type { BrowserFrame, BrowserStatus, BrowserTab, ClientRequest } from "@opencrew/contracts";
-import { Badge, Button, Card, EmptyState, IconButton, Input } from "../components/ui";
+import { Avatar, Badge, Button, Card, EmptyState, IconButton, Input } from "../components/ui";
 import { useStore } from "../lib/store";
 import { cx, timeAgo } from "../lib/format";
 
 export function BrowserView() {
   const {
+    agents,
     browserTabs: tabs,
     browserFrames,
     browserStatus: status,
@@ -29,6 +30,7 @@ export function BrowserView() {
     syncBrowserStatus,
     syncBrowserFrame,
   } = useStore();
+  const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -39,6 +41,7 @@ export function BrowserView() {
   const viewportRef = useRef<HTMLDivElement>(null);
 
   const active = tabs.find((tab) => tab.id === activeId) ?? tabs[0] ?? null;
+  const activeAgent = active?.agentId ? agentById.get(active.agentId) : undefined;
   const frame = active ? browserFrames[active.id] : undefined;
 
   useEffect(() => {
@@ -231,26 +234,28 @@ winget install Hibbiki.Chromium # Windows</pre>
 
   return (
     <div className="h-full flex flex-col min-w-0">
-      <header className="h-14 shrink-0 border-b border-ink-800 px-4 flex items-center gap-2 glass">
-        <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-sky-500 to-indigo-500 flex items-center justify-center">
-          <Globe size={16} />
-        </div>
+      <header className="h-14 shrink-0 border-b border-[var(--line-subtle)] px-4 flex items-center gap-2.5 glass">
+        <Avatar
+          value={activeAgent ? activeAgent.avatar : "/avatars/browser-core.png"}
+          size={34}
+          color={activeAgent?.color || "#0ea5e9"}
+        />
         <div className="min-w-0 mr-2">
           <div className="text-sm font-semibold leading-tight flex items-center gap-1.5">
-            Virtual Browser
+            {activeAgent ? `${activeAgent.name} · Browser` : "Virtual Browser"}
             {status.runtime === "electron" && (
               <Badge tone="purple"><MousePointer2 size={9} /> Electron</Badge>
             )}
           </div>
-          <div className="text-[10px] text-ink-400 flex items-center gap-1">
-            <span className={cx("h-1.5 w-1.5 rounded-full", status.connected ? "bg-emerald-400" : "bg-amber-400")} />
+          <div className="text-[10px] text-ink-400 flex items-center gap-1.5">
+            <span className={cx("h-1.5 w-1.5 rounded-full", status.connected ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]" : "bg-amber-400")} />
             {status.connected ? status.version ?? "Chromium" : "Ready · opens on demand"}
           </div>
         </div>
-        <div className="flex items-center gap-1">
-          <IconButton label="Back" onClick={() => active && void call({ type: "browser.back", tabId: active.id })}><ArrowLeft size={15} /></IconButton>
-          <IconButton label="Forward" onClick={() => active && void call({ type: "browser.forward", tabId: active.id })}><ArrowRight size={15} /></IconButton>
-          <IconButton label="Reload" onClick={() => active && void call({ type: "browser.reload", tabId: active.id })}><RefreshCw size={15} /></IconButton>
+        <div className="flex items-center gap-0.5 bg-[var(--chip-bg)] border border-[var(--line-subtle)] rounded-xl p-0.5">
+          <IconButton label="Back" onClick={() => active && void call({ type: "browser.back", tabId: active.id })}><ArrowLeft size={14} /></IconButton>
+          <IconButton label="Forward" onClick={() => active && void call({ type: "browser.forward", tabId: active.id })}><ArrowRight size={14} /></IconButton>
+          <IconButton label="Reload" onClick={() => active && void call({ type: "browser.reload", tabId: active.id })}><RefreshCw size={14} /></IconButton>
         </div>
         <form
           className="flex-1 flex items-center gap-2"
@@ -260,7 +265,15 @@ winget install Hibbiki.Chromium # Windows</pre>
             else void open(url || "example.com");
           }}
         >
-          <Input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="Search or enter URL" className="h-8 text-xs" />
+          <div className="relative flex-1">
+            <Lock size={12} className="absolute left-3 top-1/2 -translate-y-1/2 text-emerald-400/80 pointer-events-none" />
+            <Input
+              value={url}
+              onChange={(event) => setUrl(event.target.value)}
+              placeholder="Search or enter URL"
+              className="h-8 text-xs pl-8 rounded-full bg-ink-950/80"
+            />
+          </div>
           <Button size="sm" variant="primary" type="submit" disabled={busy}>
             {busy ? <Loader2 size={13} className="animate-spin" /> : "Go"}
           </Button>
@@ -272,33 +285,52 @@ winget install Hibbiki.Chromium # Windows</pre>
 
       <div className="flex-1 min-h-0 flex">
         <div className="flex-1 min-w-0 flex flex-col">
-          <div className="flex items-center gap-1 px-2 h-9 border-b border-ink-800 bg-ink-900 overflow-x-auto">
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveId(tab.id)}
-                className={cx(
-                  "group flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-md text-[11px] max-w-[200px] shrink-0",
-                  tab.id === active?.id ? "bg-ink-800 text-ink-100" : "text-ink-400 hover:bg-ink-800/60",
-                )}
-              >
-                {tab.loading ? <Loader2 size={11} className="animate-spin shrink-0" /> : <Globe size={11} className="shrink-0" />}
-                <span className="truncate">{tab.title || "New tab"}</span>
-                {tab.humanControlled && <Hand size={10} className="text-amber-300 shrink-0" />}
-                <span
-                  role="button"
-                  tabIndex={0}
-                  aria-label="Close tab"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    void call({ type: "browser.close", tabId: tab.id });
-                  }}
-                  className="ml-0.5 text-ink-500 hover:text-ink-100"
+          <div className="flex items-center gap-1.5 px-2.5 h-10 border-b border-[var(--line-subtle)] bg-ink-900/70 backdrop-blur-md overflow-x-auto">
+            {tabs.map((tab) => {
+              const tabAgent = tab.agentId ? agentById.get(tab.agentId) : undefined;
+              const isSelected = tab.id === active?.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveId(tab.id)}
+                  className={cx(
+                    "group flex items-center gap-2 h-7 pl-1.5 pr-2 rounded-lg text-[11px] max-w-[230px] shrink-0 transition-all border",
+                    isSelected
+                      ? "bg-[var(--chip-bg)] text-ink-100 border-[var(--line-strong)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                      : "text-ink-400 border-transparent hover:bg-[var(--chip-hover)] hover:text-ink-200",
+                  )}
                 >
-                  <X size={11} />
-                </span>
-              </button>
-            ))}
+                  {tab.loading ? (
+                    <Loader2 size={13} className="animate-spin shrink-0 text-[var(--color-accent-soft)] ml-0.5" />
+                  ) : (
+                    <Avatar
+                      value={tabAgent ? tabAgent.avatar : "/avatars/browser-core.png"}
+                      size={18}
+                      color={tabAgent?.color || "#0ea5e9"}
+                    />
+                  )}
+                  <span className="truncate font-medium">{tab.title || "New tab"}</span>
+                  {tabAgent && (
+                    <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-[var(--chip-bg)] text-ink-300 shrink-0">
+                      {tabAgent.name}
+                    </span>
+                  )}
+                  {tab.humanControlled && <Hand size={10} className="text-amber-300 shrink-0" />}
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Close tab"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void call({ type: "browser.close", tabId: tab.id });
+                    }}
+                    className="ml-0.5 text-ink-500 hover:text-ink-100"
+                  >
+                    <X size={11} />
+                  </span>
+                </button>
+              );
+            })}
             {tabs.length === 0 && <span className="text-[11px] text-ink-500 px-2">No tabs open</span>}
           </div>
 
@@ -310,7 +342,7 @@ winget install Hibbiki.Chromium # Windows</pre>
             onWheel={(event) => void handleViewportWheel(event)}
             onKeyDown={(event) => void handleViewportKeyDown(event)}
             className={cx(
-              "flex-1 min-h-0 relative bg-[#11131a] flex items-center justify-center overflow-hidden outline-none",
+              "flex-1 min-h-0 relative bg-[#080a10] flex items-center justify-center overflow-hidden outline-none",
               active?.humanControlled && "ring-1 ring-inset ring-amber-400/50",
             )}
           >
@@ -323,7 +355,7 @@ winget install Hibbiki.Chromium # Windows</pre>
                     alt={active.title}
                     onClick={(event) => void handleViewportClick(event)}
                     className={cx(
-                      "max-w-full max-h-full object-contain select-none",
+                      "max-w-full max-h-full object-contain select-none rounded-lg shadow-2xl",
                       active.humanControlled ? "cursor-pointer" : "cursor-default",
                     )}
                     draggable={false}
@@ -335,26 +367,26 @@ winget install Hibbiki.Chromium # Windows</pre>
                   </div>
                 )}
                 {active.loading && (
-                  <div className="absolute top-2 right-2"><Badge tone="blue"><Loader2 size={10} className="animate-spin" /> loading</Badge></div>
+                  <div className="absolute top-3 right-3"><Badge tone="blue"><Loader2 size={10} className="animate-spin" /> loading</Badge></div>
                 )}
                 {active.humanControlled && (
-                  <div className="absolute bottom-2 left-2">
+                  <div className="absolute bottom-3 left-3">
                     <Badge tone="yellow"><Hand size={10} /> Human control · click or type here</Badge>
                   </div>
                 )}
               </>
             ) : (
               <EmptyState
-                icon={<Globe size={36} />}
+                icon={<Avatar value="/avatars/browser-core.png" size={76} color="#0ea5e9" />}
                 title="No tab open"
-                body="Open a tab to browse manually, or ask an agent to research something — its tabs show up here live."
+                body="Open a tab to browse manually, or ask an agent to research something — each agent's tabs show up here with its 3D icon."
                 action={<Button variant="primary" onClick={() => void open("https://example.com")} disabled={busy}><Plus size={14} /> Open a tab</Button>}
               />
             )}
           </div>
 
           {active && (
-            <div className="h-9 shrink-0 border-t border-ink-800 px-3 flex items-center gap-3 text-[11px] text-ink-400">
+            <div className="h-9 shrink-0 border-t border-[var(--line-subtle)] bg-ink-900/75 px-3 flex items-center gap-3 text-[11px] text-ink-400">
               <button onClick={() => void togglePanel("console")} className={cx("flex items-center gap-1 hover:text-ink-100", panel === "console" && "text-ink-100")}>
                 <TerminalSquare size={12} /> Console
               </button>
@@ -376,14 +408,20 @@ winget install Hibbiki.Chromium # Windows</pre>
               >
                 <Hand size={12} /> {active.humanControlled ? "Human control" : "Agent control"}
               </button>
-              <span className="ml-auto truncate">{active.url}</span>
+              {activeAgent && (
+                <span className="flex items-center gap-1.5 text-ink-200 pl-2 border-l border-[var(--line-subtle)]">
+                  <Avatar value={activeAgent.avatar} size={16} color={activeAgent.color} />
+                  {activeAgent.name}
+                </span>
+              )}
+              <span className="ml-auto truncate font-mono text-[10px] text-ink-500">{active.url}</span>
             </div>
           )}
 
           {panel && active && (
-            <div className="h-44 shrink-0 border-t border-ink-800 overflow-y-auto bg-ink-900 p-2 font-mono text-[10px]">
+            <div className="h-44 shrink-0 border-t border-[var(--line-subtle)] overflow-y-auto bg-ink-950/90 p-2 font-mono text-[10px]">
               {(logs[panel] as Record<string, unknown>[]).map((entry, index) => (
-                <div key={index} className="py-0.5 border-b border-ink-800/60 text-ink-300 whitespace-pre-wrap break-all">
+                <div key={index} className="py-0.5 border-b border-[var(--line-subtle)] text-ink-300 whitespace-pre-wrap break-all">
                   {panel === "console"
                     ? `[${String(entry.level)}] ${String(entry.text)}`
                     : `${String(entry.method)} ${String(entry.status ?? (entry.failed ? "ERR" : "…"))} ${String(entry.url)}`}
@@ -394,36 +432,58 @@ winget install Hibbiki.Chromium # Windows</pre>
           )}
         </div>
 
-        <aside className="w-56 shrink-0 border-l border-ink-800 bg-ink-900 flex flex-col">
-          <div className="px-3 h-9 flex items-center text-[11px] font-semibold uppercase tracking-wider text-ink-400 border-b border-ink-800">
-            Tabs · {tabs.length}
+        <aside className="w-64 shrink-0 border-l border-[var(--line-subtle)] bg-ink-900/65 backdrop-blur-xl flex flex-col">
+          <div className="px-3.5 h-10 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-ink-400 border-b border-[var(--line-subtle)]">
+            <span>Tabs · {tabs.length}</span>
+            <Avatar value="/avatars/browser-core.png" size={18} color="#0ea5e9" />
           </div>
-          <div className="flex-1 overflow-y-auto p-2 space-y-1">
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveId(tab.id)}
-                className={cx(
-                  "w-full text-left rounded-lg p-2 border",
-                  tab.id === active?.id ? "border-[var(--color-accent)]/50 bg-ink-800" : "border-ink-800 hover:bg-ink-800/60",
-                )}
-              >
-                <div className="flex items-center gap-1.5">
-                  {tab.loading ? <Loader2 size={11} className="animate-spin" /> : <Globe size={11} className="text-ink-400" />}
-                  <span className="text-[11px] truncate flex-1">{tab.title || "New tab"}</span>
-                </div>
-                <div className="text-[10px] text-ink-500 truncate mt-0.5">{tab.url}</div>
-                <div className="flex items-center gap-1 mt-1">
-                  {tab.agentId && <Badge tone="purple">agent</Badge>}
-                  {tab.humanControlled && <Badge tone="yellow"><Hand size={9} /> you</Badge>}
-                  <span className="text-[9px] text-ink-600 ml-auto">{timeAgo(tab.lastActiveAt)}</span>
-                </div>
-              </button>
-            ))}
+          <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
+            {tabs.map((tab) => {
+              const tabAgent = tab.agentId ? agentById.get(tab.agentId) : undefined;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveId(tab.id)}
+                  className={cx(
+                    "w-full text-left rounded-xl p-2.5 border transition-all",
+                    tab.id === active?.id
+                      ? "border-[var(--color-accent)]/55 bg-[var(--chip-bg)] shadow-[0_6px_20px_-8px_rgba(124,108,255,0.45)]"
+                      : "border-[var(--line-subtle)] bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)]",
+                  )}
+                >
+                  <div className="flex items-center gap-2">
+                    {tab.loading ? (
+                      <Loader2 size={14} className="animate-spin text-[var(--color-accent-soft)] shrink-0" />
+                    ) : (
+                      <Avatar
+                        value={tabAgent ? tabAgent.avatar : "/avatars/browser-core.png"}
+                        size={24}
+                        color={tabAgent?.color || "#0ea5e9"}
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-medium text-ink-100 truncate">{tab.title || "New tab"}</div>
+                      <div className="text-[10px] text-ink-500 truncate">{tab.url}</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 mt-2">
+                    {tabAgent ? (
+                      <Badge tone="purple">{tabAgent.name}</Badge>
+                    ) : tab.agentId ? (
+                      <Badge tone="purple">Agent</Badge>
+                    ) : (
+                      <Badge tone="blue">Browser</Badge>
+                    )}
+                    {tab.humanControlled && <Badge tone="yellow"><Hand size={9} /> you</Badge>}
+                    <span className="text-[9px] text-ink-500 ml-auto">{timeAgo(tab.lastActiveAt)}</span>
+                  </div>
+                </button>
+              );
+            })}
             {tabs.length === 0 && <p className="text-[11px] text-ink-500 px-2 py-4 text-center">No tabs yet.</p>}
           </div>
           {active && (
-            <div className="p-2 border-t border-ink-800">
+            <div className="p-2.5 border-t border-[var(--line-subtle)]">
               <Button size="sm" variant="danger" className="w-full" onClick={() => void call({ type: "browser.close", tabId: active.id })}>
                 <Trash2 size={12} /> Close tab
               </Button>
@@ -437,12 +497,10 @@ winget install Hibbiki.Chromium # Windows</pre>
 
 function Header({ status }: { status: BrowserStatus | null }) {
   return (
-    <div className="flex items-center gap-3">
-      <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-sky-500 to-indigo-500 flex items-center justify-center">
-        <Globe size={20} />
-      </div>
+    <div className="flex items-center gap-3.5">
+      <Avatar value="/avatars/browser-core.png" size={44} color="#0ea5e9" />
       <div>
-        <h1 className="text-xl font-semibold">Virtual Browser</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Virtual Browser</h1>
         <p className="text-sm text-ink-400">
           A real Chromium your agents can drive. Watch tabs live, inspect requests, and take over when needed.
         </p>

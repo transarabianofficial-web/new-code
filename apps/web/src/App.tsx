@@ -230,7 +230,7 @@ function Shell() {
   };
 
   return (
-    <div className="h-full flex bg-ink-950 text-ink-100 relative" onClick={closeAllPopovers}>
+    <div className="h-full flex bg-transparent text-ink-100 relative" onClick={closeAllPopovers}>
       {/* Live Dynamic Island (Page 18) */}
       {store.settings.dynamicIslandEnabled && <DynamicIslandOverlay />}
 
@@ -246,7 +246,7 @@ function Shell() {
         <>
           {/* Tier 1: Leftmost Slim Icon Rail (Pages 1, 5, 6, 22, 23) */}
           <nav
-            className="w-[54px] shrink-0 border-r border-ink-800 bg-ink-950 flex flex-col items-center py-2.5 gap-1.5 z-30"
+            className="w-[56px] shrink-0 border-r border-[var(--line-subtle)] bg-ink-950/70 glass flex flex-col items-center py-2.5 gap-1.5 z-30"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Brand Logo Badge with custom Logo color */}
@@ -499,8 +499,8 @@ function Shell() {
           {/* Tier 2: Collapsible Conversations Sidebar (Pages 1 & 3) */}
           <aside
             className={cx(
-              "shrink-0 border-r border-ink-800 bg-ink-900 flex flex-col transition-all overflow-hidden",
-              sidebarOpen ? "w-[272px]" : "w-0 border-0",
+              "shrink-0 border-r border-[var(--line-subtle)] bg-ink-900/65 glass flex flex-col transition-all overflow-hidden",
+              sidebarOpen ? "w-[276px]" : "w-0 border-0",
             )}
           >
             {/* Top Search + Filter + New Agent */}
@@ -600,12 +600,10 @@ function Shell() {
             {/* Dismissible bottom card matching Page 1 */}
             {!promoDismissed && (
               <div className="p-3 pt-1">
-                <div className="relative rounded-xl border border-ink-800 bg-ink-950/90 p-3 flex items-center gap-2.5">
-                  <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-sky-500/30 to-violet-500/30 border border-sky-500/30 flex items-center justify-center shrink-0">
-                    <Globe size={15} className="text-sky-300" />
-                  </div>
+                <div className="relative rounded-2xl border border-[var(--line-subtle)] surface-card p-3 flex items-center gap-3">
+                  <Avatar value="/avatars/browser-core.png" size={36} color="#0ea5e9" />
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-medium text-ink-100">Your agents, in Browser</div>
+                    <div className="text-xs font-semibold text-ink-100">Agents in Browser</div>
                     <button
                       onClick={() => store.setView({ kind: "browser" })}
                       className="text-[11px] text-[var(--color-accent-soft)] hover:underline"
@@ -631,11 +629,11 @@ function Shell() {
           {/* Tier 3: Main Content Area */}
           <div className="flex-1 min-w-0 flex flex-col">
             {/* Global Top Bar (History arrows + Sidebar toggle + Search trigger) */}
-            <div className="h-10 shrink-0 border-b border-ink-800/80 px-3 flex items-center gap-1.5 bg-ink-950/90">
+            <div className="h-11 shrink-0 border-b border-[var(--line-subtle)] px-3.5 flex items-center gap-1.5 bg-ink-950/60 backdrop-blur-xl">
               <button
                 onClick={store.goBack}
                 disabled={!store.canGoBack}
-                className="h-7 w-7 rounded-md flex items-center justify-center text-ink-400 hover:text-ink-100 disabled:opacity-30"
+                className="h-7 w-7 rounded-lg flex items-center justify-center text-ink-400 hover:text-ink-100 hover:bg-[var(--chip-hover)] disabled:opacity-30 transition-colors"
                 title="Back (Alt+←)"
               >
                 <ArrowLeft size={14} />
@@ -643,31 +641,31 @@ function Shell() {
               <button
                 onClick={store.goForward}
                 disabled={!store.canGoForward}
-                className="h-7 w-7 rounded-md flex items-center justify-center text-ink-400 hover:text-ink-100 disabled:opacity-30"
+                className="h-7 w-7 rounded-lg flex items-center justify-center text-ink-400 hover:text-ink-100 hover:bg-[var(--chip-hover)] disabled:opacity-30 transition-colors"
                 title="Forward (Alt+→)"
               >
                 <ArrowRight size={14} />
               </button>
               <button
                 onClick={() => setSidebarOpen((v) => !v)}
-                className="h-7 w-7 rounded-md flex items-center justify-center text-ink-400 hover:text-ink-100"
+                className="h-7 w-7 rounded-lg flex items-center justify-center text-ink-400 hover:text-ink-100 hover:bg-[var(--chip-hover)] transition-colors"
                 title="Toggle sidebar (Ctrl+B)"
               >
                 <PanelLeft size={14} />
               </button>
 
-              <div className="ml-auto flex items-center gap-2">
-                <span className="text-[11px] text-ink-400 flex items-center gap-1.5">
+              <div className="ml-auto flex items-center gap-2.5">
+                <span className="text-[11px] text-ink-400 flex items-center gap-1.5 px-2.5 h-7 rounded-full bg-[var(--chip-bg)] border border-[var(--line-subtle)]">
                   <StatusDot status={store.connected ? "idle" : "error"} />
-                  <span className="hidden sm:inline">{store.connected ? "Connected" : "Reconnecting…"}</span>
+                  <span className="hidden sm:inline">{store.connected ? "Live" : "Reconnecting…"}</span>
                 </span>
                 <button
                   onClick={() => setPaletteOpen(true)}
-                  className="h-7 px-2.5 rounded-lg border border-ink-800 bg-ink-900 hover:border-ink-700 text-[11px] text-ink-400 hover:text-ink-200 flex items-center gap-2"
+                  className="h-7 px-3 rounded-full border border-[var(--line-subtle)] bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] text-[11px] text-ink-300 hover:text-ink-100 flex items-center gap-2 transition-colors"
                 >
                   <Search size={11} />
-                  <span className="hidden md:inline">Search</span>
-                  <kbd className="text-[10px] font-mono text-ink-500">⌘K</kbd>
+                  <span className="hidden md:inline">Command</span>
+                  <kbd className="text-[10px] font-mono text-ink-400">⌘K</kbd>
                 </button>
               </div>
             </div>
@@ -716,8 +714,10 @@ function RailButton({
       title={label}
       aria-label={label}
       className={cx(
-        "h-9 w-9 rounded-xl flex items-center justify-center transition-colors",
-        active ? "bg-ink-800 text-ink-100 border border-ink-700" : "text-ink-400 hover:text-ink-100 hover:bg-ink-800/60",
+        "h-9 w-9 rounded-xl flex items-center justify-center transition-all duration-150",
+        active
+          ? "bg-[var(--color-accent)]/20 text-ink-100 border border-[var(--color-accent)]/45 shadow-[0_0_16px_-4px_color-mix(in_oklab,var(--color-accent)_65%,transparent)]"
+          : "text-ink-400 hover:text-ink-100 hover:bg-[var(--chip-hover)]",
       )}
     >
       {children}
@@ -744,8 +744,10 @@ function ConversationRow({ conversation, active, onClick }: { conversation: Conv
     <button
       onClick={onClick}
       className={cx(
-        "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors",
-        active ? "bg-ink-800" : "hover:bg-ink-800/50",
+        "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-all border",
+        active
+          ? "bg-[var(--chip-bg)] border-[var(--line-strong)] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+          : "border-transparent hover:bg-[var(--chip-hover)]",
       )}
     >
       <div className="relative shrink-0">

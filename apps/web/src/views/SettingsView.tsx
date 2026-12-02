@@ -114,9 +114,9 @@ export function SettingsView() {
   };
 
   return (
-    <div className="h-full flex flex-col min-w-0 bg-ink-950">
+    <div className="h-full flex flex-col min-w-0 bg-transparent">
       {/* Page 7 top bar */}
-      <header className="h-11 shrink-0 border-b border-ink-800 px-4 flex items-center justify-between bg-ink-900/60">
+      <header className="h-11 shrink-0 border-b border-[var(--line-subtle)] px-4 flex items-center justify-between bg-ink-900/65 glass">
         <div className="flex items-center gap-1">
           <button
             onClick={store.goBack}
@@ -146,7 +146,7 @@ export function SettingsView() {
 
       <div className="flex-1 min-h-0 flex">
         {/* Sidebar */}
-        <aside className="w-64 shrink-0 border-r border-ink-800 bg-ink-900/60 flex flex-col min-h-0">
+        <aside className="w-64 shrink-0 border-r border-[var(--line-subtle)] bg-ink-900/65 glass flex flex-col min-h-0">
           {scope === "user" ? (
             <>
               <div className="p-4 pb-2 space-y-3">

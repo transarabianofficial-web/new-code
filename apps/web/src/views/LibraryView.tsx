@@ -113,9 +113,9 @@ export function LibraryView() {
         : "All files";
 
   return (
-    <div className="h-full flex min-w-0 bg-ink-950">
+    <div className="h-full flex min-w-0 bg-transparent">
       {/* Left Library sidebar matching Page 5 */}
-      <aside className="w-60 shrink-0 border-r border-ink-800 bg-ink-900/70 p-3 flex flex-col gap-4">
+      <aside className="w-60 shrink-0 border-r border-[var(--line-subtle)] bg-ink-900/65 glass p-3 flex flex-col gap-4">
         <div className="relative">
           <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
           <Input

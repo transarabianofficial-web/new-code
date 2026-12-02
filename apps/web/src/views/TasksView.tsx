@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Ban, CheckSquare, RotateCcw } from "lucide-react";
-import { Badge, Button, Card, EmptyState, SectionTitle, StatusDot } from "../components/ui";
+import { Avatar, Badge, Button, Card, EmptyState, SectionTitle, StatusDot } from "../components/ui";
 import { useStore } from "../lib/store";
 import { clock, cx, timeAgo, usd } from "../lib/format";
 
@@ -54,7 +54,10 @@ export function TasksView() {
                     <div className="min-w-0 flex-1">
                       <div className="text-sm text-ink-100 truncate">{task.title}</div>
                       <div className="text-xs text-ink-400 flex items-center gap-2 mt-0.5">
-                        <span>{agent?.avatar} {agent?.name ?? task.agentId}</span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={16} color={agent?.color} />
+                          {agent?.name ?? task.agentId}
+                        </span>
                         <span>·</span>
                         <span>{timeAgo(task.createdAt)}</span>
                         {task.continuations > 0 && <><span>·</span><span>{task.continuations} continuations</span></>}
