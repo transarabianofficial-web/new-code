@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Bot, CheckSquare, ChevronDown, CircleDot, Hash, Plus, Search, Settings, Sparkles, Workflow, Wrench, X, Zap } from "lucide-react";
+import { Bot, CheckSquare, ChevronDown, CircleDot, Globe, Hash, Plus, Search, Settings, Sparkles, Workflow, Wrench, X, Zap } from "lucide-react";
 import { Avatar, Badge, Button, EmptyState, IconButton, Input, Modal, StatusDot } from "./components/ui";
 import { clock, cx, timeAgo } from "./lib/format";
 import { StoreProvider, useStore, useAgentTasks } from "./lib/store";
@@ -9,6 +9,7 @@ import { TasksView } from "./views/TasksView";
 import { WorkflowsView } from "./views/WorkflowsView";
 import { AgentsView } from "./views/AgentsView";
 import { ReaView } from "./views/ReaView";
+import { BrowserView } from "./views/BrowserView";
 import { SettingsView } from "./views/SettingsView";
 import { NewAgentModal } from "./views/NewAgentModal";
 
@@ -98,6 +99,7 @@ function Shell() {
           <NavItem icon={<Workflow size={16} />} label="Workflows" active={store.view.kind === "workflows"} onClick={() => store.setView({ kind: "workflows" })} />
           <NavItem icon={<Bot size={16} />} label="Agents" badge={workingAgents || undefined} active={store.view.kind === "agents"} onClick={() => store.setView({ kind: "agents" })} />
           <NavItem icon={<Sparkles size={16} />} label="REA Lab" active={store.view.kind === "rea"} onClick={() => store.setView({ kind: "rea" })} />
+          <NavItem icon={<Globe size={16} />} label="Browser" active={store.view.kind === "browser"} onClick={() => store.setView({ kind: "browser" })} />
           <NavItem icon={<Settings size={16} />} label="Settings" active={store.view.kind === "settings"} onClick={() => store.setView({ kind: "settings" })} />
         </div>
 
@@ -153,6 +155,7 @@ function Shell() {
         {store.view.kind === "workflows" && <WorkflowsView />}
         {store.view.kind === "agents" && <AgentsView onNew={() => setNewAgentOpen(true)} />}
         {store.view.kind === "rea" && <ReaView />}
+        {store.view.kind === "browser" && <BrowserView />}
         {store.view.kind === "settings" && <SettingsView />}
       </main>
 

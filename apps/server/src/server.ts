@@ -20,6 +20,10 @@ import { DEFAULT_SETTINGS, PROVIDERS } from "@opencrew/contracts";
 import {
   AccountPool,
   AgentRuntime,
+  BrowserService,
+  browserMcpConfig,
+  browserToken,
+  browserService,
   CLI_INSTALL_SPECS,
   findInstalledCli,
   ReaIntegration,
@@ -43,6 +47,7 @@ export interface OpenCrewServer {
   workflows: WorkflowEngine;
   accounts: AccountPool;
   rea: ReaIntegration;
+  browser: BrowserService;
   port: number;
   close: () => Promise<void>;
 }
@@ -55,17 +60,24 @@ export async function startServer(options: { port?: number; host?: string; stati
   const workflows = new WorkflowEngine(store, runtime);
   const accounts = new AccountPool(store);
   const rea = new ReaIntegration(store, runtime);
-
-  accounts.ensureDefaultAccounts();
-  rea.ensureMcpServer();
-  if (store.workflows.length === 0) seedWorkflows(store);
-
+  const browser = browserService();
+  const browserTokenValue = await browserToken();
   const startedAt = now();
   const port = options.port ?? store.settings.serverPort ?? DEFAULT_SETTINGS.serverPort;
   const host = options.host ?? "0.0.0.0";
+  const browserMcp = browserMcpConfig({
+    serverUrl: `http://127.0.0.1:${port}`,
+    token: browserTokenValue,
+  });
+
+  accounts.ensureDefaultAccounts();
+  rea.ensureMcpServer();
+  await ensureBrowserMcp(store, browserMcp, runtime);
+  browser.setSink({ emit: (event) => store.bus.emit(event) });
+  if (store.workflows.length === 0) seedWorkflows(store);
 
   const httpServer = createServer((req, res) => {
-    void handleHttp(req, res, { store, runtime, staticDir: options.staticDir }).catch((error) => {
+    void handleHttp(req, res, { store, runtime, browser, browserToken: browserTokenValue, staticDir: options.staticDir }).catch((error) => {
       sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) });
     });
   });
@@ -100,7 +112,7 @@ export async function startServer(options: { port?: number; host?: string; stati
           data: undefined,
         };
         try {
-          response.data = await dispatch(envelope.request, { store, runtime, workflows, accounts, rea, startedAt });
+          response.data = await dispatch(envelope.request, { store, runtime, workflows, accounts, rea, browser, startedAt });
         } catch (error) {
           response.ok = false;
           response.error = error instanceof Error ? error.message : String(error);
@@ -108,12 +120,21 @@ export async function startServer(options: { port?: number; host?: string; stati
         if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(response));
       })();
     });
-    // Send the initial snapshot so a new client paints immediately.
+    // Send the initial snapshot and browser status so a new client paints immediately.
     void buildSnapshot({ store, runtime, startedAt }).then((snapshot) => {
       if (socket.readyState === socket.OPEN) {
         socket.send(JSON.stringify({ type: "snapshot", data: snapshot } satisfies ServerEvent));
       }
     });
+    void browser.status().then((status) => {
+      if (socket.readyState === socket.OPEN) {
+        socket.send(JSON.stringify({ type: "browser.status", status } satisfies ServerEvent));
+        for (const tab of status.tabs) {
+          const frame = browser.latestFrame(tab.id);
+          if (frame) socket.send(JSON.stringify({ type: "browser.frame", frame } satisfies ServerEvent));
+        }
+      }
+    }).catch(() => undefined);
   });
 
   await new Promise<void>((resolveListen) => httpServer.listen(port, host, resolveListen));
@@ -125,10 +146,16 @@ export async function startServer(options: { port?: number; host?: string; stati
     workflows,
     accounts,
     rea,
+    browser,
     port,
     close: async () => {
       for (const client of clients) client.terminate();
-      await new Promise<void>((resolveClose) => httpServer.close(() => resolveClose()));
+      wss.close();
+      httpServer.closeAllConnections?.();
+      await Promise.all([
+        new Promise<void>((resolveClose) => httpServer.close(() => resolveClose())),
+        browser.stop(),
+      ]);
       await store.persist();
     },
   };
@@ -140,11 +167,12 @@ interface Deps {
   workflows: WorkflowEngine;
   accounts: AccountPool;
   rea: ReaIntegration;
+  browser: BrowserService;
   startedAt: string;
 }
 
 export async function dispatch(request: ClientRequest, deps: Deps): Promise<unknown> {
-  const { store, runtime, workflows, accounts, rea, startedAt } = deps;
+  const { store, runtime, workflows, accounts, rea, browser, startedAt } = deps;
   switch (request.type) {
     case "hello":
       return { version: VERSION, serverTime: now() };
@@ -351,6 +379,58 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       return rea.analyze(request);
     case "keep-working":
       return runtime.keepWorking(request.messageId);
+    case "browser.status":
+      return browser.status();
+    case "browser.tabs":
+      return { tabs: await browser.listTabs() };
+    case "browser.open": {
+      const tab = await browser.createTab({ url: request.url, agentId: request.agentId, viewport: request.viewport });
+      return { tab };
+    }
+    case "browser.close":
+      await browser.closeTab(request.tabId);
+      return { ok: true };
+    case "browser.navigate":
+      return { tab: await browser.navigate(request.tabId, request.url) };
+    case "browser.reload":
+      return { tab: await browser.reload(request.tabId) };
+    case "browser.back":
+      return { tab: await browser.goBack(request.tabId) };
+    case "browser.forward":
+      return { tab: await browser.goForward(request.tabId) };
+    case "browser.screenshot":
+      return browser.screenshot(request.tabId, { fullPage: request.fullPage });
+    case "browser.evaluate":
+      return browser.evaluate(request.tabId, request.expression);
+    case "browser.click":
+      await browser.click(request.tabId, request.selector);
+      return { ok: true };
+    case "browser.clickAt":
+      await browser.clickAt(request.tabId, request.x, request.y);
+      return { ok: true };
+    case "browser.wheel":
+      await browser.wheel(request.tabId, request.x, request.y, request.deltaX, request.deltaY);
+      return { ok: true };
+    case "browser.key":
+      await browser.pressKey(request.tabId, request.key, request.text);
+      return { ok: true };
+    case "browser.type":
+      await browser.type(request.tabId, request.selector, request.text, { submit: request.submit, clear: request.clear });
+      return { ok: true };
+    case "browser.waitFor":
+      await browser.waitFor(request.tabId, request.selector, request.timeoutMs);
+      return { ok: true };
+    case "browser.content":
+      return browser.getContent(request.tabId);
+    case "browser.console":
+      return { entries: await browser.consoleEntries(request.tabId, request.limit) };
+    case "browser.network":
+      return { entries: await browser.networkEntries(request.tabId, request.limit) };
+    case "browser.humanControl":
+      return { tab: await browser.setHumanControlled(request.tabId, request.humanControlled) };
+    case "browser.viewport":
+      await browser.setViewport(request.tabId, request.viewport);
+      return { ok: true };
     case "cli.specs":
       return {
         specs: CLI_INSTALL_SPECS.map((spec) => ({
@@ -406,17 +486,21 @@ function seedWorkflows(store: Store): void {
 async function handleHttp(
   req: IncomingMessage,
   res: ServerResponse,
-  deps: { store: Store; runtime: AgentRuntime; staticDir?: string },
+  deps: { store: Store; runtime: AgentRuntime; browser: BrowserService; browserToken: string; staticDir?: string },
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://localhost");
   res.setHeader("access-control-allow-origin", "*");
-  res.setHeader("access-control-allow-headers", "content-type");
+  res.setHeader("access-control-allow-headers", "content-type,authorization");
   res.setHeader("access-control-allow-methods", "GET,POST,OPTIONS");
   if (req.method === "OPTIONS") {
     res.writeHead(204).end();
     return;
   }
 
+  if (url.pathname.startsWith("/api/browser/")) {
+    await handleBrowserApi(req, res, url, deps);
+    return;
+  }
   if (url.pathname === "/api/health") {
     sendJson(res, 200, { ok: true, version: VERSION, agents: deps.store.agents.length });
     return;
@@ -470,6 +554,128 @@ async function handleHttp(
     }
   }
   sendJson(res, 200, { name: "OpenCrew server", version: VERSION, ws: "/ws", api: "/api/snapshot" });
+}
+
+async function handleBrowserApi(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  deps: { browser: BrowserService; browserToken: string },
+): Promise<void> {
+  if (req.headers.authorization !== `Bearer ${deps.browserToken}`) {
+    sendJson(res, 401, { error: "Unauthorized" });
+    return;
+  }
+  const body = req.method === "POST" ? await readJsonBody(req) : {};
+  const route = url.pathname.slice("/api/browser/".length);
+  const tabId = String(body.tabId ?? "");
+  switch (route) {
+    case "status":
+      return sendJson(res, 200, await deps.browser.status());
+    case "tabs":
+      return sendJson(res, 200, { tabs: await deps.browser.listTabs() });
+    case "open": {
+      const tab = await deps.browser.createTab({
+        url: typeof body.url === "string" ? body.url : undefined,
+        agentId: typeof body.agentId === "string" ? body.agentId : undefined,
+        viewport: body.viewport as { width: number; height: number } | undefined,
+      });
+      return sendJson(res, 200, { tab });
+    }
+    case "close":
+      await deps.browser.closeTab(tabId);
+      return sendJson(res, 200, { ok: true });
+    case "navigate":
+      return sendJson(res, 200, { tab: await deps.browser.navigate(tabId, String(body.url ?? "")) });
+    case "reload":
+      return sendJson(res, 200, { tab: await deps.browser.reload(tabId) });
+    case "back":
+      return sendJson(res, 200, { tab: await deps.browser.goBack(tabId) });
+    case "forward":
+      return sendJson(res, 200, { tab: await deps.browser.goForward(tabId) });
+    case "screenshot":
+      return sendJson(res, 200, await deps.browser.screenshot(tabId, { fullPage: Boolean(body.fullPage) }));
+    case "evaluate":
+      return sendJson(res, 200, await deps.browser.evaluate(tabId, String(body.expression ?? "")));
+    case "click":
+      await deps.browser.click(tabId, String(body.selector ?? ""));
+      return sendJson(res, 200, { ok: true });
+    case "clickAt":
+      await deps.browser.clickAt(tabId, Number(body.x ?? 0), Number(body.y ?? 0));
+      return sendJson(res, 200, { ok: true });
+    case "wheel":
+      await deps.browser.wheel(tabId, Number(body.x ?? 0), Number(body.y ?? 0), Number(body.deltaX ?? 0), Number(body.deltaY ?? 0));
+      return sendJson(res, 200, { ok: true });
+    case "key":
+      await deps.browser.pressKey(tabId, String(body.key ?? ""), typeof body.text === "string" ? body.text : undefined);
+      return sendJson(res, 200, { ok: true });
+    case "type":
+      await deps.browser.type(tabId, String(body.selector ?? ""), String(body.text ?? ""), {
+        submit: Boolean(body.submit),
+        clear: body.clear !== false,
+      });
+      return sendJson(res, 200, { ok: true });
+    case "waitFor":
+      await deps.browser.waitFor(tabId, String(body.selector ?? ""), body.timeoutMs as number | undefined);
+      return sendJson(res, 200, { ok: true });
+    case "content":
+      return sendJson(res, 200, await deps.browser.getContent(tabId));
+    case "console":
+      return sendJson(res, 200, { entries: await deps.browser.consoleEntries(tabId, body.limit as number | undefined) });
+    case "network":
+      return sendJson(res, 200, { entries: await deps.browser.networkEntries(tabId, body.limit as number | undefined) });
+    case "humanControl":
+      return sendJson(res, 200, { tab: await deps.browser.setHumanControlled(tabId, Boolean(body.humanControlled)) });
+    case "viewport":
+      await deps.browser.setViewport(tabId, body.viewport as { width: number; height: number });
+      return sendJson(res, 200, { ok: true });
+    default:
+      return sendJson(res, 404, { error: `Unknown browser route: ${route}` });
+  }
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(Buffer.from(chunk));
+  if (chunks.length === 0) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+async function ensureBrowserMcp(
+  store: Store,
+  server: import("@opencrew/contracts").McpServer,
+  runtime: AgentRuntime,
+): Promise<void> {
+  const existing = store.mcpServer(server.id);
+  if (!existing) {
+    store.upsertMcp(server);
+  } else if (
+    existing.command !== server.command ||
+    JSON.stringify(existing.args) !== JSON.stringify(server.args) ||
+    existing.env.OPENCREW_BROWSER_TOKEN !== server.env.OPENCREW_BROWSER_TOKEN
+  ) {
+    store.upsertMcp({ ...existing, command: server.command, args: server.args, env: { ...existing.env, ...server.env } });
+  }
+  // Every agent gets the browser tool unless the user explicitly detached it.
+  for (const agent of store.agents) {
+    let changed = false;
+    if (!agent.mcpServers.includes(server.id)) {
+      agent.mcpServers.push(server.id);
+      changed = true;
+    }
+    if (!agent.skills.includes("skill_browser")) {
+      agent.skills.push("skill_browser");
+      changed = true;
+    }
+    if (changed) {
+      store.upsertAgent(agent);
+      await runtime.ensureWorkspace(agent).catch(() => undefined);
+    }
+  }
 }
 
 function sendJson(res: ServerResponse, status: number, value: unknown): void {

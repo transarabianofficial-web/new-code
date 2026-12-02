@@ -1,6 +1,7 @@
 import type { ProviderId } from "@opencrew/contracts";
 import { safeJsonParse } from "../util";
 import { findBinary } from "./opencode";
+import { codexMcpArgs } from "./mcp-config";
 import { spawnLines } from "./spawn";
 import type { ParsedEvent, ProviderAdapter, RunContext, RunResult } from "./types";
 
@@ -22,6 +23,7 @@ export class CodexAdapter implements ProviderAdapter {
     if (ctx.agent.model) args.push("--model", ctx.agent.model);
     if (ctx.agent.autoApprove) args.push("--dangerously-bypass-approvals-and-sandbox");
     if (ctx.sessionId) args.push("resume", ctx.sessionId);
+    args.push(...codexMcpArgs(ctx.mcpServers));
     args.push(...ctx.agent.extraArgs, ctx.prompt);
 
     let text = "";

@@ -1,6 +1,7 @@
 import type { ProviderId } from "@opencrew/contracts";
 import { safeJsonParse } from "../util";
 import { findBinary } from "./opencode";
+import { writeClaudeMcpConfig } from "./mcp-config";
 import { spawnLines } from "./spawn";
 import type { ParsedEvent, ProviderAdapter, RunContext, RunResult } from "./types";
 
@@ -19,6 +20,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (ctx.agent.model) args.push("--model", ctx.agent.model);
     if (ctx.sessionId) args.push("--resume", ctx.sessionId);
     if (ctx.agent.autoApprove) args.push("--dangerously-skip-permissions");
+    if (ctx.mcpServers.length > 0) {
+      const mcpConfig = await writeClaudeMcpConfig(ctx.mcpServers, ctx.agent.id);
+      if (mcpConfig) args.push("--mcp-config", mcpConfig, "--strict-mcp-config");
+    }
     args.push(...ctx.agent.extraArgs);
 
     let text = "";

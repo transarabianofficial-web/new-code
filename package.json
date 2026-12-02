@@ -29,5 +29,8 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "optionalDependencies": {
+    "@sparticuz/chromium": "^158.0.0"
   }
 }

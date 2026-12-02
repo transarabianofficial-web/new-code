@@ -1,6 +1,7 @@
 import type { ProviderId } from "@opencrew/contracts";
 import { safeJsonParse } from "../util";
 import { findBinary } from "./opencode";
+import { writeGeminiSettings } from "./mcp-config";
 import { spawnLines } from "./spawn";
 import type { ParsedEvent, ProviderAdapter, RunContext, RunResult } from "./types";
 
@@ -40,6 +41,11 @@ export class GeminiAdapter implements ProviderAdapter {
     if (ctx.agent.model && ctx.agent.model !== "auto") args.push("--model", ctx.agent.model);
     if (ctx.sessionId) args.push("--resume", ctx.sessionId);
     args.push(...ctx.agent.extraArgs);
+    if (ctx.mcpServers.length > 0) {
+      await writeGeminiSettings(ctx.mcpServers, ctx.cwd);
+      const names = ctx.mcpServers.filter((s) => s.enabled).map((s) => s.name);
+      if (names.length > 0) args.push("--allowed-mcp-server-names", ...names);
+    }
 
     const env = {
       ...ctx.env,

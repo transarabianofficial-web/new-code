@@ -3,6 +3,9 @@ import type {
   Agent,
   AgentTask,
   AppSettings,
+  BrowserFrame,
+  BrowserStatus,
+  BrowserTab,
   ClientRequest,
   Conversation,
   McpServer,
@@ -33,6 +36,9 @@ interface State {
   settings: AppSettings;
   activity: Snapshot["activity"];
   cliProgress: Record<string, { provider: string; phase: string; message: string; percent: number; version?: string }>;
+  browserStatus: BrowserStatus | null;
+  browserTabs: BrowserTab[];
+  browserFrames: Record<string, BrowserFrame>;
   server: Snapshot["server"] | null;
   toasts: { id: string; level: string; text: string }[];
 }
@@ -53,6 +59,9 @@ const initial: State = {
   settings: DEFAULT_SETTINGS,
   activity: [],
   cliProgress: {},
+  browserStatus: null,
+  browserTabs: [],
+  browserFrames: {},
   server: null,
   toasts: [],
 };
@@ -128,6 +137,15 @@ function reducer(state: State, action: Action): State {
           return { ...state, cliProgress: { ...state.cliProgress, [event.progress.provider]: event.progress } };
         case "providers.status":
           return state.server ? { ...state, server: { ...state.server, providers: event.providers } } : state;
+        case "browser.status":
+          return { ...state, browserStatus: event.status, browserTabs: event.status.tabs };
+        case "browser.tabs":
+          return { ...state, browserTabs: event.tabs };
+        case "browser.frame":
+          return {
+            ...state,
+            browserFrames: { ...state.browserFrames, [event.frame.tabId]: event.frame },
+          };
         case "account.upsert":
           return { ...state, accounts: upsert(state.accounts, event.account) };
         case "account.remove":
@@ -161,6 +179,8 @@ function reducer(state: State, action: Action): State {
 interface StoreApi extends State {
   request: <T = unknown>(request: ClientRequest) => Promise<T>;
   dismissToast: (id: string) => void;
+  syncBrowserStatus: (status: BrowserStatus) => void;
+  syncBrowserFrame: (frame: BrowserFrame) => void;
   activeConversationId: string | null;
   setActiveConversationId: (id: string | null) => void;
   view: View;
@@ -173,6 +193,7 @@ export type View =
   | { kind: "workflows" }
   | { kind: "agents" }
   | { kind: "rea" }
+  | { kind: "browser" }
   | { kind: "settings"; tab?: string };
 
 const Ctx = createContext<StoreApi | null>(null);
@@ -263,10 +284,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const dismissToast = useCallback((toastId: string) => dispatch({ type: "toast.dismiss", id: toastId }), []);
+  const syncBrowserStatus = useCallback(
+    (status: BrowserStatus) => dispatch({ type: "event", event: { type: "browser.status", status } }),
+    [],
+  );
+  const syncBrowserFrame = useCallback(
+    (frame: BrowserFrame) => dispatch({ type: "event", event: { type: "browser.frame", frame } }),
+    [],
+  );
 
   const api = useMemo<StoreApi>(
-    () => ({ ...state, request, dismissToast, activeConversationId, setActiveConversationId, view, setView }),
-    [state, request, dismissToast, activeConversationId, view],
+    () => ({
+      ...state,
+      request,
+      dismissToast,
+      syncBrowserStatus,
+      syncBrowserFrame,
+      activeConversationId,
+      setActiveConversationId,
+      view,
+      setView,
+    }),
+    [state, request, dismissToast, syncBrowserStatus, syncBrowserFrame, activeConversationId, view],
   );
 
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;

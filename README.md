@@ -147,3 +147,14 @@ OpenCrew is an independent implementation. It does not copy source from OpenBot,
 - Claude Code — https://docs.claude.com/en/docs/claude-code
 - Codex CLI — https://github.com/openai/codex
 - REA — https://github.com/morluto/rea (MIT)
+
+### Virtual browser
+
+OpenCrew ships a real browser agents can drive. It is exposed as a built-in MCP server ("Virtual Browser") and a live Browser view in the app.
+
+- Agents get `browser_open`, `browser_read`, `browser_click`, `browser_type`, `browser_wait_for`, `browser_screenshot`, `browser_evaluate`, `browser_console`, `browser_network`, and tab-management tools.
+- The server runs headless Chromium over the Chrome DevTools Protocol. It uses a system Chrome/Chromium when present, and otherwise the npm-installed `@sparticuz/chromium` fallback.
+- Set `OPENCREW_CHROMIUM_PATH` to force a specific executable, or `OPENCREW_BROWSER_MCP` to point at a packaged MCP bridge.
+- The Browser view shows every agent tab live, with console/network inspection and a human-takeover toggle.
+
+**Electron shell:** the browser is behind the `BrowserRuntime` interface. `ElectronBrowserRuntime` accepts an `ElectronBrowserHost` so a desktop shell can back tabs with native `WebContentsView`s while the web UI, protocol, and MCP tools stay unchanged.

@@ -14,7 +14,7 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
   const [model, setModel] = useState("opencode/big-pickle");
   const [instructions, setInstructions] = useState("");
   const [acpCommand, setAcpCommand] = useState("");
-  const [skills, setSkills] = useState<string[]>(["skill_code_review"]);
+  const [skills, setSkills] = useState<string[]>(["skill_code_review", "skill_browser"]);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -24,7 +24,7 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
     setProvider("opencode");
     setModel("opencode/big-pickle");
     setInstructions("");
-    setSkills(["skill_code_review"]);
+    setSkills(["skill_code_review", "skill_browser"]);
   }, [open]);
 
   const modelOptions = modelsForProvider(provider);

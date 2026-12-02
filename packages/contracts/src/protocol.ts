@@ -1,4 +1,5 @@
 import type { ProviderId } from "./providers";
+import type { BrowserStatus, BrowserTab, BrowserFrame, BrowserViewport } from "./browser";
 import type {
   ActivityEvent,
   Agent,
@@ -47,6 +48,27 @@ export type ClientRequest =
   | { type: "cli.install"; provider: ProviderId }
   | { type: "cli.installAll" }
   | { type: "cli.specs" }
+  | { type: "browser.status" }
+  | { type: "browser.tabs" }
+  | { type: "browser.open"; url?: string; agentId?: string; viewport?: BrowserViewport }
+  | { type: "browser.close"; tabId: string }
+  | { type: "browser.navigate"; tabId: string; url: string }
+  | { type: "browser.reload"; tabId: string }
+  | { type: "browser.back"; tabId: string }
+  | { type: "browser.forward"; tabId: string }
+  | { type: "browser.screenshot"; tabId: string; fullPage?: boolean }
+  | { type: "browser.evaluate"; tabId: string; expression: string }
+  | { type: "browser.click"; tabId: string; selector: string }
+  | { type: "browser.clickAt"; tabId: string; x: number; y: number }
+  | { type: "browser.wheel"; tabId: string; x: number; y: number; deltaX: number; deltaY: number }
+  | { type: "browser.key"; tabId: string; key: string; text?: string }
+  | { type: "browser.type"; tabId: string; selector: string; text: string; submit?: boolean; clear?: boolean }
+  | { type: "browser.waitFor"; tabId: string; selector: string; timeoutMs?: number }
+  | { type: "browser.content"; tabId: string }
+  | { type: "browser.console"; tabId: string; limit?: number }
+  | { type: "browser.network"; tabId: string; limit?: number }
+  | { type: "browser.humanControl"; tabId: string; humanControlled: boolean }
+  | { type: "browser.viewport"; tabId: string; viewport: BrowserViewport }
   | { type: "workspace.files"; agentId: string; path?: string }
   | { type: "workspace.read"; agentId: string; path: string }
   | { type: "skill.upsert"; skill: Partial<Skill> & { name: string } }
@@ -111,6 +133,9 @@ export type ServerEvent =
   | { type: "run.finished"; agentId: string; runId: string; conversationId: string; status: "done" | "error" | "stopped" }
   | { type: "cli.progress"; progress: { provider: string; phase: string; message: string; percent: number; version?: string } }
   | { type: "providers.status"; providers: ProviderStatus[] }
+  | { type: "browser.status"; status: BrowserStatus }
+  | { type: "browser.tabs"; tabs: BrowserTab[] }
+  | { type: "browser.frame"; frame: BrowserFrame }
   | { type: "toast"; level: "info" | "success" | "warning" | "error"; text: string }
   | { type: "error"; requestId?: string; message: string };
 

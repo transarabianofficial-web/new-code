@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import WebSocket from "ws";
 
 const url = process.env.OPENCREW_WS ?? "ws://127.0.0.1:4777/ws";
@@ -91,6 +92,91 @@ check("workflow approval accepted", approved.status === "running" || approved.st
 await req({ type: "settings.update", patch: { sendShortcut: "mod-enter", chatSort: "unread", blurEffects: false } });
 const snap8 = await req({ type: "snapshot" });
 check("settings persisted", snap8.settings.sendShortcut === "mod-enter" && snap8.settings.chatSort === "unread" && snap8.settings.blurEffects === false);
+
+// Virtual browser: every agent gets the built-in browser MCP server and skill.
+const browserMcp = snap8.mcpServers.find((m) => m.id === "mcp_browser");
+check("browser MCP registered", Boolean(browserMcp), browserMcp?.command);
+check("browser MCP attached to agent", snap8.agents.find((a) => a.id === agent.id)?.mcpServers.includes("mcp_browser"));
+check("browser skill attached", snap8.agents.find((a) => a.id === agent.id)?.skills.includes("skill_browser"));
+const browserStatus = await req({ type: "browser.status" });
+check("browser status endpoint", typeof browserStatus.runtime === "string", `${browserStatus.runtime}/${browserStatus.connected}`);
+if (browserStatus.executable) {
+  const pageHtml = encodeURIComponent(
+    `<!doctype html><title>E2E</title><h1 id=hi>Hello browser</h1><input id=q><button id=go onclick="document.getElementById('out').textContent='go:'+document.getElementById('q').value;console.log('btn-clicked')">Go</button><div id=out></div>`,
+  );
+  const opened = await req({ type: "browser.open", url: `data:text/html,${pageHtml}` });
+  const tabId = opened.tab?.id;
+  check("browser tab opened", Boolean(tabId), opened.tab?.url?.slice(0, 40));
+  if (tabId) {
+    const content = await req({ type: "browser.content", tabId });
+    check("browser reads DOM", content.text?.includes("Hello browser"), content.title);
+    await req({ type: "browser.type", tabId, selector: "#q", text: "crew", clear: true });
+    await req({ type: "browser.click", tabId, selector: "#go" });
+    await req({ type: "browser.waitFor", tabId, selector: "#out" });
+    const out = await req({ type: "browser.evaluate", tabId, expression: "document.getElementById('out').textContent" });
+    check("browser type + click + waitFor", out.ok && out.value === "go:crew", JSON.stringify(out));
+    const human = await req({ type: "browser.humanControl", tabId, humanControlled: true });
+    check("browser human takeover toggle", human.tab?.humanControlled === true);
+    await req({ type: "browser.clickAt", tabId, x: 20, y: 20 });
+    const logs = await req({ type: "browser.console", tabId, limit: 20 });
+    check("browser console captured", logs.entries.some((e) => String(e.text).includes("btn-clicked")));
+    const shot = await req({ type: "browser.screenshot", tabId });
+    check("browser screenshot", typeof shot.dataUrl === "string" && shot.dataUrl.startsWith("data:image/jpeg;base64,"), `${shot.dataUrl?.length ?? 0} chars`);
+    await req({ type: "browser.close", tabId });
+    const tabs = await req({ type: "browser.tabs" });
+    check("browser tab closed", !tabs.tabs.some((t) => t.id === tabId));
+  }
+
+  // Real stdio MCP bridge talking to the live server's /api/browser/* endpoints.
+  const mcpChild = spawn(browserMcp.command, browserMcp.args, {
+    env: { ...process.env, ...browserMcp.env, OPENCREW_AGENT_ID: agent.id },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let buf = "";
+  const mcpReplies = new Map();
+  mcpChild.stdout.setEncoding("utf8");
+  mcpChild.stdout.on("data", (chunk) => {
+    buf += chunk;
+    for (;;) {
+      const nl = buf.indexOf("\n");
+      if (nl < 0) break;
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      const r = mcpReplies.get(msg.id);
+      if (r) { mcpReplies.delete(msg.id); r(msg); }
+    }
+  });
+  let mcpId = 1;
+  const mcpCall = (method, params) => new Promise((resolve, reject) => {
+    const id = mcpId++;
+    const t = setTimeout(() => reject(new Error(`MCP timeout ${method}`)), 15_000);
+    mcpReplies.set(id, (msg) => { clearTimeout(t); msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result); });
+    mcpChild.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+  });
+  try {
+    const init = await mcpCall("initialize", { protocolVersion: "2024-11-05" });
+    check("browser MCP initialize", init.serverInfo?.name === "opencrew-browser");
+    const list = await mcpCall("tools/list", {});
+    check("browser MCP tools listed", list.tools.some((t) => t.name === "browser_open"), `${list.tools.length} tools`);
+    const openedMcp = await mcpCall("tools/call", {
+      name: "browser_open",
+      arguments: { url: "data:text/html,<title>MCP</title><p id=m>From MCP</p>" },
+    });
+    const mcpTab = JSON.parse(openedMcp.content[0].text);
+    check("browser MCP open attributes agentId", mcpTab.agentId === agent.id, mcpTab.id);
+    const readMcp = await mcpCall("tools/call", { name: "browser_read", arguments: { tabId: mcpTab.id } });
+    check("browser MCP read", readMcp.content[0].text.includes("From MCP"));
+    const shotMcp = await mcpCall("tools/call", { name: "browser_screenshot", arguments: { tabId: mcpTab.id } });
+    check("browser MCP screenshot", shotMcp.content.some((c) => c.type === "image" && c.mimeType === "image/jpeg"));
+    await mcpCall("tools/call", { name: "browser_close_tab", arguments: { tabId: mcpTab.id } });
+  } finally {
+    mcpChild.kill("SIGTERM");
+  }
+} else {
+  console.log("SKIP live browser checks — no Chromium available in this environment");
+}
 
 const failed = checks.filter((c) => !c.ok);
 console.log(`\n${checks.length - failed.length}/${checks.length} checks passed`);

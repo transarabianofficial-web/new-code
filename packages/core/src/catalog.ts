@@ -1,10 +1,36 @@
 import type { Skill, McpServer } from "@opencrew/contracts";
 
+export const BROWSER_SKILL: Skill = {
+  id: "skill_browser",
+  name: "Virtual Browser",
+  description: "Drive a real browser: open pages, read the DOM, click, type, take screenshots, and inspect network/console.",
+  targets: ["agents", "claude", "gemini"],
+  builtin: true,
+  instructions: `You have a real browser through the "Virtual Browser" MCP server.
+
+Tools:
+- browser_open(url) opens a tab and returns its tabId. A plain search query also works.
+- browser_read(tabId) returns the URL, title and visible text. Read before you act.
+- browser_click(tabId, selector) and browser_type(tabId, selector, text, submit) drive the page.
+- browser_wait_for(tabId, selector) waits for dynamic content.
+- browser_screenshot(tabId) captures a JPEG you can inspect.
+- browser_evaluate(tabId, expression) runs JavaScript in the page.
+- browser_network(tabId) and browser_console(tabId) expose requests and console output.
+- browser_list_tabs / browser_close_tab manage tabs.
+
+Rules:
+- Always read the page after navigation; do not guess selectors.
+- Prefer stable selectors (id, name, aria-label, data-testid) over brittle paths.
+- Never enter passwords, payment data, or secrets. Ask the user to take over instead.
+- Cite the URL and what you observed for every claim. Save evidence in the workspace.`,
+};
+
 /**
  * Built-in skills. The REA skill is adapted from morluto/rea's "reverse engineer anything"
  * workflow: inspect the target, gather evidence, then build an equivalent in the workspace.
  */
 export const BUILTIN_SKILLS: Skill[] = [
+  BROWSER_SKILL,
   {
     id: "skill_rea_reverse_engineer",
     name: "Reverse Engineer Anything (REA)",
@@ -107,5 +133,21 @@ export const DEFAULT_REA_MCP: McpServer = {
   env: {},
   enabled: false,
 };
+
+/**
+ * Built-in virtual browser MCP server. The command is resolved at runtime because it
+ * points at the OpenCrew server's own browser bridge, not a downloaded package.
+ */
+export function browserMcpServer(input: { command: string; args: string[]; env: Record<string, string> }): McpServer {
+  return {
+    id: "mcp_browser",
+    name: "Virtual Browser",
+    transport: "stdio",
+    command: input.command,
+    args: input.args,
+    env: input.env,
+    enabled: true,
+  };
+}
 
 export const DEFAULT_MCP_SERVERS: McpServer[] = [DEFAULT_REA_MCP];

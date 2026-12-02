@@ -210,8 +210,8 @@ export class AgentRuntime {
       acpArgs: input.acpArgs,
       env: input.env ?? {},
       fallback: input.fallback ?? null,
-      skills: input.skills ?? ["skill_code_review"],
-      mcpServers: input.mcpServers ?? [],
+      skills: input.skills ?? ["skill_code_review", "skill_browser"],
+      mcpServers: input.mcpServers ?? ["mcp_browser"],
       autoApprove: input.autoApprove ?? true,
       status: "idle",
       pinned: input.pinned ?? false,
@@ -567,7 +567,13 @@ export class AgentRuntime {
       cwd: workspace,
       instructionFile: agent.instructionFile,
       env,
-      mcpServers: this.store.mcpServers.filter((server) => server.enabled && agent.mcpServers.includes(server.id)),
+      mcpServers: this.store.mcpServers
+        .filter((server) => server.enabled && agent.mcpServers.includes(server.id))
+        .map((server) =>
+          server.id === "mcp_browser"
+            ? { ...server, env: { ...server.env, OPENCREW_AGENT_ID: agent.id } }
+            : server,
+        ),
       signal,
       onStep,
       onText,

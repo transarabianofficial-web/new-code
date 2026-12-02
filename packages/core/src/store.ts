@@ -83,8 +83,10 @@ export class Store {
       settings: { ...DEFAULT_SETTINGS, ...(loaded.settings ?? {}) },
       meta: { ...defaults.meta, ...(loaded.meta ?? {}) },
     };
-    if (!this.#db.skills.some((s) => s.builtin)) {
-      this.#db.skills = [...BUILTIN_SKILLS, ...this.#db.skills];
+    for (const builtin of BUILTIN_SKILLS) {
+      if (!this.#db.skills.some((s) => s.id === builtin.id)) {
+        this.#db.skills.push(builtin);
+      }
     }
     if (this.#db.members.length === 0) {
       this.#db.members.push({
