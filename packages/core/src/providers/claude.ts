@@ -16,62 +16,76 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   async run(ctx: RunContext): Promise<RunResult> {
-    const args = ["-p", "--output-format", "stream-json", "--verbose"];
-    if (ctx.agent.model) args.push("--model", ctx.agent.model);
-    if (ctx.sessionId) args.push("--resume", ctx.sessionId);
-    if (ctx.agent.autoApprove) args.push("--dangerously-skip-permissions");
-    if (ctx.mcpServers.length > 0) {
-      const mcpConfig = await writeClaudeMcpConfig(ctx.mcpServers, ctx.agent.id);
-      if (mcpConfig) args.push("--mcp-config", mcpConfig, "--strict-mcp-config");
-    }
-    args.push(...ctx.agent.extraArgs);
-
-    let text = "";
-    let sessionId: string | undefined;
-    let usage: RunResult["usage"];
-    let lastError = "";
-
-    const emit = (event: ParsedEvent) => {
-      switch (event.type) {
-        case "text":
-          text += event.text;
-          ctx.onText(text);
-          break;
-        case "thinking":
-          ctx.onStep({ id: `t_${Math.random().toString(36).slice(2, 9)}`, kind: "thinking", title: "Thinking", detail: event.text.slice(0, 4_000), status: "done", startedAt: new Date().toISOString(), turn: 1 });
-          break;
-        case "step":
-          ctx.onStep({ ...event.step, id: `s_${Math.random().toString(36).slice(2, 9)}`, startedAt: new Date().toISOString(), turn: 1 });
-          break;
-        case "session":
-          sessionId = event.sessionId;
-          ctx.onSessionId(event.sessionId);
-          break;
-        case "usage":
-          usage = { inputTokens: event.usage.inputTokens ?? 0, outputTokens: event.usage.outputTokens ?? 0, cachedTokens: event.usage.cachedTokens ?? 0, costUsd: event.usage.costUsd ?? 0, durationMs: event.usage.durationMs ?? 0, model: ctx.agent.model, provider: "claude" };
-          ctx.onUsage(usage);
-          break;
-        case "error":
-          lastError = event.message;
-          break;
-        default:
-          break;
+    const runAttempt = async (resumeId?: string): Promise<RunResult> => {
+      const args = ["-p", "--output-format", "stream-json", "--verbose"];
+      if (ctx.agent.model) args.push("--model", ctx.agent.model);
+      if (resumeId) args.push("--resume", resumeId);
+      if (ctx.agent.autoApprove) args.push("--dangerously-skip-permissions");
+      if (ctx.mcpServers.length > 0) {
+        const mcpConfig = await writeClaudeMcpConfig(ctx.mcpServers, ctx.agent.id);
+        if (mcpConfig) args.push("--mcp-config", mcpConfig, "--strict-mcp-config");
       }
+      args.push(...ctx.agent.extraArgs);
+
+      let text = "";
+      let sessionId: string | undefined;
+      let usage: RunResult["usage"];
+      let lastError = "";
+
+      const emit = (event: ParsedEvent) => {
+        switch (event.type) {
+          case "text":
+            text += event.text;
+            ctx.onText(text);
+            break;
+          case "thinking":
+            ctx.onStep({ id: `t_${Math.random().toString(36).slice(2, 9)}`, kind: "thinking", title: "Thinking", detail: event.text.slice(0, 4_000), status: "done", startedAt: new Date().toISOString(), turn: 1 });
+            break;
+          case "step":
+            ctx.onStep({ ...event.step, id: `s_${Math.random().toString(36).slice(2, 9)}`, startedAt: new Date().toISOString(), turn: 1 });
+            break;
+          case "session":
+            sessionId = event.sessionId;
+            ctx.onSessionId(event.sessionId);
+            break;
+          case "usage":
+            usage = { inputTokens: event.usage.inputTokens ?? 0, outputTokens: event.usage.outputTokens ?? 0, cachedTokens: event.usage.cachedTokens ?? 0, costUsd: event.usage.costUsd ?? 0, durationMs: event.usage.durationMs ?? 0, model: ctx.agent.model, provider: "claude" };
+            ctx.onUsage(usage);
+            break;
+          case "error":
+            lastError = event.message;
+            break;
+          default:
+            break;
+        }
+      };
+
+      const result = await spawnLines({
+        command: "claude",
+        args,
+        cwd: ctx.cwd,
+        env: { ...ctx.env, NO_COLOR: "1" },
+        stdin: ctx.prompt,
+        signal: ctx.signal,
+        onLine: (line) => { ctx.onLog(line); parseClaudeLine(line, emit); },
+        onStderr: (line) => { ctx.onLog(line); if (/error|failed|no conversation found/i.test(line)) lastError ||= line.slice(0, 500); },
+      });
+
+      if (!text && result.exitCode !== 0) text = lastError || result.stderr.slice(-2_000);
+      return { text: text.trim(), sessionId, usage, stoppedEarly: /\?\s*$/.test(text.trim().slice(-300)), stopReason: lastError || undefined, exitCode: result.exitCode };
     };
 
-    const result = await spawnLines({
-      command: "claude",
-      args,
-      cwd: ctx.cwd,
-      env: { ...ctx.env, NO_COLOR: "1" },
-      stdin: ctx.prompt,
-      signal: ctx.signal,
-      onLine: (line) => { ctx.onLog(line); parseClaudeLine(line, emit); },
-      onStderr: (line) => { ctx.onLog(line); if (/error|failed/i.test(line)) lastError ||= line.slice(0, 500); },
-    });
-
-    if (!text && result.exitCode !== 0) text = lastError || result.stderr.slice(-2_000);
-    return { text: text.trim(), sessionId, usage, stoppedEarly: /\?\s*$/.test(text.trim().slice(-300)), stopReason: lastError || undefined, exitCode: result.exitCode };
+    const first = await runAttempt(ctx.sessionId);
+    // Recover automatically when Claude Code cannot find the previously saved session ID.
+    if (
+      ctx.sessionId &&
+      first.exitCode !== 0 &&
+      /no conversation found|session.*not found/i.test(`${first.stopReason ?? ""}\n${first.text}`)
+    ) {
+      ctx.onSessionId("");
+      return runAttempt(undefined);
+    }
+    return first;
   }
 }
 

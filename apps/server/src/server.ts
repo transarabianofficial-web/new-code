@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { readFile } from "node:fs/promises";
-import { extname, join, normalize, resolve } from "node:path";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { extname, join, normalize, resolve, sep } from "node:path";
+import { randomBytes } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
 import type {
   Agent,
@@ -24,8 +25,10 @@ import {
   browserMcpConfig,
   browserToken,
   browserService,
+  buildUsageReport,
   CLI_INSTALL_SPECS,
   findInstalledCli,
+  listLibraryFiles,
   ReaIntegration,
   installCli,
   Store,
@@ -231,6 +234,59 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       Object.assign(conversation, request.patch);
       return store.upsertConversation(conversation);
     }
+    case "conversation.markRead": {
+      store.resetUnread(request.id);
+      return { ok: true };
+    }
+    case "thread.create": {
+      return runtime.createThread(request.agentId, request.text);
+    }
+    case "usage.report": {
+      return buildUsageReport(store, { days: request.days, agentId: request.agentId });
+    }
+    case "library.list": {
+      return listLibraryFiles(store, runtime, {
+        category: request.category,
+        agentId: request.agentId,
+        query: request.query,
+      });
+    }
+    case "library.folder": {
+      const agent = store.agent(request.agentId);
+      if (!agent) throw new Error("Agent not found");
+      const root = runtime.workspaceFor(agent);
+      const safeFolder = normalize(request.name).replace(/^(\.\.[/\\])+/, "").replace(/[/\\]/g, "-").trim();
+      if (!safeFolder) throw new Error("Invalid folder name");
+      await mkdir(join(root, safeFolder), { recursive: true });
+      return { ok: true, folder: safeFolder };
+    }
+    case "profile.update": {
+      return store.updateProfile(request.patch);
+    }
+    case "billing.buyCredits": {
+      return store.buyCredits(request.credits, request.label);
+    }
+    case "mobile.pairingCode": {
+      const code = randomBytes(4).toString("hex").toUpperCase();
+      const pairToken = randomBytes(16).toString("hex");
+      const expiresAt = new Date(Date.now() + 60_000).toISOString();
+      return { code, pairToken, expiresAt };
+    }
+    case "mobile.revokeDevice": {
+      return store.revokeMobileDevice(request.id);
+    }
+    case "server.add": {
+      return store.addServer({
+        name: request.name.trim() || "Remote Server",
+        url: request.url.trim(),
+        color: request.color ?? "#3b82f6",
+        local: false,
+        connected: false,
+      });
+    }
+    case "server.remove": {
+      return store.removeServer(request.id);
+    }
     case "message.send":
       return runtime.sendMessage(request);
     case "message.edit": {
@@ -302,6 +358,13 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       return store.updateSettings(request.patch);
     case "account.upsert": {
       const existing = request.account.id ? store.account(request.account.id) : undefined;
+      if (!existing) {
+        const providerCount = store.accounts.filter((a) => a.provider === request.account.provider).length;
+        const cap = store.settings.maxAccountCount || 100;
+        if (providerCount >= cap) {
+          throw new Error(`Maximum ${cap} accounts reached for ${request.account.provider}`);
+        }
+      }
       const account: ProviderAccount = {
         id: existing?.id ?? id("acct"),
         provider: request.account.provider,
@@ -523,6 +586,105 @@ async function handleHttp(
     sendJson(res, 200, redactValue(deps.store.snapshotBase()));
     return;
   }
+  if (url.pathname === "/api/usage") {
+    const days = Number(url.searchParams.get("days") ?? 30);
+    const agentId = url.searchParams.get("agentId") ?? undefined;
+    sendJson(res, 200, buildUsageReport(deps.store, { days: Number.isFinite(days) ? days : 30, agentId }));
+    return;
+  }
+  if (url.pathname === "/api/library") {
+    const category = url.searchParams.get("category") ?? undefined;
+    const agentId = url.searchParams.get("agentId") ?? undefined;
+    const query = url.searchParams.get("query") ?? undefined;
+    sendJson(res, 200, await listLibraryFiles(deps.store, deps.runtime, { category, agentId, query }));
+    return;
+  }
+  if (url.pathname === "/api/files") {
+    const agentId = url.searchParams.get("agentId") ?? "";
+    const filePath = url.searchParams.get("path") ?? "";
+    const agent = deps.store.agent(agentId);
+    if (!agent || !filePath) {
+      sendJson(res, 404, { error: "File not found" });
+      return;
+    }
+    const root = deps.runtime.workspaceFor(agent);
+    const resolved = resolve(root, filePath);
+    if (resolved !== root && !resolved.startsWith(root + sep)) {
+      res.writeHead(403).end();
+      return;
+    }
+    try {
+      const info = await stat(resolved);
+      if (!info.isFile()) {
+        sendJson(res, 404, { error: "Not a file" });
+        return;
+      }
+      const data = await readFile(resolved);
+      res.writeHead(200, { "content-type": contentType(resolved), "cache-control": "private, max-age=60" });
+      res.end(data);
+    } catch {
+      sendJson(res, 404, { error: "File not found" });
+    }
+    return;
+  }
+  if (url.pathname === "/api/upload" && req.method === "POST") {
+    const body = await readJsonBody(req);
+    const rawName = typeof body.name === "string" ? body.name : "upload.bin";
+    const safeBase = rawName.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-80) || "upload.bin";
+    const dataUrl = typeof body.dataBase64 === "string" ? body.dataBase64 : "";
+    const base64Part = dataUrl.includes(",") ? dataUrl.split(",")[1]! : dataUrl;
+    const buf = Buffer.from(base64Part, "base64");
+    if (buf.length === 0 || buf.length > 20 * 1024 * 1024) {
+      sendJson(res, 400, { error: "Upload missing or exceeds 20 MB" });
+      return;
+    }
+    const uploadsDir = join(dataPaths().root, "uploads");
+    await mkdir(uploadsDir, { recursive: true });
+    const fileId = id("att");
+    const storedName = `${fileId}_${safeBase}`;
+    const storedPath = join(uploadsDir, storedName);
+    await writeFile(storedPath, buf);
+
+    // Also mirror into agent workspace attachments folder if an agentId was supplied.
+    const agentId = typeof body.agentId === "string" ? body.agentId : undefined;
+    let workspacePath: string | undefined;
+    if (agentId) {
+      const agent = deps.store.agent(agentId);
+      if (agent) {
+        const wsUploads = join(deps.runtime.workspaceFor(agent), "uploads");
+        await mkdir(wsUploads, { recursive: true });
+        workspacePath = join(wsUploads, safeBase);
+        await writeFile(workspacePath, buf);
+      }
+    }
+    const mime = typeof body.mime === "string" ? body.mime : contentType(safeBase);
+    sendJson(res, 200, {
+      id: fileId,
+      name: rawName,
+      mime,
+      size: buf.length,
+      path: workspacePath ?? storedPath,
+      url: `/api/uploads/${encodeURIComponent(storedName)}`,
+    });
+    return;
+  }
+  if (url.pathname.startsWith("/api/uploads/")) {
+    const name = decodeURIComponent(url.pathname.slice("/api/uploads/".length));
+    const uploadsDir = resolve(join(dataPaths().root, "uploads"));
+    const target = resolve(uploadsDir, name);
+    if (!target.startsWith(uploadsDir + sep)) {
+      res.writeHead(403).end();
+      return;
+    }
+    try {
+      const data = await readFile(target);
+      res.writeHead(200, { "content-type": contentType(target), "cache-control": "public, max-age=86400" });
+      res.end(data);
+    } catch {
+      sendJson(res, 404, { error: "Upload not found" });
+    }
+    return;
+  }
   if (url.pathname.startsWith("/api/")) {
     sendJson(res, 404, { error: "Not found" });
     return;
@@ -695,6 +857,17 @@ function contentType(path: string): string {
       ".svg": "image/svg+xml",
       ".png": "image/png",
       ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".gif": "image/gif",
+      ".webp": "image/webp",
+      ".pdf": "application/pdf",
+      ".md": "text/markdown",
+      ".txt": "text/plain",
+      ".csv": "text/csv",
+      ".mp4": "video/mp4",
+      ".webm": "video/webm",
+      ".mp3": "audio/mpeg",
+      ".wav": "audio/wav",
       ".ico": "image/x-icon",
       ".woff2": "font/woff2",
       ".map": "application/json",

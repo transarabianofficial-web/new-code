@@ -8,6 +8,8 @@ export * from "./runtime";
 export * from "./workflows";
 export * from "./accounts";
 export * from "./rea";
+export * from "./usage";
+export * from "./library";
 export * from "./providers/index";
 export * from "./install";
 

@@ -297,6 +297,55 @@ export interface AppSettings {
   loadRemoteContent: boolean;
   blurEffects: boolean;
   theme: "system" | "light" | "dark";
+  /** Appearance customization matching OpenBot Settings > Appearance. */
+  logoColor: string;
+  chatColor: string;
+  bubbleStyle: "solid" | "gradient" | "tinted";
+  chatBackground: "default" | "tinted" | "subtle-grid";
+  backdrop: string;
+  language: string;
+  interfaceSize: number;
+  /** Notifications (Settings > Notifications). */
+  notificationMode: "all" | "needs-me" | "nothing";
+  agentNotifications: Record<string, "all" | "needs-me" | "nothing">;
+  desktopNotifications: boolean;
+  showMessagePreview: boolean;
+  completionSound: "classic" | "chime" | "off";
+  actionSounds: "off" | "subtle";
+  /** Voice & Spoken replies (Settings > Voice). */
+  dictationModel: string;
+  dictationLanguage: string;
+  voicePauseSeconds: number;
+  spokenRepliesModel: string;
+  readRepliesAloud: boolean;
+  ttsVoice: string;
+  ttsSpeed: number;
+  /** App behavior (Settings > App behavior). */
+  launchAtLogin: boolean;
+  restoreLastWorkspace: boolean;
+  fastServerConnect: boolean;
+  keepRunningInBackground: boolean;
+  keepAwake: boolean;
+  keepAwakeOnBattery: boolean;
+  /** Dynamic Island & Agent Dock (Settings > Dynamic Island / Agent dock). */
+  dynamicIslandEnabled: boolean;
+  dynamicIslandIdle: boolean;
+  dynamicIslandMultiDisplay: boolean;
+  dynamicIslandWidth: number;
+  agentDockEnabled: boolean;
+  agentDockPosition: "above-apps" | "inside-window";
+  agentDockEdge: "right" | "left";
+  agentDockSize: number;
+  agentDockAutoHide: boolean;
+  agentDockEdgeStrip: boolean;
+  agentDockShowFinished: boolean;
+  agentDockShowUnread: boolean;
+  /** Updates & Rail pinning. */
+  updateTrack: "stable" | "beta";
+  autoDownloadUpdates: boolean;
+  autoInstallUpdates: boolean;
+  allowMemberUpdates: boolean;
+  pinnedNavItems: string[];
   /** "fill-first" drains one account; "spread" uses the account with most headroom. */
   accountPoolStrategy: "fill-first" | "spread";
   maxAccountCount: number;
@@ -322,7 +371,50 @@ export const DEFAULT_SETTINGS: AppSettings = {
   linkAnalyticsToAccount: false,
   loadRemoteContent: false,
   blurEffects: true,
-  theme: "system",
+  theme: "dark",
+  logoColor: "#c4b5fd",
+  chatColor: "#db2777",
+  bubbleStyle: "solid",
+  chatBackground: "default",
+  backdrop: "none",
+  language: "system",
+  interfaceSize: 100,
+  notificationMode: "all",
+  agentNotifications: {},
+  desktopNotifications: true,
+  showMessagePreview: true,
+  completionSound: "classic",
+  actionSounds: "off",
+  dictationModel: "browser-speech",
+  dictationLanguage: "auto",
+  voicePauseSeconds: 1.5,
+  spokenRepliesModel: "browser-tts",
+  readRepliesAloud: false,
+  ttsVoice: "default",
+  ttsSpeed: 1,
+  launchAtLogin: false,
+  restoreLastWorkspace: true,
+  fastServerConnect: true,
+  keepRunningInBackground: false,
+  keepAwake: true,
+  keepAwakeOnBattery: false,
+  dynamicIslandEnabled: false,
+  dynamicIslandIdle: true,
+  dynamicIslandMultiDisplay: true,
+  dynamicIslandWidth: 100,
+  agentDockEnabled: false,
+  agentDockPosition: "above-apps",
+  agentDockEdge: "right",
+  agentDockSize: 100,
+  agentDockAutoHide: false,
+  agentDockEdgeStrip: false,
+  agentDockShowFinished: true,
+  agentDockShowUnread: false,
+  updateTrack: "stable",
+  autoDownloadUpdates: true,
+  autoInstallUpdates: false,
+  allowMemberUpdates: true,
+  pinnedNavItems: ["workflows", "threads", "usage", "library", "browser"],
   accountPoolStrategy: "fill-first",
   maxAccountCount: 100,
   autoContinue: true,
@@ -336,6 +428,143 @@ export const DEFAULT_SETTINGS: AppSettings = {
   reaEnabled: true,
   reaCommand: "npx -y rea-agents@latest",
 };
+
+export interface UserProfile {
+  name: string;
+  handle: string;
+  avatar: string;
+  inviteCode: string;
+  licensePlan: "personal" | "starter" | "team";
+  credits: number;
+  freeCredits: number;
+  creditActivity: CreditLedgerEntry[];
+  mobileDevices: MobileDeviceEntry[];
+}
+
+export interface CreditLedgerEntry {
+  readonly id: Id;
+  title: string;
+  source: string;
+  delta: number;
+  at: string;
+}
+
+export interface MobileDeviceEntry {
+  readonly id: Id;
+  name: string;
+  platform: "ios" | "android" | "watch";
+  pairedAt: string;
+  lastSeenAt?: string;
+}
+
+export interface ServerConnection {
+  readonly id: Id;
+  name: string;
+  url: string;
+  color: string;
+  local: boolean;
+  connected: boolean;
+}
+
+export interface UsageProviderSummary {
+  provider: ProviderId;
+  name: string;
+  costUsd: number;
+  tokens: number;
+  sharePct: number;
+}
+
+export interface UsageDailyPoint {
+  date: string;
+  totalCostUsd: number;
+  totalTokens: number;
+  byProvider: Record<string, { costUsd: number; tokens: number }>;
+}
+
+export interface UsageBreakdownRow {
+  key: string;
+  label: string;
+  sublabel?: string;
+  costUsd: number;
+  sharePct: number;
+  tokens: number;
+}
+
+export interface UsageReport {
+  days: number;
+  totalCostUsd: number;
+  totalTokens: number;
+  sessionCount: number;
+  providers: UsageProviderSummary[];
+  daily: UsageDailyPoint[];
+  totals: {
+    tokensWithoutCacheReads: number;
+    processedWithCacheReads: number;
+    cachedInput: number;
+    uncachedInput: number;
+    cacheCreation: number;
+    output: number;
+    userMessages: number;
+    assistantMessages: number;
+  };
+  breakdown: {
+    model: UsageBreakdownRow[];
+    agent: UsageBreakdownRow[];
+    day: UsageBreakdownRow[];
+    skill: UsageBreakdownRow[];
+  };
+  profileStats: {
+    tokensPastYear: number;
+    peakDayTokens: number;
+    peakDayDate: string | null;
+    messagesPastYear: number;
+    currentStreakDays: number;
+    longestStreakDays: number;
+    longestStreakRange: string | null;
+    activeDaysPastYear: number;
+    heatmap: { date: string; count: number; tokens: number; level: 0 | 1 | 2 | 3 | 4 }[];
+    mostUsedProvider: { provider: string; sharePct: number } | null;
+    topModel: string | null;
+    busiestDay: string | null;
+    mostActiveTeammates: { agentId: string; name: string; avatar: string; color: string; tokens: number }[];
+  };
+}
+
+export type LibraryCategory = "image" | "document" | "spreadsheet" | "code" | "media" | "other";
+
+export interface LibraryFile {
+  readonly id: Id;
+  name: string;
+  path: string;
+  agentId: Id;
+  agentName: string;
+  agentAvatar: string;
+  agentColor: string;
+  category: LibraryCategory;
+  ext: string;
+  mime: string;
+  size: number;
+  modifiedAt: string;
+  folder: string;
+  source: "workspace" | "attachment";
+  previewUrl?: string;
+}
+
+export interface LibraryListing {
+  files: LibraryFile[];
+  counts: {
+    all: number;
+    recent: number;
+    unfoldered: number;
+    image: number;
+    document: number;
+    spreadsheet: number;
+    code: number;
+    media: number;
+    other: number;
+  };
+  byAgent: { agentId: Id; name: string; avatar: string; color: string; count: number }[];
+}
 
 export interface ActivityEvent {
   readonly id: Id;

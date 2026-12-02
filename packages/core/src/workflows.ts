@@ -182,20 +182,62 @@ export class WorkflowEngine {
   }
 }
 
-export function workflowFromTemplate(template: "weekly-report" | "review-and-ship" | "research-brief"): Omit<Workflow, "id" | "createdAt" | "updatedAt"> {
+export type WorkflowTemplateId =
+  | "morning-brief"
+  | "answer-issues"
+  | "weekly-report"
+  | "price-watch"
+  | "post-with-picture"
+  | "blank"
+  | "review-and-ship"
+  | "research-brief";
+
+export function workflowFromTemplate(template: WorkflowTemplateId): Omit<Workflow, "id" | "createdAt" | "updatedAt"> {
   const step = (kind: WorkflowStep["kind"], title: string, extra: Partial<WorkflowStep> = {}): WorkflowStep => ({
     id: id("wfstep"),
     kind,
     title,
     ...extra,
   });
+  if (template === "morning-brief") {
+    const s1 = step("agent", "Gather news on your topics", { prompt: "Fetch top 5 news updates on the configured topics using web search or browser tools." });
+    const s2 = step("agent", "Write 5-line morning brief", { prompt: "Distill the gathered items into 5 concise, high-signal bullet lines with links in morning-brief.md." });
+    const s3 = step("agent", "Post morning brief summary", { prompt: "Deliver the 5-line morning brief clearly to the chat." });
+    s1.next = s2.id; s2.next = s3.id; s3.next = null;
+    return { name: "Morning brief", description: "Every morning at 08:00, get 5 lines of news on your topics.", icon: "☀️", schedule: "08:00", steps: [s1, s2, s3], enabled: true };
+  }
+  if (template === "answer-issues") {
+    const s1 = step("agent", "Inspect newly opened issue", { prompt: "Inspect the new GitHub issue or bug report, reproduce it in the workspace, and gather root cause." });
+    const s2 = step("agent", "Draft reply & propose label", { prompt: "Draft a helpful maintainer reply and select the right triage label." });
+    const s3 = step("approval", "Post reply and apply label?");
+    s1.next = s2.id; s2.next = s3.id; s3.next = null;
+    return { name: "Answer new issues", description: "When someone opens a GitHub issue, reply to it and add a label.", icon: "🐛", steps: [s1, s2, s3], enabled: true };
+  }
   if (template === "weekly-report") {
     const s1 = step("agent", "Summarize last week's activity", { prompt: "Summarize what this crew shipped last week from git logs and task history. Write weekly-report.md." });
     const s2 = step("agent", "Collect usage numbers", { prompt: "Collect token usage and task counts per agent and append them to weekly-report.md." });
-    const s3 = step("agent", "Write the weekly report", { prompt: "Turn weekly-report.md into a polished weekly update with highlights and risks." });
-    const s4 = step("approval", "Post the report?");
+    const s3 = step("approval", "Approve weekly report before sending?");
+    const s4 = step("agent", "Send the weekly report", { prompt: "Finalize weekly-report.md into a crisp executive report and publish it." });
     s1.next = s2.id; s2.next = s3.id; s3.next = s4.id; s4.next = null;
-    return { name: "Weekly report", description: "Summarize, collect numbers, write, then ask before posting.", icon: "📊", steps: [s1, s2, s3, s4], enabled: true };
+    return { name: "Weekly report", description: "Every Friday at 16:00, sum up the week. You approve it before it is sent.", icon: "📊", schedule: "16:00", steps: [s1, s2, s3, s4], enabled: true };
+  }
+  if (template === "price-watch") {
+    const s1 = step("agent", "Open product page in browser", { prompt: "Use the built-in browser tool to open the tracked product page and read the current price." });
+    const s2 = step("condition", "Check if price is below limit", { condition: "below|drop|\\$" });
+    const s3 = step("agent", "Send price drop alert", { prompt: "Summarize the price change, compare against the target threshold, and notify the user." });
+    s1.next = s2.id; s2.next = s3.id; s3.next = null;
+    return { name: "Price watch", description: "Every morning at 09:00, check a product price. Get a notification when it is below your limit.", icon: "🏷️", schedule: "09:00", steps: [s1, s2, s3], enabled: true };
+  }
+  if (template === "post-with-picture") {
+    const s1 = step("agent", "Expand idea into post", { prompt: "Write a punchy, high-engagement short post based on the user's idea. Save draft to post.md." });
+    const s2 = step("agent", "Create square picture asset", { prompt: "Generate or render a clean square SVG/PNG cover visual matching post.md and save it in the workspace." });
+    s1.next = s2.id; s2.next = null;
+    return { name: "Post with a picture", description: "Write one idea. Get a short post and a square picture for it.", icon: "🖼️", steps: [s1, s2], enabled: true };
+  }
+  if (template === "blank") {
+    const s1 = step("agent", "First step", { prompt: "Describe what this agent should accomplish." });
+    s1.next = null;
+    return { name: "Untitled workflow", description: "Custom multi-step agent workflow.", icon: "✨", steps: [s1], enabled: true };
   }
   if (template === "review-and-ship") {
     const s1 = step("agent", "Implement the change", { prompt: "Implement the requested change in the workspace and run the tests." });

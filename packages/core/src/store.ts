@@ -7,8 +7,11 @@ import type {
   McpServer,
   Member,
   Message,
+  MobileDeviceEntry,
   ProviderAccount,
+  ServerConnection,
   Skill,
+  UserProfile,
   Workflow,
   WorkflowRun,
 } from "@opencrew/contracts";
@@ -30,9 +33,29 @@ interface DbShape {
   mcpServers: McpServer[];
   accounts: ProviderAccount[];
   settings: AppSettings;
+  profile: UserProfile;
+  servers: ServerConnection[];
   activity: ActivityEvent[];
   meta: { version: number; createdAt: string };
 }
+
+const DEFAULT_PROFILE: UserProfile = {
+  name: "OpenCrew Operator",
+  handle: "@operator",
+  avatar: "🧑‍💻",
+  inviteCode: "opencrew-local-invite",
+  licensePlan: "personal",
+  credits: 10,
+  freeCredits: 10,
+  creditActivity: [
+    { id: "cred_welcome", title: "Welcome credits", source: "OpenCrew Local", delta: 10, at: new Date().toISOString() },
+  ],
+  mobileDevices: [],
+};
+
+const DEFAULT_SERVERS: ServerConnection[] = [
+  { id: "srv_local", name: "OpenCrew", url: "", color: "#ea580c", local: true, connected: true },
+];
 
 const EMPTY: DbShape = {
   agents: [],
@@ -46,6 +69,8 @@ const EMPTY: DbShape = {
   mcpServers: [],
   accounts: [],
   settings: DEFAULT_SETTINGS,
+  profile: DEFAULT_PROFILE,
+  servers: DEFAULT_SERVERS,
   activity: [],
   meta: { version: 1, createdAt: now() },
 };
@@ -81,6 +106,8 @@ export class Store {
       ...defaults,
       ...loaded,
       settings: { ...DEFAULT_SETTINGS, ...(loaded.settings ?? {}) },
+      profile: { ...DEFAULT_PROFILE, ...(loaded.profile ?? {}) },
+      servers: loaded.servers && loaded.servers.length > 0 ? loaded.servers : structuredClone(DEFAULT_SERVERS),
       meta: { ...defaults.meta, ...(loaded.meta ?? {}) },
     };
     for (const builtin of BUILTIN_SKILLS) {
@@ -148,6 +175,12 @@ export class Store {
   }
   get settings(): AppSettings {
     return this.#db.settings;
+  }
+  get profile(): UserProfile {
+    return this.#db.profile;
+  }
+  get servers(): ServerConnection[] {
+    return this.#db.servers;
   }
 
   agent(idValue: string): Agent | undefined {
@@ -331,6 +364,72 @@ export class Store {
     return this.#db.settings;
   }
 
+  updateProfile(patch: Partial<UserProfile>): UserProfile {
+    this.#db.profile = { ...this.#db.profile, ...patch };
+    const me = this.member("me");
+    if (me && (patch.name || patch.avatar)) {
+      this.upsertMember({ ...me, name: patch.name ?? me.name, avatar: patch.avatar ?? me.avatar });
+    }
+    this.#touch();
+    this.bus.emit({ type: "profile.updated", profile: this.#db.profile });
+    return this.#db.profile;
+  }
+
+  buyCredits(credits: number, label: string): UserProfile {
+    const nextCredits = this.#db.profile.credits + Math.max(0, credits);
+    const entry = {
+      id: id("cred"),
+      title: label || `Added ${credits} credits`,
+      source: "Credits pack",
+      delta: credits,
+      at: now(),
+    };
+    this.#db.profile = {
+      ...this.#db.profile,
+      credits: nextCredits,
+      creditActivity: [entry, ...this.#db.profile.creditActivity].slice(0, 100),
+    };
+    this.#touch();
+    this.bus.emit({ type: "profile.updated", profile: this.#db.profile });
+    return this.#db.profile;
+  }
+
+  addMobileDevice(device: Omit<MobileDeviceEntry, "id" | "pairedAt">): UserProfile {
+    const entry: MobileDeviceEntry = { ...device, id: id("mob"), pairedAt: now(), lastSeenAt: now() };
+    this.#db.profile = {
+      ...this.#db.profile,
+      mobileDevices: [entry, ...this.#db.profile.mobileDevices],
+    };
+    this.#touch();
+    this.bus.emit({ type: "profile.updated", profile: this.#db.profile });
+    return this.#db.profile;
+  }
+
+  revokeMobileDevice(deviceId: string): UserProfile {
+    this.#db.profile = {
+      ...this.#db.profile,
+      mobileDevices: this.#db.profile.mobileDevices.filter((d) => d.id !== deviceId),
+    };
+    this.#touch();
+    this.bus.emit({ type: "profile.updated", profile: this.#db.profile });
+    return this.#db.profile;
+  }
+
+  addServer(server: Omit<ServerConnection, "id">): ServerConnection[] {
+    const next: ServerConnection = { ...server, id: id("srv") };
+    this.#db.servers = [...this.#db.servers, next];
+    this.#touch();
+    this.bus.emit({ type: "servers.updated", servers: this.#db.servers });
+    return this.#db.servers;
+  }
+
+  removeServer(serverId: string): ServerConnection[] {
+    this.#db.servers = this.#db.servers.filter((s) => s.local || s.id !== serverId);
+    this.#touch();
+    this.bus.emit({ type: "servers.updated", servers: this.#db.servers });
+    return this.#db.servers;
+  }
+
   logActivity(event: Omit<ActivityEvent, "id" | "at">): ActivityEvent {
     const full: ActivityEvent = { ...event, id: id("evt"), at: now() };
     this.#db.activity.push(full);
@@ -371,6 +470,8 @@ export class Store {
       mcpServers: this.#db.mcpServers,
       accounts: this.#db.accounts.map((a) => this.publicAccount(a)),
       settings: this.#db.settings,
+      profile: this.#db.profile,
+      servers: this.#db.servers,
       activity: this.#db.activity.slice(-200),
     };
   }

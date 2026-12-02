@@ -14,6 +14,7 @@ import type {
 } from "@opencrew/contracts";
 import { DEFAULT_SETTINGS, providerDescriptor } from "@opencrew/contracts";
 import { EventBus } from "./events";
+import { AccountPool } from "./accounts";
 import { dataPaths } from "./paths";
 import { adapterFor, AcpAdapter } from "./providers";
 import type { ParsedEvent, RunResult } from "./providers/types";
@@ -49,9 +50,11 @@ export class AgentRuntime {
   #sessions = new Map<string, string>();
   #queue: string[] = []; // task ids waiting to run
   #draining = false;
+  #accounts: AccountPool;
 
   constructor(private readonly store: Store) {
     this.bus = store.bus;
+    this.#accounts = new AccountPool(store);
   }
 
   async init(): Promise<void> {
@@ -252,6 +255,26 @@ export class AgentRuntime {
     return this.store.upsertConversation(conversation);
   }
 
+  async createThread(agentId: string, text: string): Promise<{ conversation: Conversation; message: Message }> {
+    const agent = this.store.agent(agentId);
+    if (!agent) throw new Error("Agent not found");
+    const conversation: Conversation = {
+      id: id("conv"),
+      kind: "dm",
+      title: truncate(text, 48) || agent.name,
+      agentIds: [agentId],
+      memberIds: ["me"],
+      pinned: false,
+      archived: false,
+      unread: 0,
+      createdAt: now(),
+      sortIndex: this.store.conversations.length,
+    };
+    this.store.upsertConversation(conversation);
+    const message = await this.sendMessage({ conversationId: conversation.id, text });
+    return { conversation, message };
+  }
+
   async sendMessage(input: {
     conversationId: string;
     text: string;
@@ -433,11 +456,15 @@ export class AgentRuntime {
     this.#active.delete(agent.id);
 
     reply.text = redactText(result.text || "(no output)");
-    reply.usage = result.usage;
+    reply.usage = result.usage
+      ? { ...result.usage, durationMs: result.usage.durationMs || Date.now() - active.startedAt }
+      : undefined;
     reply.stoppedEarly = Boolean(result.stoppedEarly);
     reply.stopReason = result.stopReason;
     if (result.sessionId) {
       this.#sessions.set(this.sessionKey(agent.id, task.conversationId), result.sessionId);
+    } else if (result.sessionId === "") {
+      this.#sessions.delete(this.sessionKey(agent.id, task.conversationId));
     }
     this.store.upsertMessage(reply);
 
@@ -498,10 +525,11 @@ export class AgentRuntime {
     sessionId: string | undefined,
     signal: AbortSignal,
   ): Promise<RunResult> {
+    const selectedAccount = this.#accounts.select(agent.provider);
     const adapter = agent.provider === "acp" && agent.acpCommand
       ? new AcpAdapter({ command: agent.acpCommand, args: agent.acpArgs ?? [], cwd: workspace })
       : adapterFor(agent.provider, {
-          account: this.store.accounts.find((a) => a.provider === agent.provider),
+          account: selectedAccount ?? this.store.accounts.find((a) => a.provider === agent.provider),
           settings: {
             openAiBaseUrl: process.env.OPENAI_BASE_URL,
             openAiApiKey: process.env.OPENAI_API_KEY,
@@ -517,7 +545,9 @@ export class AgentRuntime {
       OPENCREW_AGENT_NAME: agent.name,
       OPENCREW_WORKSPACE: workspace,
     };
-    const account = this.store.accounts.find((a) => a.provider === agent.provider && a.apiKey);
+    const account = selectedAccount?.apiKey
+      ? selectedAccount
+      : this.store.accounts.find((a) => a.provider === agent.provider && a.apiKey);
     if (account?.apiKey && !account.apiKey.startsWith("••••")) {
       const descriptor = providerDescriptor(agent.provider);
       if (descriptor.apiKeyEnv) env[descriptor.apiKeyEnv] = account.apiKey;
@@ -578,7 +608,10 @@ export class AgentRuntime {
       onStep,
       onText,
       onUsage,
-      onSessionId: (value) => this.#sessions.set(this.sessionKey(agent.id, task.conversationId), value),
+      onSessionId: (value) => {
+        if (value) this.#sessions.set(this.sessionKey(agent.id, task.conversationId), value);
+        else this.#sessions.delete(this.sessionKey(agent.id, task.conversationId));
+      },
       onLog: (line) => {
         if (process.env.OPENCREW_DEBUG_PROVIDER) console.error(`[${agent.name}] ${redactText(line)}`);
       },
@@ -586,18 +619,24 @@ export class AgentRuntime {
   }
 
   buildPrompt(agent: Agent, task: AgentTask, reply: Message): string {
-    const history = this.store
+    const msgs = this.store
       .conversationMessages(task.conversationId)
-      .filter((message) => message.id !== reply.id)
+      .filter((message) => message.id !== reply.id);
+    const history = msgs
       .slice(-20)
       .map((message) => `${message.authorName}: ${message.text.slice(0, 2_000)}`)
       .join("\n\n");
+    const triggerMsg = task.messageId ? this.store.message(task.messageId) : undefined;
+    const attachmentLines = (triggerMsg?.attachments ?? [])
+      .map((att) => `- ${att.name} (${att.kind}${att.path ? `, path: ${att.path}` : ""}${att.url ? `, url: ${att.url}` : ""})`)
+      .join("\n");
     const continuation = task.continuations > 0 ? `\n\n[Continuation ${task.continuations}]\n${CONTINUATION_PROMPT}` : "";
     return [
       `You are ${agent.name}, ${agent.role}.`,
       agent.instructions.trim(),
       "",
       history ? `Conversation so far:\n${history}` : "",
+      attachmentLines ? `Attached files:\n${attachmentLines}` : "",
       "",
       `Current request:\n${task.prompt}${continuation}`,
     ]

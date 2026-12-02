@@ -11,7 +11,9 @@ import type {
   Member,
   Message,
   ProviderAccount,
+  ServerConnection,
   Skill,
+  UserProfile,
   Workflow,
   WorkflowRun,
   WorkspaceFile,
@@ -28,6 +30,17 @@ export type ClientRequest =
   | { type: "agent.stop"; id: string }
   | { type: "conversation.create"; input: { kind: "dm" | "channel"; title: string; agentIds: string[]; memberIds?: string[] } }
   | { type: "conversation.update"; id: string; patch: Partial<Conversation> }
+  | { type: "conversation.markRead"; id: string }
+  | { type: "thread.create"; agentId: string; text: string }
+  | { type: "usage.report"; days?: number; agentId?: string }
+  | { type: "library.list"; category?: string; agentId?: string; query?: string }
+  | { type: "library.folder"; agentId: string; name: string }
+  | { type: "profile.update"; patch: Partial<Pick<UserProfile, "name" | "handle" | "avatar" | "licensePlan">> }
+  | { type: "billing.buyCredits"; credits: number; label: string }
+  | { type: "mobile.pairingCode" }
+  | { type: "mobile.revokeDevice"; id: string }
+  | { type: "server.add"; name: string; url: string; color?: string }
+  | { type: "server.remove"; id: string }
   | { type: "message.send"; conversationId: string; text: string; replyTo?: string; attachments?: Attachment[]; asUserId?: string }
   | { type: "message.edit"; messageId: string; text: string }
   | { type: "message.react"; messageId: string; emoji: string; memberId: string }
@@ -90,6 +103,8 @@ export interface Snapshot {
   mcpServers: McpServer[];
   accounts: ProviderAccount[];
   settings: AppSettings;
+  profile: UserProfile;
+  servers: ServerConnection[];
   activity: ActivityEvent[];
   server: {
     version: string;
@@ -121,6 +136,8 @@ export type ServerEvent =
   | { type: "workflow.remove"; id: string }
   | { type: "workflowRun.upsert"; run: WorkflowRun }
   | { type: "settings.updated"; settings: AppSettings }
+  | { type: "profile.updated"; profile: UserProfile }
+  | { type: "servers.updated"; servers: ServerConnection[] }
   | { type: "account.upsert"; account: ProviderAccount }
   | { type: "account.remove"; id: string }
   | { type: "skill.upsert"; skill: Skill }

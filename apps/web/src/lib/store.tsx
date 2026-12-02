@@ -12,13 +12,28 @@ import type {
   Message,
   ProviderAccount,
   ResponseEnvelope,
+  ServerConnection,
   ServerEvent,
   Skill,
   Snapshot,
+  UserProfile,
   Workflow,
   WorkflowRun,
 } from "@opencrew/contracts";
 import { DEFAULT_SETTINGS } from "@opencrew/contracts";
+import { playTone, sendBrowserNotification, speakReply } from "./sound";
+
+const DEFAULT_PROFILE: UserProfile = {
+  name: "OpenCrew Operator",
+  handle: "@operator",
+  avatar: "🧑‍💻",
+  inviteCode: "opencrew-local-invite",
+  licensePlan: "personal",
+  credits: 10,
+  freeCredits: 10,
+  creditActivity: [],
+  mobileDevices: [],
+};
 
 interface State {
   connected: boolean;
@@ -34,6 +49,8 @@ interface State {
   mcpServers: McpServer[];
   accounts: ProviderAccount[];
   settings: AppSettings;
+  profile: UserProfile;
+  servers: ServerConnection[];
   activity: Snapshot["activity"];
   cliProgress: Record<string, { provider: string; phase: string; message: string; percent: number; version?: string }>;
   browserStatus: BrowserStatus | null;
@@ -57,6 +74,8 @@ const initial: State = {
   mcpServers: [],
   accounts: [],
   settings: DEFAULT_SETTINGS,
+  profile: DEFAULT_PROFILE,
+  servers: [{ id: "srv_local", name: "OpenCrew", url: "", color: "#ea580c", local: true, connected: true }],
   activity: [],
   cliProgress: {},
   browserStatus: null,
@@ -70,6 +89,7 @@ type Action =
   | { type: "connection"; connected: boolean }
   | { type: "snapshot"; snapshot: Snapshot }
   | { type: "event"; event: ServerEvent }
+  | { type: "toast.add"; level: string; text: string }
   | { type: "toast.dismiss"; id: string };
 
 function upsert<T extends { id: string }>(list: T[], item: T): T[] {
@@ -98,9 +118,16 @@ function reducer(state: State, action: Action): State {
         skills: action.snapshot.skills,
         mcpServers: action.snapshot.mcpServers,
         accounts: action.snapshot.accounts,
-        settings: action.snapshot.settings,
+        settings: { ...DEFAULT_SETTINGS, ...action.snapshot.settings },
+        profile: action.snapshot.profile ?? DEFAULT_PROFILE,
+        servers: action.snapshot.servers ?? initial.servers,
         activity: action.snapshot.activity,
         server: action.snapshot.server,
+      };
+    case "toast.add":
+      return {
+        ...state,
+        toasts: [...state.toasts, { id: `${Date.now()}-${Math.random()}`, level: action.level, text: action.text }].slice(-5),
       };
     case "toast.dismiss":
       return { ...state, toasts: state.toasts.filter((t) => t.id !== action.id) };
@@ -132,7 +159,11 @@ function reducer(state: State, action: Action): State {
         case "workflowRun.upsert":
           return { ...state, workflowRuns: upsert(state.workflowRuns, event.run) };
         case "settings.updated":
-          return { ...state, settings: event.settings };
+          return { ...state, settings: { ...DEFAULT_SETTINGS, ...event.settings } };
+        case "profile.updated":
+          return { ...state, profile: event.profile };
+        case "servers.updated":
+          return { ...state, servers: event.servers };
         case "cli.progress":
           return { ...state, cliProgress: { ...state.cliProgress, [event.progress.provider]: event.progress } };
         case "providers.status":
@@ -176,8 +207,21 @@ function reducer(state: State, action: Action): State {
   }
 }
 
+export type View =
+  | { kind: "chat"; conversationId?: string }
+  | { kind: "workflows"; workflowId?: string; tab?: "canvas" | "schedule" }
+  | { kind: "threads" }
+  | { kind: "usage" }
+  | { kind: "library" }
+  | { kind: "tasks" }
+  | { kind: "agents" }
+  | { kind: "rea" }
+  | { kind: "browser" }
+  | { kind: "settings"; scope?: "user" | "server"; tab?: string };
+
 interface StoreApi extends State {
   request: <T = unknown>(request: ClientRequest) => Promise<T>;
+  pushToast: (level: "info" | "success" | "error", text: string) => void;
   dismissToast: (id: string) => void;
   syncBrowserStatus: (status: BrowserStatus) => void;
   syncBrowserFrame: (frame: BrowserFrame) => void;
@@ -185,16 +229,11 @@ interface StoreApi extends State {
   setActiveConversationId: (id: string | null) => void;
   view: View;
   setView: (view: View) => void;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  goBack: () => void;
+  goForward: () => void;
 }
-
-export type View =
-  | { kind: "chat"; conversationId?: string }
-  | { kind: "tasks" }
-  | { kind: "workflows" }
-  | { kind: "agents" }
-  | { kind: "rea" }
-  | { kind: "browser" }
-  | { kind: "settings"; tab?: string };
 
 const Ctx = createContext<StoreApi | null>(null);
 
@@ -212,8 +251,52 @@ export function wsUrl(): string {
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initial);
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
-  const [view, setView] = useState<View>({ kind: "chat" });
+  const [activeConversationId, setActiveConversationIdState] = useState<string | null>(null);
+  const [history, setHistory] = useState<{ entries: View[]; index: number }>({
+    entries: [{ kind: "chat" }],
+    index: 0,
+  });
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const view = history.entries[history.index] ?? { kind: "chat" };
+
+  const setView = useCallback((next: View) => {
+    setHistory((prev) => {
+      const current = prev.entries[prev.index];
+      if (JSON.stringify(current) === JSON.stringify(next)) return prev;
+      const sliced = prev.entries.slice(0, prev.index + 1);
+      const nextEntries = [...sliced, next].slice(-40);
+      return { entries: nextEntries, index: nextEntries.length - 1 };
+    });
+    if (next.kind === "chat" && next.conversationId) {
+      setActiveConversationIdState(next.conversationId);
+    }
+  }, []);
+
+  const canGoBack = history.index > 0;
+  const canGoForward = history.index < history.entries.length - 1;
+
+  const goBack = useCallback(() => {
+    setHistory((prev) => {
+      if (prev.index <= 0) return prev;
+      const nextIndex = prev.index - 1;
+      const target = prev.entries[nextIndex];
+      if (target?.kind === "chat" && target.conversationId) setActiveConversationIdState(target.conversationId);
+      return { ...prev, index: nextIndex };
+    });
+  }, []);
+
+  const goForward = useCallback(() => {
+    setHistory((prev) => {
+      if (prev.index >= prev.entries.length - 1) return prev;
+      const nextIndex = prev.index + 1;
+      const target = prev.entries[nextIndex];
+      if (target?.kind === "chat" && target.conversationId) setActiveConversationIdState(target.conversationId);
+      return { ...prev, index: nextIndex };
+    });
+  }, []);
+
   const wsRef = useRef<WebSocket | null>(null);
   const pending = useRef(new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>());
   const reconnect = useRef(0);
@@ -253,7 +336,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           }
           return;
         }
-        dispatch({ type: "event", event: parsed as ServerEvent });
+        const event = parsed as ServerEvent;
+        dispatch({ type: "event", event });
+
+        // Notification, sound & optional spoken-reply hooks when a run finishes.
+        if (event.type === "run.finished") {
+          const s = stateRef.current;
+          const settings = s.settings;
+          const agent = s.agents.find((a) => a.id === event.agentId);
+          const agentMode = settings.agentNotifications?.[event.agentId] ?? settings.notificationMode;
+          if (settings.completionSound && settings.completionSound !== "off" && agentMode !== "nothing") {
+            playTone(settings.completionSound);
+          }
+          if (settings.desktopNotifications && document.hidden && agentMode !== "nothing") {
+            const lastMsg = [...s.messages].reverse().find((m) => m.runId === event.runId);
+            const preview = settings.showMessagePreview ? lastMsg?.text.slice(0, 100) : "Task finished";
+            sendBrowserNotification(`${agent?.name ?? "Agent"} · ${event.status}`, preview);
+          }
+          if (settings.readRepliesAloud && event.status === "done") {
+            const lastMsg = [...s.messages].reverse().find((m) => m.runId === event.runId);
+            if (lastMsg?.text) speakReply(lastMsg.text, { voiceName: settings.ttsVoice, rate: settings.ttsSpeed });
+          }
+        }
       };
     };
     connect();
@@ -283,6 +387,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const setActiveConversationId = useCallback(
+    (convId: string | null) => {
+      setActiveConversationIdState(convId);
+      if (convId && wsRef.current?.readyState === WebSocket.OPEN) {
+        void request({ type: "conversation.markRead", id: convId }).catch(() => undefined);
+      }
+    },
+    [request],
+  );
+
+  const pushToast = useCallback((level: "info" | "success" | "error", text: string) => {
+    dispatch({ type: "toast.add", level, text });
+  }, []);
   const dismissToast = useCallback((toastId: string) => dispatch({ type: "toast.dismiss", id: toastId }), []);
   const syncBrowserStatus = useCallback(
     (status: BrowserStatus) => dispatch({ type: "event", event: { type: "browser.status", status } }),
@@ -297,6 +414,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     () => ({
       ...state,
       request,
+      pushToast,
       dismissToast,
       syncBrowserStatus,
       syncBrowserFrame,
@@ -304,8 +422,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setActiveConversationId,
       view,
       setView,
+      canGoBack,
+      canGoForward,
+      goBack,
+      goForward,
     }),
-    [state, request, dismissToast, syncBrowserStatus, syncBrowserFrame, activeConversationId, view],
+    [
+      state,
+      request,
+      pushToast,
+      dismissToast,
+      syncBrowserStatus,
+      syncBrowserFrame,
+      activeConversationId,
+      setActiveConversationId,
+      view,
+      setView,
+      canGoBack,
+      canGoForward,
+      goBack,
+      goForward,
+    ],
   );
 
   return <Ctx.Provider value={api}>{children}</Ctx.Provider>;

@@ -93,6 +93,40 @@ await req({ type: "settings.update", patch: { sendShortcut: "mod-enter", chatSor
 const snap8 = await req({ type: "snapshot" });
 check("settings persisted", snap8.settings.sendShortcut === "mod-enter" && snap8.settings.chatSort === "unread" && snap8.settings.blurEffects === false);
 
+// Usage, Library, Threads, Profile, Billing, Mobile Connect, and HTTP file/upload routes
+const usageReport = await req({ type: "usage.report", days: 30 });
+check("usage report generated", usageReport.totals.userMessages >= 2 && usageReport.profileStats.heatmap.length === 365);
+
+await req({ type: "library.folder", agentId: agent.id, name: "reports" });
+const libListing = await req({ type: "library.list" });
+check("library listing works", typeof libListing.counts.all === "number" && libListing.byAgent.length >= 2);
+
+const updatedProfile = await req({ type: "profile.update", patch: { name: "Ada Operator", handle: "@ada" } });
+check("profile updated", updatedProfile.name === "Ada Operator" && updatedProfile.handle === "@ada");
+
+const afterBuy = await req({ type: "billing.buyCredits", credits: 25, label: "Starter pack" });
+check("credits added", afterBuy.credits >= 35);
+
+const pairRes = await req({ type: "mobile.pairingCode" });
+check("mobile pairing code generated", typeof pairRes.code === "string" && pairRes.code.length >= 6);
+
+const threadCreated = await req({ type: "thread.create", agentId: agent.id, text: "Quick thread check" });
+check("thread created", Boolean(threadCreated.conversation?.id));
+await req({ type: "conversation.markRead", id: conv.id });
+const snapRead = await req({ type: "snapshot" });
+check("conversation marked read", snapRead.conversations.find((c) => c.id === conv.id)?.unread === 0);
+
+const httpBase = url.replace(/^ws/, "http").replace(/\/ws$/, "");
+const uploadResp = await fetch(`${httpBase}/api/upload`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ name: "note.txt", mime: "text/plain", dataBase64: Buffer.from("hello library").toString("base64"), agentId: agent.id }),
+});
+const uploaded = await uploadResp.json();
+check("HTTP upload saved", uploadResp.ok && uploaded.url?.startsWith("/api/uploads/"), uploaded.url);
+const fileResp = await fetch(`${httpBase}/api/files?agentId=${encodeURIComponent(agent.id)}&path=${encodeURIComponent("uploads/note.txt")}`);
+check("HTTP workspace file served", fileResp.ok && (await fileResp.text()) === "hello library");
+
 // Virtual browser: every agent gets the built-in browser MCP server and skill.
 const browserMcp = snap8.mcpServers.find((m) => m.id === "mcp_browser");
 check("browser MCP registered", Boolean(browserMcp), browserMcp?.command);

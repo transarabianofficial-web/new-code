@@ -15,11 +15,15 @@ export function Button({ children, variant = "secondary", size = "md", className
   return <button className={cx(base, sizes[size], variants[variant], className)} {...props}>{children}</button>;
 }
 
-export function IconButton({ label, children, className, ...props }:
-  React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+export function IconButton({ label, active, children, className, ...props }:
+  React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string; active?: boolean }) {
   return (
     <button aria-label={label} title={label}
-      className={cx("h-8 w-8 inline-flex items-center justify-center rounded-lg text-ink-300 hover:text-ink-100 hover:bg-ink-800 transition-colors", className)}
+      className={cx(
+        "h-8 w-8 inline-flex items-center justify-center rounded-lg transition-colors",
+        active ? "bg-ink-800 text-ink-100" : "text-ink-300 hover:text-ink-100 hover:bg-ink-800",
+        className,
+      )}
       {...props}>{children}</button>
   );
 }

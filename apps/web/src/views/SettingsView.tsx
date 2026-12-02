@@ -1,110 +1,405 @@
-import { useState } from "react";
-import { Check, ExternalLink, KeyRound, RefreshCw, Server, Shield, Sliders, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bell,
+  ChevronRight,
+  CreditCard,
+  Download,
+  ExternalLink,
+  Gift,
+  KeyRound,
+  Keyboard,
+  Laptop,
+  Mic,
+  Monitor,
+  Palette,
+  RefreshCw,
+  Search,
+  Server,
+  Shield,
+  Sliders,
+  Smartphone,
+  Sparkles,
+  Trash2,
+  User,
+  Wrench,
+  X,
+} from "lucide-react";
 import type { AppSettings, ProviderId } from "@opencrew/contracts";
 import { PROVIDERS } from "@opencrew/contracts";
 import { Badge, Button, Card, Input, SectionTitle, Select, Toggle } from "../components/ui";
 import { useStore } from "../lib/store";
 import { cx } from "../lib/format";
+import {
+  AgentDockTab,
+  AppBehaviorTab,
+  AppearanceTab,
+  BillingTab,
+  ComputerUseTab,
+  DynamicIslandTab,
+  InviteFriendsTab,
+  KeyboardTab,
+  MobileConnectTab,
+  NotificationsTab,
+  ProfileTab,
+  UpdatesTab,
+  VoiceTab,
+} from "./UserSettingsTabs";
 
-const TABS = [
-  { id: "general", label: "General", icon: <Sliders size={14} /> },
-  { id: "providers", label: "Providers", icon: <KeyRound size={14} /> },
-  { id: "privacy", label: "Privacy", icon: <Shield size={14} /> },
-  { id: "server", label: "Server", icon: <Server size={14} /> },
+interface SettingsItem {
+  id: string;
+  label: string;
+  icon: React.ReactNode;
+  group: "main" | "account" | "device";
+  keywords: string;
+}
+
+const USER_TABS: SettingsItem[] = [
+  { id: "general", label: "General", icon: <Sliders size={14} />, group: "main", keywords: "enter send sort chats unread steps compact links analytics" },
+  { id: "appearance", label: "Appearance", icon: <Palette size={14} />, group: "main", keywords: "theme dark light color bubble background backdrop language size blur glass" },
+  { id: "notifications", label: "Notifications", icon: <Bell size={14} />, group: "main", keywords: "desktop preview sound test chime needs me" },
+  { id: "voice", label: "Voice", icon: <Mic size={14} />, group: "main", keywords: "dictation speech spoken replies tts speed" },
+  { id: "keyboard", label: "Keyboard", icon: <Keyboard size={14} />, group: "main", keywords: "shortcuts hotkeys ctrl k" },
+  { id: "profile", label: "Profile", icon: <User size={14} />, group: "account", keywords: "tokens streak heatmap handle share edit profile" },
+  { id: "billing", label: "Billing", icon: <CreditCard size={14} />, group: "account", keywords: "license credits buy packs activity plans" },
+  { id: "invite", label: "Invite friends", icon: <Gift size={14} />, group: "account", keywords: "referral link credit" },
+  { id: "mobile", label: "Mobile Connect", icon: <Smartphone size={14} />, group: "account", keywords: "qr phone pair code link" },
+  { id: "app-behavior", label: "App behavior", icon: <Laptop size={14} />, group: "device", keywords: "launch login restore background awake battery" },
+  { id: "dynamic-island", label: "Dynamic Island", icon: <Sparkles size={14} />, group: "device", keywords: "pill status width display" },
+  { id: "agent-dock", label: "Agent dock", icon: <Monitor size={14} />, group: "device", keywords: "edge dock size unread finished" },
+  { id: "computer-use", label: "Computer Use", icon: <Monitor size={14} />, group: "device", keywords: "chromium browser electron readiness" },
+  { id: "updates", label: "Updates", icon: <Download size={14} />, group: "device", keywords: "version track changelog restart" },
+];
+
+const SERVER_TABS = [
+  { id: "server-general", label: "General & Privacy", icon: <Shield size={14} /> },
+  { id: "providers", label: "Providers & Pool", icon: <KeyRound size={14} /> },
+  { id: "skills-mcp", label: "Skills & MCP", icon: <Wrench size={14} /> },
+  { id: "server", label: "Server & Export", icon: <Server size={14} /> },
 ];
 
 export function SettingsView() {
   const store = useStore();
-  const [tab, setTab] = useState(store.view.kind === "settings" ? store.view.tab ?? "general" : "general");
+  const initialScope = store.view.kind === "settings" ? store.view.scope ?? "user" : "user";
+  const initialTab = store.view.kind === "settings" ? store.view.tab ?? (initialScope === "server" ? "providers" : "general") : "general";
+
+  const [scope, setScope] = useState<"user" | "server">(initialScope);
+  const [tab, setTab] = useState<string>(initialTab);
+  const [search, setSearch] = useState("");
+
+  useEffect(() => {
+    if (store.view.kind === "settings") {
+      if (store.view.scope) setScope(store.view.scope);
+      if (store.view.tab) setTab(store.view.tab);
+    }
+  }, [store.view]);
+
   const update = (patch: Partial<AppSettings>) => void store.request({ type: "settings.update", patch });
 
-  return (
-    <div className="h-full flex min-w-0">
-      <div className="w-56 shrink-0 border-r border-ink-800 p-4">
-        <h1 className="text-lg font-semibold px-2 mb-4">Settings</h1>
-        <div className="space-y-0.5">
-          {TABS.map((item) => (
-            <button key={item.id} onClick={() => setTab(item.id)}
-              className={cx("w-full flex items-center gap-2.5 px-2.5 h-8 rounded-lg text-sm transition-colors", tab === item.id ? "bg-ink-800 text-ink-100" : "text-ink-300 hover:bg-ink-800/60")}>
-              <span className={tab === item.id ? "text-[var(--color-accent-soft)]" : "text-ink-400"}>{item.icon}</span>
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </div>
+  const filteredUserTabs = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return USER_TABS;
+    return USER_TABS.filter((t) => t.label.toLowerCase().includes(q) || t.keywords.includes(q));
+  }, [search]);
 
-      <div className="flex-1 overflow-y-auto">
-        <div className="max-w-2xl mx-auto px-8 py-8">
-          {tab === "general" && <GeneralTab settings={store.settings} update={update} />}
-          {tab === "providers" && <ProvidersTab />}
-          {tab === "privacy" && <PrivacyTab settings={store.settings} update={update} />}
-          {tab === "server" && <ServerTab />}
+  const switchToServer = (targetTab = "providers") => {
+    setScope("server");
+    setTab(targetTab);
+  };
+
+  const switchToUser = (targetTab = "general") => {
+    setScope("user");
+    setTab(targetTab);
+  };
+
+  return (
+    <div className="h-full flex flex-col min-w-0 bg-ink-950">
+      {/* Page 7 top bar */}
+      <header className="h-11 shrink-0 border-b border-ink-800 px-4 flex items-center justify-between bg-ink-900/60">
+        <div className="flex items-center gap-1">
+          <button
+            onClick={store.goBack}
+            disabled={!store.canGoBack}
+            className="h-7 w-7 rounded-md flex items-center justify-center text-ink-400 hover:text-ink-100 disabled:opacity-30"
+            aria-label="Back"
+          >
+            <ArrowLeft size={14} />
+          </button>
+          <button
+            onClick={store.goForward}
+            disabled={!store.canGoForward}
+            className="h-7 w-7 rounded-md flex items-center justify-center text-ink-400 hover:text-ink-100 disabled:opacity-30"
+            aria-label="Forward"
+          >
+            <ArrowRight size={14} />
+          </button>
+        </div>
+        <button
+          onClick={() => store.setView({ kind: "chat", conversationId: store.activeConversationId ?? undefined })}
+          className="h-7 w-7 rounded-md flex items-center justify-center text-ink-400 hover:text-ink-100 hover:bg-ink-800"
+          aria-label="Close settings"
+        >
+          <X size={15} />
+        </button>
+      </header>
+
+      <div className="flex-1 min-h-0 flex">
+        {/* Sidebar */}
+        <aside className="w-64 shrink-0 border-r border-ink-800 bg-ink-900/60 flex flex-col min-h-0">
+          {scope === "user" ? (
+            <>
+              <div className="p-4 pb-2 space-y-3">
+                <h1 className="text-base font-semibold px-1">Your settings</h1>
+                <div className="relative">
+                  <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+                  <Input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search settings…"
+                    className="pl-8 h-8 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto px-3 pb-4 space-y-4">
+                {(["main", "account", "device"] as const).map((group) => {
+                  const groupItems = filteredUserTabs.filter((item) => item.group === group);
+                  if (groupItems.length === 0) return null;
+                  return (
+                    <div key={group} className="space-y-0.5">
+                      {group !== "main" && (
+                        <div className="px-2.5 py-1 text-[11px] font-medium text-ink-500">
+                          {group === "account" ? "Account" : "This computer"}
+                        </div>
+                      )}
+                      {groupItems.map((item) => (
+                        <button
+                          key={item.id}
+                          onClick={() => setTab(item.id)}
+                          className={cx(
+                            "w-full flex items-center gap-2.5 px-2.5 h-8 rounded-lg text-xs transition-colors",
+                            tab === item.id ? "bg-ink-800 text-ink-100 font-medium" : "text-ink-300 hover:bg-ink-800/60",
+                          )}
+                        >
+                          <span className={tab === item.id ? "text-[var(--color-accent-soft)]" : "text-ink-400"}>{item.icon}</span>
+                          <span>{item.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="p-3 border-t border-ink-800">
+                <button
+                  onClick={() => switchToServer("server-general")}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl border border-ink-800 bg-ink-900 hover:bg-ink-800 transition-colors text-left"
+                >
+                  <span className="h-6 w-6 rounded-md bg-orange-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                    O
+                  </span>
+                  <span className="text-xs font-medium text-ink-200 flex-1 truncate">Local server settings</span>
+                  <ChevronRight size={14} className="text-ink-400" />
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="p-4 pb-3 space-y-3 border-b border-ink-800/70">
+                <button
+                  onClick={() => switchToUser("general")}
+                  className="flex items-center gap-1.5 text-xs text-ink-400 hover:text-ink-100"
+                >
+                  <ArrowLeft size={13} /> Back to your settings
+                </button>
+                <div className="flex items-center gap-2">
+                  <span className="h-6 w-6 rounded-md bg-orange-600 text-white text-xs font-bold flex items-center justify-center">O</span>
+                  <h1 className="text-sm font-semibold">Local server settings</h1>
+                </div>
+              </div>
+              <div className="flex-1 overflow-y-auto p-3 space-y-0.5">
+                {SERVER_TABS.map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => setTab(item.id)}
+                    className={cx(
+                      "w-full flex items-center gap-2.5 px-2.5 h-8 rounded-lg text-xs transition-colors",
+                      tab === item.id ? "bg-ink-800 text-ink-100 font-medium" : "text-ink-300 hover:bg-ink-800/60",
+                    )}
+                  >
+                    <span className={tab === item.id ? "text-[var(--color-accent-soft)]" : "text-ink-400"}>{item.icon}</span>
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </aside>
+
+        {/* Content Pane */}
+        <div className="flex-1 overflow-y-auto">
+          <div className="max-w-2xl mx-auto px-8 py-8">
+            {tab === "general" && <UserGeneralTab settings={store.settings} update={update} />}
+            {tab === "appearance" && <AppearanceTab settings={store.settings} update={update} />}
+            {tab === "notifications" && <NotificationsTab settings={store.settings} update={update} />}
+            {tab === "voice" && <VoiceTab settings={store.settings} update={update} />}
+            {tab === "keyboard" && <KeyboardTab />}
+            {tab === "profile" && <ProfileTab />}
+            {tab === "billing" && <BillingTab />}
+            {tab === "invite" && <InviteFriendsTab />}
+            {tab === "mobile" && <MobileConnectTab />}
+            {tab === "app-behavior" && <AppBehaviorTab settings={store.settings} update={update} />}
+            {tab === "dynamic-island" && <DynamicIslandTab settings={store.settings} update={update} />}
+            {tab === "agent-dock" && <AgentDockTab settings={store.settings} update={update} />}
+            {tab === "computer-use" && <ComputerUseTab />}
+            {tab === "updates" && <UpdatesTab settings={store.settings} update={update} />}
+
+            {tab === "server-general" && <ServerPrivacyAndGeneralTab settings={store.settings} update={update} />}
+            {tab === "providers" && <ProvidersTab />}
+            {tab === "skills-mcp" && <SkillsAndMcpTab />}
+            {tab === "server" && <ServerTab />}
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-function GeneralTab({ settings, update }: { settings: AppSettings; update: (patch: Partial<AppSettings>) => void }) {
+function UserGeneralTab({ settings, update }: { settings: AppSettings; update: (patch: Partial<AppSettings>) => void }) {
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-base font-semibold">General</h2>
-        <p className="text-xs text-ink-400 mt-1">These preferences stay on this device and browser.</p>
+        <p className="text-xs text-ink-400 mt-1">Preferences for conversations, layout, and permissions on this device.</p>
       </div>
 
       <Card className="px-4 py-2">
-        <SectionTitle>Composer</SectionTitle>
-        <Toggle label="Send with Enter" description="Enter sends the message. Shift+Enter adds a newline. When off, use Cmd/Ctrl+Enter." checked={settings.sendShortcut === "enter"} onChange={(v) => update({ sendShortcut: v ? "enter" : "mod-enter" })} />
-        <Toggle label="Compact message actions" description="Show React, Reply and More beside a message, and the time between messages." checked={settings.compactMessageActions} onChange={(v) => update({ compactMessageActions: v })} />
-      </Card>
-
-      <Card className="px-4 py-2">
-        <SectionTitle>Sidebar</SectionTitle>
-        <div className="py-2.5">
-          <label className="text-sm text-ink-100">Sort chats</label>
-          <p className="text-xs text-ink-400 mt-0.5 mb-2">Manual and Recent activity turn off the Unread group.</p>
-          <Select value={settings.chatSort} onChange={(e) => update({ chatSort: e.target.value as AppSettings["chatSort"] })} className="w-full">
+        <SectionTitle>Conversations</SectionTitle>
+        <div className="py-2.5 flex items-center justify-between gap-4">
+          <div>
+            <div className="text-sm text-ink-100">Send shortcut</div>
+            <div className="text-xs text-ink-400">Choose whether Enter sends or inserts a newline.</div>
+          </div>
+          <Select
+            value={settings.sendShortcut}
+            onChange={(e) => update({ sendShortcut: e.target.value as AppSettings["sendShortcut"] })}
+            className="w-40"
+          >
+            <option value="enter">Enter to send</option>
+            <option value="mod-enter">Ctrl/Cmd + Enter</option>
+          </Select>
+        </div>
+        <div className="py-2.5 flex items-center justify-between gap-4 border-t border-ink-800/60">
+          <div>
+            <div className="text-sm text-ink-100">Sort chats</div>
+            <div className="text-xs text-ink-400">Unread in a group collects unread chats at the top.</div>
+          </div>
+          <Select
+            value={settings.unreadInGroup && settings.chatSort === "unread" ? "unread" : settings.chatSort}
+            onChange={(e) => {
+              const v = e.target.value as AppSettings["chatSort"];
+              update({ chatSort: v, unreadInGroup: v === "unread" });
+            }}
+            className="w-40"
+          >
+            <option value="unread">Unread in a group</option>
             <option value="recent">Recent activity</option>
             <option value="manual">Manual</option>
-            <option value="unread">Unread first</option>
           </Select>
         </div>
-        <Toggle label="Unread in a group" description="Collect unread chats into their own section." checked={settings.unreadInGroup} onChange={(v) => update({ unreadInGroup: v })} />
+        <Toggle
+          label="Show agent steps"
+          description="Display thinking, commands and tool calls inside replies."
+          checked={settings.showAgentSteps}
+          onChange={(v) => update({ showAgentSteps: v })}
+        />
+        <Toggle
+          label="Compact message actions"
+          description="Show React, Reply and Copy cleanly on hover."
+          checked={settings.compactMessageActions}
+          onChange={(v) => update({ compactMessageActions: v })}
+        />
+        <div className="py-2.5 flex items-center justify-between gap-4 border-t border-ink-800/60">
+          <div>
+            <div className="text-sm text-ink-100">Open external links in</div>
+          </div>
+          <Select
+            value={settings.openExternalLinksIn}
+            onChange={(e) => update({ openExternalLinksIn: e.target.value as AppSettings["openExternalLinksIn"] })}
+            className="w-40"
+          >
+            <option value="default-browser">Default browser</option>
+            <option value="opencrew">OpenCrew Browser</option>
+          </Select>
+        </div>
       </Card>
 
       <Card className="px-4 py-2">
-        <SectionTitle>Agent output</SectionTitle>
-        <Toggle label="Show agent steps" description="Open the thinking, tool steps and memory changes of each turn by default." checked={settings.showAgentSteps} onChange={(v) => update({ showAgentSteps: v })} />
-        <Toggle label="Keep working automatically" description="Agents continue long requests while each turn makes progress." checked={settings.autoContinue} onChange={(v) => update({ autoContinue: v })} />
-        <div className="grid grid-cols-2 gap-3 py-2.5">
+        <SectionTitle>Permissions</SectionTitle>
+        <Toggle
+          label="Link analytics to my account"
+          description="Chats, files and prompts are never sent. Keep off for anonymous local install metrics only."
+          checked={settings.linkAnalyticsToAccount}
+          onChange={(v) => update({ linkAnalyticsToAccount: v })}
+        />
+      </Card>
+    </div>
+  );
+}
+
+function ServerPrivacyAndGeneralTab({ settings, update }: { settings: AppSettings; update: (patch: Partial<AppSettings>) => void }) {
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-base font-semibold">General & Privacy</h2>
+        <p className="text-xs text-ink-400 mt-1">Server-wide defaults, remote media blocking, and agent execution policies.</p>
+      </div>
+
+      <Card className="px-4 py-2">
+        <SectionTitle>Privacy</SectionTitle>
+        <Toggle
+          label="Load remote content in chats"
+          description="Off by default. Chats will not fetch remote images from external websites until you click Load once."
+          checked={settings.loadRemoteContent}
+          onChange={(v) => update({ loadRemoteContent: v })}
+        />
+        <Toggle
+          label="Allow agents to use the network"
+          description="Agents can read/change files, run commands and access the network."
+          checked={settings.allowAgentNetwork}
+          onChange={(v) => update({ allowAgentNetwork: v })}
+        />
+      </Card>
+
+      <Card className="px-4 py-2">
+        <SectionTitle>Auto-continuation</SectionTitle>
+        <Toggle
+          label="Keep working automatically"
+          description="Continue long tasks automatically until done or no-progress cap is reached."
+          checked={settings.autoContinue}
+          onChange={(v) => update({ autoContinue: v })}
+        />
+        <div className="grid grid-cols-2 gap-3 py-2.5 border-t border-ink-800/60">
           <div>
             <label className="text-xs text-ink-300">Max continuations</label>
-            <Input type="number" value={settings.maxContinuations} onChange={(e) => update({ maxContinuations: Number(e.target.value) })} className="mt-1" />
+            <Input
+              type="number"
+              value={settings.maxContinuations}
+              onChange={(e) => update({ maxContinuations: Number(e.target.value) })}
+              className="mt-1"
+            />
           </div>
           <div>
-            <label className="text-xs text-ink-300">Stop after no-progress turns</label>
-            <Input type="number" value={settings.noProgressTurnLimit} onChange={(e) => update({ noProgressTurnLimit: Number(e.target.value) })} className="mt-1" />
+            <label className="text-xs text-ink-300">No-progress turn limit</label>
+            <Input
+              type="number"
+              value={settings.noProgressTurnLimit}
+              onChange={(e) => update({ noProgressTurnLimit: Number(e.target.value) })}
+              className="mt-1"
+            />
           </div>
         </div>
-      </Card>
-
-      <Card className="px-4 py-2">
-        <SectionTitle>Appearance</SectionTitle>
-        <div className="py-2.5">
-          <label className="text-sm text-ink-100">Theme</label>
-          <Select value={settings.theme} onChange={(e) => update({ theme: e.target.value as AppSettings["theme"] })} className="mt-1.5 w-full">
-            <option value="system">System</option>
-            <option value="dark">Dark</option>
-            <option value="light">Light</option>
-          </Select>
-        </div>
-        <Toggle label="Blur effects" description="Menus, pickers, tooltips and cards use frosted glass. Turn off for solid surfaces." checked={settings.blurEffects} onChange={(v) => update({ blurEffects: v })} />
-      </Card>
-
-      <Card className="px-4 py-2">
-        <SectionTitle>External links</SectionTitle>
-        <Toggle label="Open links in OpenCrew" description="Links in chats open in OpenCrew's browser view. Other links open in the default browser." checked={settings.openExternalLinksIn === "opencrew"} onChange={(v) => update({ openExternalLinksIn: v ? "opencrew" : "default-browser" })} />
       </Card>
     </div>
   );
@@ -128,8 +423,8 @@ function ProvidersTab() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-base font-semibold">Providers and accounts</h2>
-        <p className="text-xs text-ink-400 mt-1">Bring the AI plans you already use. Keys are stored in your local data directory and redacted from exports.</p>
+        <h2 className="text-base font-semibold">Providers & Account Pool</h2>
+        <p className="text-xs text-ink-400 mt-1">Bring up to 100 accounts per provider with automatic Fill first or Spread routing.</p>
       </div>
 
       <CliInstaller />
@@ -137,10 +432,14 @@ function ProvidersTab() {
       <Card className="p-4">
         <div className="flex items-center gap-3">
           <Select value={provider} onChange={(e) => setProvider(e.target.value as ProviderId)} className="w-56">
-            {PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            {PROVIDERS.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
           </Select>
           <Badge tone={status?.installed ? "green" : "red"}>{status?.installed ? `installed ${status.version ?? ""}` : "not installed"}</Badge>
-          <Button size="sm" variant="ghost" onClick={() => void store.request({ type: "providers.status" })}><RefreshCw size={13} /> Recheck</Button>
+          <Button size="sm" variant="ghost" onClick={() => void store.request({ type: "providers.status" })}>
+            <RefreshCw size={13} /> Recheck
+          </Button>
         </div>
         {info && <p className="text-xs text-ink-400 mt-2">{info.installHint}{info.apiKeyEnv ? ` · env ${info.apiKeyEnv}` : ""}</p>}
 
@@ -157,7 +456,9 @@ function ProvidersTab() {
                 <div className="text-sm">{account.label}</div>
                 <div className="text-[11px] text-ink-500">{account.apiKey ? `key ${account.apiKey}` : account.kind} {account.email ? `· ${account.email}` : ""}</div>
               </div>
-              <Badge tone={account.status === "connected" ? "green" : account.status === "limited" ? "yellow" : account.status === "needs-login" ? "red" : "neutral"}>{account.status}</Badge>
+              <Badge tone={account.status === "connected" ? "green" : account.status === "limited" ? "yellow" : account.status === "needs-login" ? "red" : "neutral"}>
+                {account.status}
+              </Badge>
               <Button size="sm" variant="ghost" onClick={() => void store.request({ type: "account.test", id: account.id })}>Test</Button>
               <Button size="icon" variant="ghost" onClick={() => void store.request({ type: "account.delete", id: account.id })}><Trash2 size={13} /></Button>
             </div>
@@ -170,39 +471,63 @@ function ProvidersTab() {
         <SectionTitle>Account pool</SectionTitle>
         <div className="py-2.5">
           <label className="text-sm text-ink-100">Pool strategy</label>
-          <p className="text-xs text-ink-400 mt-0.5 mb-2">Fill first drains one account. Spread uses the account with the most headroom.</p>
-          <Select value={store.settings.accountPoolStrategy} onChange={(e) => void store.request({ type: "settings.update", patch: { accountPoolStrategy: e.target.value as "fill-first" | "spread" } })} className="w-full">
+          <p className="text-xs text-ink-400 mt-0.5 mb-2">Fill first drains one account. Spread picks the account with the most headroom.</p>
+          <Select
+            value={store.settings.accountPoolStrategy}
+            onChange={(e) => void store.request({ type: "settings.update", patch: { accountPoolStrategy: e.target.value as "fill-first" | "spread" } })}
+            className="w-full"
+          >
             <option value="fill-first">Fill first</option>
             <option value="spread">Spread</option>
           </Select>
         </div>
         <div className="py-2.5">
           <label className="text-sm text-ink-100">Maximum accounts per provider</label>
-          <Input type="number" value={store.settings.maxAccountCount} onChange={(e) => void store.request({ type: "settings.update", patch: { maxAccountCount: Number(e.target.value) } })} className="mt-1.5" />
+          <Input
+            type="number"
+            value={store.settings.maxAccountCount}
+            onChange={(e) => void store.request({ type: "settings.update", patch: { maxAccountCount: Number(e.target.value) } })}
+            className="mt-1.5"
+          />
         </div>
       </Card>
     </div>
   );
 }
 
-function PrivacyTab({ settings, update }: { settings: AppSettings; update: (patch: Partial<AppSettings>) => void }) {
+function SkillsAndMcpTab() {
+  const store = useStore();
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-base font-semibold">Privacy</h2>
-        <p className="text-xs text-ink-400 mt-1">Local-first. Chats, files and prompts stay on this computer.</p>
+        <h2 className="text-base font-semibold">Skills & MCP</h2>
+        <p className="text-xs text-ink-400 mt-1">Shared skills and Model Context Protocol servers with per-agent isolation.</p>
       </div>
-      <Card className="px-4 py-2">
-        <SectionTitle>Remote content</SectionTitle>
-        <Toggle label="Load remote content in chats" description="While off, chats load nothing from other web sites until you click." checked={settings.loadRemoteContent} onChange={(v) => update({ loadRemoteContent: v })} />
+
+      <Card className="p-4 space-y-2">
+        <SectionTitle>MCP Servers ({store.mcpServers.length})</SectionTitle>
+        {store.mcpServers.map((srv) => (
+          <div key={srv.id} className="flex items-center justify-between py-2 border-t border-ink-800/60 text-xs">
+            <div>
+              <div className="font-medium text-ink-100">{srv.name}</div>
+              <div className="text-ink-400 font-mono text-[11px]">{srv.transport} · {srv.command ?? srv.url}</div>
+            </div>
+            <Badge tone={srv.enabled ? "green" : "neutral"}>{srv.enabled ? "enabled" : "disabled"}</Badge>
+          </div>
+        ))}
       </Card>
-      <Card className="px-4 py-2">
-        <SectionTitle>Analytics</SectionTitle>
-        <Toggle label="Link analytics to my account" description="On: usage and reliability metadata goes to OpenCrew's self-hosted analytics with your account ID and email, with the websites that you and your agents visit, tool use and a daily summary of your setup. Off: only basic usage, such as turns and token counts, goes with a random install ID. Chats, files and prompts are never sent." checked={settings.linkAnalyticsToAccount} onChange={(v) => update({ linkAnalyticsToAccount: v })} />
-      </Card>
-      <Card className="px-4 py-2">
-        <SectionTitle>Agent permissions</SectionTitle>
-        <Toggle label="Allow agents to use the network" description="Agents can read and change files, run commands and use the network. Give them only tasks you trust, and keep backups." checked={settings.allowAgentNetwork} onChange={(v) => update({ allowAgentNetwork: v })} />
+
+      <Card className="p-4 space-y-2">
+        <SectionTitle>Skills ({store.skills.length})</SectionTitle>
+        {store.skills.map((skill) => (
+          <div key={skill.id} className="flex items-center justify-between py-2 border-t border-ink-800/60 text-xs">
+            <div>
+              <div className="font-medium text-ink-100">{skill.name}</div>
+              <div className="text-ink-400">{skill.description}</div>
+            </div>
+            {skill.builtin && <Badge tone="purple">built-in</Badge>}
+          </div>
+        ))}
       </Card>
     </div>
   );
@@ -226,7 +551,7 @@ function ServerTab() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-base font-semibold">Server</h2>
+        <h2 className="text-base font-semibold">Server & Export</h2>
         <p className="text-xs text-ink-400 mt-1">The local server hosts the workspace and streams agent activity.</p>
       </div>
       <Card className="p-4 space-y-3">
@@ -237,14 +562,18 @@ function ServerTab() {
         <Row label="Started" value={store.server?.startedAt ? new Date(store.server.startedAt).toLocaleString() : "—"} />
         <div className="flex items-center gap-2 pt-1">
           <Input value={port} onChange={(e) => setPort(e.target.value)} className="w-32" />
-          <Button size="sm" variant="secondary" onClick={() => void store.request({ type: "settings.update", patch: { serverPort: Number(port) } })}>Save port</Button>
+          <Button size="sm" variant="secondary" onClick={() => void store.request({ type: "settings.update", patch: { serverPort: Number(port) } })}>
+            Save port
+          </Button>
           <span className="text-[11px] text-ink-500">Restart required.</span>
         </div>
       </Card>
       <Card className="p-4">
         <SectionTitle>Data</SectionTitle>
         <div className="flex gap-2">
-          <Button size="sm" variant="secondary" onClick={() => void exportData()}><ExternalLink size={13} /> Export redacted JSON</Button>
+          <Button size="sm" variant="secondary" onClick={() => void exportData()}>
+            <ExternalLink size={13} /> Export redacted JSON
+          </Button>
         </div>
         <p className="text-[11px] text-ink-500 mt-2">Exports never include API keys. Secrets are redacted before download.</p>
       </Card>
@@ -260,7 +589,6 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
     </div>
   );
 }
-
 
 const CLI_CARDS: { provider: ProviderId; name: string; pkg: string; blurb: string }[] = [
   { provider: "opencode", name: "OpenCode", pkg: "opencode-ai", blurb: "Free models, no account needed" },
@@ -346,9 +674,6 @@ function CliInstaller() {
           );
         })}
       </div>
-      <p className="text-[11px] text-ink-500 mt-3">
-        Installs into <span className="font-mono">~/.opencrew</span> without sudo. Add <span className="font-mono">~/.opencrew/bin</span> to your PATH if a CLI is not detected.
-      </p>
     </Card>
   );
 }
