@@ -37,6 +37,7 @@ import { LibraryView } from "./views/LibraryView";
 import { NewAgentModal } from "./views/NewAgentModal";
 import { ReaView } from "./views/ReaView";
 import { SettingsView } from "./views/SettingsView";
+import { SkillsView } from "./views/SkillsView";
 import { TasksView } from "./views/TasksView";
 import { ThreadsView } from "./views/ThreadsView";
 import { UsageView } from "./views/UsageView";
@@ -53,6 +54,7 @@ interface RailItemDef {
 const PINNABLE_ITEMS: RailItemDef[] = [
   { id: "workflows", label: "Workflows", icon3d: "workflows", isActive: (k, t) => k === "workflows" && t !== "schedule", go: (s) => s.setView({ kind: "workflows", tab: "canvas" }) },
   { id: "threads", label: "Threads", icon3d: "threads", isActive: (k) => k === "threads", go: (s) => s.setView({ kind: "threads" }) },
+  { id: "skills", label: "Skill Factory", icon3d: "skills", isActive: (k) => k === "skills", go: (s) => s.setView({ kind: "skills" }) },
   { id: "composio", label: "Composio Apps", icon3d: "composio", isActive: (k) => k === "composio", go: (s) => s.setView({ kind: "composio" }) },
   { id: "schedule", label: "Schedule", icon3d: "schedule", isActive: (k, t) => k === "workflows" && t === "schedule", go: (s) => s.setView({ kind: "workflows", tab: "schedule" }) },
   { id: "usage", label: "Usage", icon3d: "usage", isActive: (k) => k === "usage", go: (s) => s.setView({ kind: "usage" }) },
@@ -697,6 +699,7 @@ function Shell() {
                 {store.view.kind === "chat" && <ChatView searchTrigger={chatSearchTrigger} />}
                 {store.view.kind === "workflows" && <WorkflowsView />}
                 {store.view.kind === "threads" && <ThreadsView />}
+                {store.view.kind === "skills" && <SkillsView />}
                 {store.view.kind === "composio" && <ComposioView />}
                 {store.view.kind === "usage" && <UsageView />}
                 {store.view.kind === "library" && <LibraryView />}
@@ -795,7 +798,7 @@ function ConversationRow({ conversation, active, onClick }: { conversation: Conv
         </div>
         <div className="flex items-center gap-1.5 mt-0.5">
           <span className="text-[11px] text-ink-400 truncate">
-            {conversation.lastMessagePreview ?? (agent ? `${agent.provider}/${agent.model}` : "No messages yet")}
+            {conversation.lastMessagePreview ?? (agent ? `${agent.role} · ${agent.skills.length} skills` : "No messages yet")}
           </span>
           {conversation.unread > 0 && (
             <span className="ml-auto h-4 min-w-4 px-1 rounded-full btn-primary-sheen text-white text-[10px] flex items-center justify-center shrink-0">

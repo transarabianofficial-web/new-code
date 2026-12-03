@@ -88,7 +88,8 @@ export type ClientRequest =
   | { type: "workspace.files"; agentId: string; path?: string }
   | { type: "workspace.read"; agentId: string; path: string }
   | { type: "skill.upsert"; skill: Partial<Skill> & { name: string } }
-  | { type: "skill.generate"; goal: string; agentId?: string; targetApps?: string[] }
+  | { type: "skill.generate"; goal: string; agentId?: string; agentIds?: string[]; assignToAll?: boolean; targetApps?: string[] }
+  | { type: "skill.assign"; skillId: string; agentIds: string[] }
   | { type: "skill.delete"; id: string }
   | { type: "mcp.upsert"; server: Partial<McpServer> & { name: string } }
   | { type: "mcp.delete"; id: string }

@@ -18,9 +18,9 @@ import {
   Zap,
 } from "lucide-react";
 import type { Agent, ProviderId, Skill } from "@opencrew/contracts";
-import { PROVIDERS, defaultModelForProvider, modelsForProvider } from "@opencrew/contracts";
+import { PROVIDERS, defaultModelForProvider, defaultSpecializedTasksForRole, modelsForProvider } from "@opencrew/contracts";
 import { AgentStage3D, Avatar, AvatarPicker, Badge, Button, Card, EmptyState, Input, Modal, Select, StatusDot, Textarea, Toggle } from "../components/ui";
-import { Section3DIcon, SubSectionIcon } from "../components/Bevel3DIcons";
+import { Section3DIcon, SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
 import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
 import { useGsapStagger } from "../components/MotionStudio";
 import { useAgentTasks, useStore } from "../lib/store";
@@ -47,31 +47,60 @@ export function AgentsView({ onNew }: { onNew: () => void }) {
           </div>
           <Button size="sm" variant="primary" onClick={onNew}><Plus size={14} /> New</Button>
         </div>
-        <div ref={listRef} className="px-3 pb-4 space-y-1">
-          {store.agents.map((agent) => (
-            <button
-              key={agent.id}
-              data-gsap-card="1"
-              data-agent-track="1"
-              onClick={() => setSelectedId(agent.id)}
-              className={cx(
-                "w-full flex items-center gap-3 p-2.5 rounded-2xl text-left transition-all border",
-                selected?.id === agent.id
-                  ? "bevel-card border-[var(--color-accent)]/45"
-                  : "border-transparent hover:bg-[var(--chip-bg)]",
-              )}
-            >
-              <Avatar value={agent.avatar} size={52} color={agent.color} status={agent.status} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-semibold tracking-wide truncate">{agent.name}</span>
-                  <StatusDot status={agent.status} />
+        <div ref={listRef} className="px-3 pb-4 space-y-1.5">
+          {store.agents.map((agent) => {
+            const activeSkills = agent.skills
+              .map((sid) => store.skills.find((s) => s.id === sid))
+              .filter((s): s is Skill => Boolean(s));
+            const specTasks =
+              agent.specializedTasks && agent.specializedTasks.length > 0
+                ? agent.specializedTasks
+                : defaultSpecializedTasksForRole(agent.role, agent.skills);
+            return (
+              <button
+                key={agent.id}
+                data-gsap-card="1"
+                data-agent-track="1"
+                onClick={() => setSelectedId(agent.id)}
+                className={cx(
+                  "w-full flex items-start gap-3 p-3 rounded-2xl text-left transition-all border",
+                  selected?.id === agent.id
+                    ? "bevel-card border-[var(--color-accent)]/45"
+                    : "border-transparent hover:bg-[var(--chip-bg)]",
+                )}
+              >
+                <Avatar value={agent.avatar} size={50} color={agent.color} status={agent.status} />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-sm font-semibold tracking-wide truncate">{agent.name}</span>
+                    <StatusDot status={agent.status} />
+                    {agent.providerMode !== "pinned" && (
+                      <span className="ml-auto text-[9.5px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 shrink-0">
+                        Any LLM
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs font-medium text-ink-200 truncate">{agent.role}</div>
+                  <div className="flex flex-wrap gap-1">
+                    {activeSkills.slice(0, 2).map((sk) => (
+                      <span
+                        key={sk.id}
+                        className="text-[10px] px-1.5 py-0.5 rounded-md bg-ink-900/80 border border-[var(--line-subtle)] text-ink-300 truncate max-w-[110px]"
+                      >
+                        {sk.name}
+                      </span>
+                    ))}
+                    {activeSkills.length > 2 && (
+                      <span className="text-[10px] text-ink-400 px-1">+{activeSkills.length - 2} skills</span>
+                    )}
+                  </div>
+                  <div className="text-[10.5px] text-ink-500 truncate">
+                    {specTasks.length} specialized tasks · runs on {agent.provider}/{agent.model.split("/").pop()}
+                  </div>
                 </div>
-                <div className="text-xs text-ink-400 truncate">{agent.role}</div>
-                <div className="text-[11px] text-ink-500 truncate">{agent.provider}/{agent.model}</div>
-              </div>
-            </button>
-          ))}
+              </button>
+            );
+          })}
           {store.agents.length === 0 && (
             <EmptyState
               icon={<AgentStage3D value="/avatars/atlas.png" size={120} />}
@@ -119,8 +148,25 @@ function AgentDetail({ agent }: { agent: Agent }) {
   // Persistent Memory state
   const [memoryTopic, setMemoryTopic] = useState("");
   const [memorySummary, setMemorySummary] = useState("");
+  const [newTaskInput, setNewTaskInput] = useState("");
 
   const dirty = instructions !== agent.instructions || role !== agent.role;
+
+  const specializedTasks = useMemo(
+    () =>
+      agent.specializedTasks && agent.specializedTasks.length > 0
+        ? agent.specializedTasks
+        : defaultSpecializedTasksForRole(agent.role, agent.skills),
+    [agent.specializedTasks, agent.role, agent.skills],
+  );
+
+  const includedSkills = useMemo(
+    () =>
+      agent.skills
+        .map((sid) => store.skills.find((s) => s.id === sid))
+        .filter((s): s is Skill => Boolean(s)),
+    [agent.skills, store.skills],
+  );
 
   useEffect(() => {
     setNameInput(agent.name);
@@ -246,9 +292,39 @@ function AgentDetail({ agent }: { agent: Agent }) {
     store.pushToast("success", `Saved persistent memory for ${agent.name}`);
   };
 
+  const addSpecializedTask = async () => {
+    const clean = newTaskInput.trim();
+    if (!clean) return;
+    const next = Array.from(new Set([...specializedTasks, clean]));
+    await store.request({ type: "agent.update", id: agent.id, patch: { specializedTasks: next } });
+    setNewTaskInput("");
+    store.pushToast("success", `Added specialized task "${clean}"`);
+  };
+
+  const removeSpecializedTask = async (taskName: string) => {
+    const next = specializedTasks.filter((t) => t !== taskName);
+    await store.request({ type: "agent.update", id: agent.id, patch: { specializedTasks: next } });
+  };
+
+  const launchSpecializedTask = async (taskName: string) => {
+    const conv = store.conversations.find((c) => c.kind === "dm" && c.agentIds[0] === agent.id);
+    if (!conv) return;
+    await store.request({
+      type: "task.create",
+      agentId: agent.id,
+      conversationId: conv.id,
+      title: taskName,
+      prompt: `Execute your specialized task "${taskName}" for this workspace. Use your active skills (${includedSkills.map((s) => s.name).join(", ") || "all configured skills"}) and report verifiable outputs.`,
+    });
+    store.setActiveConversationId(conv.id);
+    store.setView({ kind: "chat", conversationId: conv.id });
+    store.pushToast("success", `Launched "${taskName}" with ${agent.name}`);
+  };
+
   const browserAttached = agent.mcpServers.includes("mcp_browser");
   const higgsfieldAttached = agent.mcpServers.includes("mcp_higgsfield");
   const connectedApps = store.composio.toolkits.filter((t) => t.connected && t.enabled);
+  const universalMode = agent.providerMode !== "pinned";
 
   return (
     <div className="max-w-3xl mx-auto p-8 space-y-6">
@@ -289,10 +365,14 @@ function AgentDetail({ agent }: { agent: Agent }) {
             <StatusDot status={agent.status} />
             <span className="text-xs text-ink-400">{agent.status}</span>
           </div>
-          <p className="text-sm text-ink-400 mt-0.5">{agent.role}</p>
+          <p className="text-sm font-medium text-ink-200 mt-0.5">{agent.role}</p>
           <div className="flex flex-wrap gap-1.5 mt-2">
-            <Badge tone="purple">{agent.provider}</Badge>
-            <Badge>{agent.model}</Badge>
+            <Badge tone={universalMode ? "green" : "neutral"}>
+              {universalMode ? "Universal · Any Provider" : `Pinned · ${agent.provider}`}
+            </Badge>
+            <Badge tone="purple">{agent.provider} / {agent.model}</Badge>
+            <Badge tone="blue">{includedSkills.length} skills</Badge>
+            <Badge>{specializedTasks.length} specialized tasks</Badge>
             {browserAttached && <Badge tone="green"><Globe size={10} /> Virtual Browser</Badge>}
             {higgsfieldAttached && <Badge tone="yellow"><Sparkles size={10} /> Higgsfield MCP</Badge>}
             {connectedApps.length > 0 && <Badge tone="blue"><Plug size={10} /> {connectedApps.length} Composio</Badge>}
@@ -361,8 +441,148 @@ function AgentDetail({ agent }: { agent: Agent }) {
         <InfoCard label="Last active" value={agent.lastActiveAt ? timeAgo(agent.lastActiveAt) : "Never"} icon={<SubSectionIcon name="runs" size="xs" />} />
       </div>
 
-      {/* Identity, Provider, Model & Instructions */}
+      {/* Specialization: Included Skills & Specialized Tasks */}
       <Card className="p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-300 flex items-center gap-2">
+              <SubSectionIcon name="sparkles" size="xs" />
+              <span>Specialization, Included Skills &amp; Specialized Tasks</span>
+            </h3>
+            <p className="text-xs text-ink-400 mt-0.5">
+              What {agent.name} specializes in — launch specialized tasks directly or customize skills in Skill Factory.
+            </p>
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => store.setView({ kind: "skills" })} className="shrink-0">
+            <SubSectionIcon name="skills-mcp" size="xs" /> Open Skill Factory
+          </Button>
+        </div>
+
+        <div className="space-y-2">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">
+            Included Skills ({includedSkills.length})
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {includedSkills.map((skill) => {
+              const cat = skill.category;
+              const iconName: SubIconId =
+                cat === "engineering"
+                  ? "engineering"
+                  : cat === "design"
+                    ? "design"
+                    : cat === "research"
+                      ? "insights"
+                      : cat === "social"
+                        ? "social"
+                        : cat === "automation"
+                          ? "automation"
+                          : cat === "security"
+                            ? "server-general"
+                            : "skills-mcp";
+              return (
+                <div
+                  key={skill.id}
+                  className="flex items-start gap-2.5 px-3 py-2 rounded-xl bg-[var(--color-accent)]/12 border border-[var(--color-accent)]/35 text-xs min-w-0"
+                >
+                  <SubSectionIcon name={iconName} size="sm" className="mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-ink-100 leading-tight truncate">{skill.name}</div>
+                    <div className="text-[11px] text-ink-400 truncate mt-0.5">{skill.description}</div>
+                  </div>
+                </div>
+              );
+            })}
+            {includedSkills.length === 0 && (
+              <p className="text-xs text-ink-500 sm:col-span-2">No skills attached yet — enable skills below or assign from Skill Factory.</p>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-2 pt-1 border-t border-[var(--line-subtle)]">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">
+            Specialized Tasks ({specializedTasks.length})
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {specializedTasks.map((taskLabel) => (
+              <div
+                key={taskLabel}
+                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[var(--chip-bg)] border border-[var(--line-subtle)] text-xs"
+              >
+                <Zap size={12} className="text-amber-400 shrink-0" />
+                <span className="flex-1 truncate text-ink-100 font-medium" title={taskLabel}>{taskLabel}</span>
+                <button
+                  onClick={() => void launchSpecializedTask(taskLabel)}
+                  title={`Launch "${taskLabel}"`}
+                  className="px-2 h-6 rounded-lg bg-[var(--color-accent)]/20 hover:bg-[var(--color-accent)]/35 text-[var(--color-accent-soft)] text-[10.5px] font-medium inline-flex items-center gap-1 shrink-0"
+                >
+                  <Play size={10} /> Run
+                </button>
+                <button
+                  onClick={() => void removeSpecializedTask(taskLabel)}
+                  title="Remove specialized task"
+                  className="p-1 rounded hover:bg-[var(--chip-hover)] text-ink-500 hover:text-rose-400"
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void addSpecializedTask();
+            }}
+            className="flex items-center gap-2 pt-1"
+          >
+            <Input
+              value={newTaskInput}
+              onChange={(e) => setNewTaskInput(e.target.value)}
+              placeholder={`Add a specialized task for ${agent.name} (e.g., Security diff audit, E2E Playwright triage)…`}
+              className="flex-1 h-8 text-xs"
+            />
+            <Button type="submit" size="sm" variant="secondary" disabled={!newTaskInput.trim()}>
+              <Plus size={12} /> Add task
+            </Button>
+          </form>
+        </div>
+      </Card>
+
+      {/* Identity, Provider-Agnostic Runtime & Instructions */}
+      <Card className="p-5 space-y-4">
+        <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
+              <SubSectionIcon name="pool" size="xs" />
+              <span>Provider-Agnostic Runtime</span>
+            </div>
+            <p className="text-[11px] text-ink-300 mt-0.5">
+              Not dedicated to any single provider. Switch across OpenCode, Gemini CLI, Claude Code, Codex, Qwen, OpenRouter, Ollama, LM Studio, or ACP anytime — AGENTS.md, CLAUDE.md, and GEMINI.md stay in sync.
+            </p>
+          </div>
+          <div className="flex items-center gap-1 bg-ink-950/60 p-1 rounded-xl border border-[var(--line-subtle)] shrink-0">
+            {(
+              [
+                { mode: "any", label: "Universal (Any)" },
+                { mode: "pinned", label: "Pinned" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.mode}
+                type="button"
+                onClick={() => void store.request({ type: "agent.update", id: agent.id, patch: { providerMode: opt.mode } })}
+                className={cx(
+                  "px-2.5 h-6 rounded-lg text-[11px] transition-colors",
+                  (agent.providerMode ?? "any") === opt.mode
+                    ? "bg-[var(--color-accent)] text-white font-medium"
+                    : "text-ink-400 hover:text-ink-100",
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
         <div>
           <label className="text-xs font-medium text-ink-300 flex items-center gap-2 mb-2">
             <SubSectionIcon name="agent" size="xs" />
@@ -377,7 +597,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="text-xs font-medium text-ink-300">Provider CLI / runtime</label>
+            <label className="text-xs font-medium text-ink-300">Active Provider CLI / engine</label>
             <Select
               value={agent.provider}
               onChange={(e) => {
@@ -452,17 +672,24 @@ function AgentDetail({ agent }: { agent: Agent }) {
 
       {/* Skills: Toggle, Manual Add & Automatic Generation */}
       <Card className="p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-300 flex items-center gap-2">
               <SubSectionIcon name="skills-mcp" size="xs" />
-              <span>Skills ({agent.skills.length} active)</span>
+              <span>Skill Factory Library ({agent.skills.length} active on {agent.name})</span>
             </h3>
-            <p className="text-xs text-ink-400 mt-0.5">Add skills manually or let OpenCrew auto-generate a skill from any workflow goal.</p>
+            <p className="text-xs text-ink-400 mt-0.5">
+              Toggle skills from Skill Factory, add a new manual skill, or auto-generate one from any goal.
+            </p>
           </div>
-          <Button size="sm" variant="secondary" onClick={() => setManualSkillOpen(true)}>
-            <Plus size={13} /> Add manual skill
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="ghost" onClick={() => store.setView({ kind: "skills" })}>
+              Open Skill Factory ›
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => setManualSkillOpen(true)}>
+              <Plus size={13} /> Add manual skill
+            </Button>
+          </div>
         </div>
 
         {/* Auto-generate skill bar */}

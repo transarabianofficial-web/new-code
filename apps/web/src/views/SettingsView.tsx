@@ -668,10 +668,16 @@ function SkillsAndMcpTab() {
             <p className="text-xs text-ink-400 mt-0.5">Shared skills, Composio app integrations, and MCP servers with per-agent isolation.</p>
           </div>
         </div>
-        <Button size="sm" variant="primary" onClick={() => store.setView({ kind: "composio" })}>
-          <Section3DIcon name="composio" size="xs" />
-          Open Composio Hub
-        </Button>
+        <div className="flex items-center gap-2 shrink-0">
+          <Button size="sm" variant="secondary" onClick={() => store.setView({ kind: "skills" })}>
+            <Section3DIcon name="skills" size="xs" />
+            Open Skill Factory
+          </Button>
+          <Button size="sm" variant="primary" onClick={() => store.setView({ kind: "composio" })}>
+            <Section3DIcon name="composio" size="xs" />
+            Open Composio Hub
+          </Button>
+        </div>
       </div>
 
       <Card className="px-4 py-2 divide-y divide-[var(--line-subtle)]">

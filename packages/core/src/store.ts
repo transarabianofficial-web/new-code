@@ -22,7 +22,7 @@ import { DEFAULT_SETTINGS } from "@opencrew/contracts";
 import { EventBus } from "./events";
 import { dataPaths } from "./paths";
 import { readJsonFile, writeJsonAtomic, debounced, now, id, agentAvatar, isLegacyEmojiAvatar } from "./util";
-import { BUILTIN_SKILLS } from "./catalog";
+import { BUILTIN_SKILLS, defaultSpecializedTasksForRole } from "./catalog";
 import {
   BUILTIN_COMPOSIO_TOOLKITS,
   COMPOSIO_HEADER_NAME,
@@ -91,7 +91,7 @@ const EMPTY: DbShape = {
   profile: DEFAULT_PROFILE,
   servers: DEFAULT_SERVERS,
   activity: [],
-  meta: { version: 1, createdAt: now(), catalogRevision: 2 },
+  meta: { version: 1, createdAt: now(), catalogRevision: 3 },
 };
 
 const MAX_MESSAGES = 20_000;
@@ -147,9 +147,29 @@ export class Store {
       this.#db.meta.catalogRevision = 2;
       this.#touch();
     }
+    if ((this.#db.meta.catalogRevision ?? 1) < 3) {
+      for (const agent of this.#db.agents) {
+        if (!agent.providerMode) agent.providerMode = "any";
+        if (!agent.specializedTasks || agent.specializedTasks.length === 0) {
+          agent.specializedTasks = defaultSpecializedTasksForRole(agent.role, agent.skills);
+        }
+      }
+      if (!this.#db.settings.pinnedNavItems.includes("skills")) {
+        const idx = this.#db.settings.pinnedNavItems.indexOf("threads");
+        const copy = [...this.#db.settings.pinnedNavItems];
+        copy.splice(idx >= 0 ? idx + 1 : copy.length, 0, "skills");
+        this.#db.settings.pinnedNavItems = copy;
+      }
+      this.#db.meta.catalogRevision = 3;
+      this.#touch();
+    }
     for (const builtin of BUILTIN_SKILLS) {
-      if (!this.#db.skills.some((s) => s.id === builtin.id)) {
+      const existing = this.#db.skills.find((s) => s.id === builtin.id);
+      if (!existing) {
         this.#db.skills.push(builtin);
+      } else {
+        if (!existing.category && builtin.category) existing.category = builtin.category;
+        if (!existing.tags && builtin.tags) existing.tags = builtin.tags;
       }
     }
     if (this.#db.members.length === 0) {
@@ -379,6 +399,13 @@ export class Store {
 
   removeSkill(skillId: string): void {
     this.#db.skills = this.#db.skills.filter((s) => s.id !== skillId);
+    for (const agent of this.#db.agents) {
+      if (agent.skills.includes(skillId)) {
+        agent.skills = agent.skills.filter((id) => id !== skillId);
+        agent.updatedAt = now();
+        this.bus.emit({ type: "agent.upsert", agent });
+      }
+    }
     this.#touch();
     this.bus.emit({ type: "skill.remove", id: skillId });
   }

@@ -42,7 +42,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { Agent, AgentStep, Attachment, Message, ProviderId, Skill, WorkspaceFile } from "@opencrew/contracts";
-import { PROVIDERS, modelsForProvider } from "@opencrew/contracts";
+import { PROVIDERS, defaultSpecializedTasksForRole, modelsForProvider } from "@opencrew/contracts";
 import { SubSectionIcon } from "../components/Bevel3DIcons";
 import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
 import { AgentStage3D, Avatar, Badge, Button, EmptyState, IconButton, Input, Modal, Textarea, StatusDot } from "../components/ui";
@@ -588,9 +588,19 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                     setBrowseProvider(agent.provider);
                     setModelDropdownOpen((v) => !v);
                   }}
+                  title={
+                    agent.providerMode === "pinned"
+                      ? `Pinned to ${agent.provider} — click to switch`
+                      : "Universal agent — switch across any model provider & model anytime"
+                  }
                   className="h-7 px-2.5 rounded-full bevel-pill flex items-center gap-1.5 text-xs text-ink-100 font-medium transition-all"
                 >
                   <Monitor size={12} className="text-[var(--color-accent-soft)]" />
+                  {agent.providerMode !== "pinned" && (
+                    <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-500/18 text-emerald-300 font-semibold">
+                      Any
+                    </span>
+                  )}
                   <span className="max-w-[135px] truncate">{agent.model}</span>
                   <ChevronDown size={11} className="text-ink-400" />
                 </button>
@@ -603,8 +613,11 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                   {/* Left Attached Side Panel: Model Providers */}
                   <div className="w-44 shrink-0 border-r border-[var(--line-subtle)] bg-ink-950/55 p-2 flex flex-col justify-between">
                     <div className="space-y-0.5">
-                      <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-400">
-                        Providers
+                      <div className="px-2 py-1 flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-400">
+                          Providers
+                        </span>
+                        <span className="text-[9.5px] text-emerald-300 font-medium whitespace-nowrap">Switch any</span>
                       </div>
                       {SWITCHER_PROVIDERS.map((pid) => {
                         const info = PROVIDERS.find((p) => p.id === pid);
@@ -808,25 +821,52 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                   </div>
                   <h2 className="mt-2 text-2xl font-semibold tracking-tight">{agent?.name ?? conversation.title}</h2>
                 <p className="text-sm text-ink-400 mt-1 max-w-md mx-auto">
-                  {agent?.role ?? "AI teammate"}. Persistent cross-chat memory, Virtual Browser & Composio apps are ready.
+                  {agent?.role ?? "AI teammate"} · Works with any model provider, with persistent memory, Virtual Browser &amp; Composio apps.
                 </p>
+                {agent && (
+                  <div className="mt-3 flex flex-wrap justify-center gap-1.5 max-w-xl mx-auto">
+                    <Badge tone="green">
+                      {agent.providerMode === "pinned" ? `Pinned · ${agent.provider}` : "Universal · Works with any provider"}
+                    </Badge>
+                    {agent.skills
+                      .map((sid) => store.skills.find((s) => s.id === sid))
+                      .filter((s): s is Skill => Boolean(s))
+                      .map((sk) => (
+                        <Badge key={sk.id} tone="purple">
+                          {sk.name}
+                        </Badge>
+                      ))}
+                  </div>
+                )}
                 {agentMemories.length > 0 && (
                   <div className="mt-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--badge-purple-bg)] border border-[var(--badge-purple-border)] text-[var(--badge-purple-fg)] text-xs">
                     <Brain size={12} /> {agentMemories.length} remembered context {agentMemories.length === 1 ? "item" : "items"} active
                   </div>
                 )}
-                <div className="mt-5 flex flex-wrap justify-center gap-2">
-                  {[
-                    "What do you remember from our last chat?",
-                    "Open a website in Virtual Browser",
-                    "Create a plan for my project",
-                  ].map((suggestion) => (
+                <div className="mt-5 flex flex-wrap justify-center gap-2 max-w-xl mx-auto">
+                  {(agent
+                    ? agent.specializedTasks && agent.specializedTasks.length > 0
+                      ? agent.specializedTasks
+                      : defaultSpecializedTasksForRole(agent.role, agent.skills)
+                    : [
+                        "What do you remember from our last chat?",
+                        "Open a website in Virtual Browser",
+                        "Create a plan for my project",
+                      ]
+                  ).map((taskLabel) => (
                     <button
-                      key={suggestion}
-                      onClick={() => setText(suggestion)}
-                      className="px-3.5 h-8 rounded-full border border-[var(--line-strong)] bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] text-xs text-ink-200 hover:text-ink-100 transition-all"
+                      key={taskLabel}
+                      onClick={() =>
+                        setText(
+                          agent
+                            ? `Run specialized task "${taskLabel}" for this workspace.`
+                            : taskLabel,
+                        )
+                      }
+                      className="px-3.5 h-8 rounded-full border border-[var(--line-strong)] bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] text-xs text-ink-200 hover:text-ink-100 transition-all inline-flex items-center gap-1.5"
                     >
-                      {suggestion}
+                      <Zap size={11} className="text-amber-400" />
+                      <span>{taskLabel}</span>
                     </button>
                   ))}
                 </div>
@@ -1070,7 +1110,13 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
 
           <div className="space-y-1.5 text-xs">
             <div className="flex justify-between text-ink-400">
-              <span>Provider</span>
+              <span>Runtime</span>
+              <span className="text-emerald-400 font-medium">
+                {agent.providerMode === "pinned" ? "Pinned provider" : "Universal (any provider)"}
+              </span>
+            </div>
+            <div className="flex justify-between text-ink-400">
+              <span>Active Engine</span>
               <span className="text-ink-200">{agent.provider}</span>
             </div>
             <div className="flex justify-between text-ink-400">
@@ -1090,6 +1136,47 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
               <span className={browserConnected ? "text-emerald-400" : "text-ink-400"}>
                 {browserConnected ? "auto-connected" : "detached"}
               </span>
+            </div>
+          </div>
+
+          {/* Specialization: Skills & Specialized Tasks in Inspector */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-300">
+                <SubSectionIcon name="skills-mcp" size="xs" />
+                <span>Skills &amp; Specialties</span>
+              </span>
+              <button onClick={() => store.setView({ kind: "skills" })} className="text-[11px] text-[var(--color-accent-soft)] hover:underline">
+                Skill Factory
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {agent.skills
+                .map((sid) => store.skills.find((s) => s.id === sid))
+                .filter((s): s is Skill => Boolean(s))
+                .map((sk) => (
+                  <span
+                    key={sk.id}
+                    className="px-2 py-0.5 rounded-lg bg-[var(--color-accent)]/15 border border-[var(--color-accent)]/35 text-[10.5px] text-ink-100"
+                  >
+                    {sk.name}
+                  </span>
+                ))}
+            </div>
+            <div className="space-y-1 pt-0.5">
+              {(agent.specializedTasks && agent.specializedTasks.length > 0
+                ? agent.specializedTasks
+                : defaultSpecializedTasksForRole(agent.role, agent.skills)
+              ).map((taskLabel) => (
+                <button
+                  key={taskLabel}
+                  onClick={() => setText(`Run specialized task "${taskLabel}" for this workspace.`)}
+                  className="w-full text-left px-2 py-1.5 rounded-lg bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] border border-[var(--line-subtle)] text-[11px] text-ink-200 flex items-center gap-1.5"
+                >
+                  <Zap size={10} className="text-amber-400 shrink-0" />
+                  <span className="truncate">{taskLabel}</span>
+                </button>
+              ))}
             </div>
           </div>
 

@@ -1,5 +1,8 @@
 import type { Skill, McpServer } from "@opencrew/contracts";
+import { defaultSpecializedTasksForRole } from "@opencrew/contracts";
 import { id, slugify } from "./util";
+
+export { defaultSpecializedTasksForRole };
 
 export const BROWSER_SKILL: Skill = {
   id: "skill_browser",
@@ -7,6 +10,8 @@ export const BROWSER_SKILL: Skill = {
   description: "Drive a real browser: open pages, read the DOM, click, type, take screenshots, and inspect network/console.",
   targets: ["agents", "claude", "gemini"],
   builtin: true,
+  category: "automation",
+  tags: ["browser", "dom", "playwright", "qa", "scraping"],
   instructions: `You have a real browser through the "Virtual Browser" MCP server.
 
 Tools:
@@ -39,6 +44,8 @@ export const BUILTIN_SKILLS: Skill[] = [
       "Inspect an app, website, Electron bundle or binary with REA, understand how a feature works, then build an equivalent in this workspace.",
     targets: ["agents", "claude", "gemini"],
     builtin: true,
+    category: "security",
+    tags: ["rea", "reverse-engineering", "bundle", "binary", "inspection"],
     instructions: `You have the REA reverse-engineering toolchain available as an MCP server (rea) and a CLI.
 
 Use this loop:
@@ -61,6 +68,8 @@ Never paste secrets into a REA report. Redact tokens and personal data.`,
     description: "Review the current diff for bugs, security issues and missing tests.",
     targets: ["agents", "claude", "gemini"],
     builtin: true,
+    category: "engineering",
+    tags: ["review", "bugs", "security", "diff", "quality"],
     instructions: `Review the working diff like a staff engineer.
 - Look for correctness bugs, race conditions, security holes, and data loss.
 - Check that tests cover the changed behavior.
@@ -68,11 +77,26 @@ Never paste secrets into a REA report. Redact tokens and personal data.`,
 - Do not change code unless asked; propose fixes instead.`,
   },
   {
+    id: "skill_security_audit",
+    name: "Security Audit",
+    description: "Audit auth, secrets, injection surfaces, permissions, and dependency security boundaries.",
+    targets: ["agents", "claude", "gemini"],
+    builtin: true,
+    category: "security",
+    tags: ["security", "audit", "auth", "owasp", "secrets"],
+    instructions: `Perform a thorough security audit of the target codebase or surface.
+- Inspect authentication, session handling, input validation, path traversal, and injection boundaries.
+- Flag exposed credentials, insecure defaults, missing authorization checks, and unsafe deserialization.
+- Rank findings by severity with concrete reproduction steps and minimal remediation patches.`,
+  },
+  {
     id: "skill_write_tests",
     name: "Write Tests",
     description: "Add focused tests for the changed behavior.",
     targets: ["agents", "claude", "gemini"],
     builtin: true,
+    category: "engineering",
+    tags: ["testing", "unit", "integration", "ci"],
     instructions: `Write tests for the behavior that changed.
 - Prefer integration tests over mocks.
 - Cover the happy path, one failure path, and the edge case you are least sure about.
@@ -84,6 +108,8 @@ Never paste secrets into a REA report. Redact tokens and personal data.`,
     description: "Build polished, responsive UI with accessible components.",
     targets: ["agents", "claude", "gemini"],
     builtin: true,
+    category: "design",
+    tags: ["ui", "react", "css", "a11y", "responsive"],
     instructions: `Build the UI in the workspace.
 - Match the existing design tokens and component library.
 - Responsive from 360px to 1440px.
@@ -96,6 +122,8 @@ Never paste secrets into a REA report. Redact tokens and personal data.`,
     description: "Research a topic on the web and write a sourced brief.",
     targets: ["agents", "claude", "gemini"],
     builtin: true,
+    category: "research",
+    tags: ["research", "analysis", "brief", "citations"],
     instructions: `Research the question using web search/fetch tools.
 - Prefer primary sources and recent material.
 - Write a concise brief with a source list.
@@ -107,6 +135,8 @@ Never paste secrets into a REA report. Redact tokens and personal data.`,
     description: "Create a branch, commit the work, and open a pull request.",
     targets: ["agents", "claude", "gemini"],
     builtin: true,
+    category: "engineering",
+    tags: ["git", "github", "pr", "release"],
     instructions: `Ship the current change.
 - Create a feature branch from the current base.
 - Commit with a clear message.
@@ -118,6 +148,8 @@ Never paste secrets into a REA report. Redact tokens and personal data.`,
     description: "Design and implement a Model Context Protocol server.",
     targets: ["agents", "claude", "gemini"],
     builtin: true,
+    category: "automation",
+    tags: ["mcp", "tools", "schema", "protocol"],
     instructions: `Build an MCP server for the requested integration.
 - Expose tools with precise JSON schemas and clear descriptions.
 - Validate inputs at the boundary and return structured errors.
@@ -130,6 +162,8 @@ Never paste secrets into a REA report. Redact tokens and personal data.`,
       "Generate AI videos & images with Higgsfield MCP (Seedance 2.5, Kling 3.0, Veo 3.1, Soul V2, FLUX.2 Pro) and publish across YouTube, TikTok, Instagram, X, and all social media apps.",
     targets: ["agents", "claude", "gemini"],
     builtin: true,
+    category: "social",
+    tags: ["higgsfield", "video", "image", "social", "youtube", "tiktok", "instagram"],
     instructions: `You have Higgsfield AI MCP (https://mcp.higgsfield.ai/mcp) and Composio Social Media apps (YouTube, YouTube Studio, TikTok, TikTok Studio, Instagram, Reels, X Twitter, LinkedIn, Threads, Bluesky, Facebook, Pinterest, Reddit, Snapchat, Twitch, Discord) attached via MCP.
 
 Workflow:
@@ -177,6 +211,17 @@ export function browserMcpServer(input: { command: string; args: string[]; env: 
 }
 
 export const DEFAULT_MCP_SERVERS: McpServer[] = [DEFAULT_REA_MCP, DEFAULT_HIGGSFIELD_MCP];
+
+export function inferSkillCategory(text: string): NonNullable<Skill["category"]> {
+  const lower = text.toLowerCase();
+  if (/higgsfield|youtube|tiktok|instagram|reels|social|twitter|linkedin|threads|bluesky|campaign|video/.test(lower)) return "social";
+  if (/canva|photoshop|figma|design|ui|frontend|css|layout|poster|thumbnail|brand/.test(lower)) return "design";
+  if (/reverse|rea|security|audit|vulnerability|exploit|pentest|binary|ghidra/.test(lower)) return "security";
+  if (/research|brief|compare|sources|citation|competitor|market|scrape/.test(lower)) return "research";
+  if (/browser|mcp|workflow|schedule|automate|webhook|slack|gmail|notion|sheets|drive/.test(lower)) return "automation";
+  if (/code|test|pr|git|api|backend|build|debug|refactor|deploy|sql|typescript/.test(lower)) return "engineering";
+  return "general";
+}
 
 /**
  * Automatically generates a structured OpenCrew Skill from a plain-English goal and
@@ -234,6 +279,21 @@ export function generateSkillFromGoal(goal: string, targetApps: string[] = []): 
     "4. Verify outputs (file paths, renders, API status, or screenshots) and report a clear summary.",
   ].join("\n");
 
+  const tags = Array.from(
+    new Set(
+      [
+        ...detectedApps.map((app) => slugify(app.split(" ")[0] ?? "")),
+        ...cleanGoal
+          .toLowerCase()
+          .split(/\W+/)
+          .filter((w) => w.length >= 4 && !["with", "that", "this", "from", "into", "when", "then", "your", "each"].includes(w)),
+      ]
+        .filter(Boolean)
+        .slice(0, 6),
+    ),
+  );
+  const stamp = new Date().toISOString();
+
   return {
     id: id(`skill_${slug}`),
     name,
@@ -241,5 +301,10 @@ export function generateSkillFromGoal(goal: string, targetApps: string[] = []): 
     instructions,
     targets: ["agents", "claude", "gemini"],
     builtin: false,
+    category: inferSkillCategory(`${cleanGoal} ${detectedApps.join(" ")}`),
+    tags,
+    autoGenerated: true,
+    createdAt: stamp,
+    updatedAt: stamp,
   };
 }

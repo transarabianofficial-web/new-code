@@ -223,6 +223,24 @@ check("DM title synced on rename", snapAfterRename.conversations.some((c) => c.i
 const genSkill = await req({ type: "skill.generate", goal: "Design banners in Canva and touch up in Photoshop", agentId: agent.id });
 check("auto skill generated & attached", Boolean(genSkill.id) && snapAfterRename.agents.some((a) => a.id === agent.id));
 
+// Skill Factory + Provider-Agnostic + Specialized Tasks E2E checks
+const agentRead = snapAfterRename.agents.find((a) => a.id === agent.id);
+check("agent defaults to universal providerMode=any", agentRead?.providerMode === "any", agentRead?.providerMode);
+check("agent defaults populated specializedTasks", Array.isArray(agentRead?.specializedTasks) && agentRead.specializedTasks.length > 0, JSON.stringify(agentRead?.specializedTasks));
+const claudeMd = await req({ type: "workspace.read", agentId: agent.id, path: "CLAUDE.md" });
+const geminiMd = await req({ type: "workspace.read", agentId: agent.id, path: "GEMINI.md" });
+check("universal agent syncs CLAUDE.md and GEMINI.md alongside AGENTS.md", Boolean(claudeMd?.content.includes("Nova Studio")) && Boolean(geminiMd?.content.includes("Nova Studio")));
+const customManualSkill = await req({
+  type: "skill.upsert",
+  skill: { name: "SQL Audit Factory", description: "Check queries for injection", instructions: "Inspect parameterized SQL queries.", category: "security", tags: ["sql", "security"] },
+});
+check("Skill Factory manual skill stored", Boolean(customManualSkill.id) && customManualSkill.category === "security");
+const assigned = await req({ type: "skill.assign", skillId: customManualSkill.id, agentIds: [agent.id, gem.id] });
+check("Skill Factory multi-agent skill.assign works", assigned.ok === true && assigned.agentIds.includes(agent.id) && assigned.agentIds.includes(gem.id));
+const genAllSkill = await req({ type: "skill.generate", goal: "Verify deployment endpoints automatically", assignToAll: true });
+const snapAfterAssignAll = await req({ type: "snapshot" });
+check("skill.generate assignToAll attaches across crew", snapAfterAssignAll.agents.every((a) => a.skills.includes(genAllSkill.id)));
+
 const compStatus = await req({ type: "composio.status" });
 check("Composio hosted MCP URL configured", compStatus.mcpUrl === "https://connect.composio.dev/mcp" && compStatus.mcpHeaderName === "x-consumer-api-key");
 check("Composio Tool Router meta-tools listed", compStatus.mcpTools?.some((t) => t.name === "COMPOSIO_MANAGE_CONNECTIONS"));

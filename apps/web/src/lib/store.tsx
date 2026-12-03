@@ -228,6 +228,7 @@ export type View =
   | { kind: "chat"; conversationId?: string }
   | { kind: "workflows"; workflowId?: string; tab?: "canvas" | "schedule" }
   | { kind: "threads" }
+  | { kind: "skills" }
   | { kind: "usage" }
   | { kind: "library" }
   | { kind: "tasks" }

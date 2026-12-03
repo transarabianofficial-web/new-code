@@ -4,6 +4,8 @@ import type { LibraryCategory, LibraryFile, LibraryListing } from "@opencrew/con
 import type { AgentRuntime } from "./runtime";
 import type { Store } from "./store";
 
+const SYSTEM_INSTRUCTION_FILES = new Set(["AGENTS.md", "CLAUDE.md", "GEMINI.md"]);
+
 const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"]);
 const SPREADSHEET_EXTS = new Set([".xlsx", ".xls", ".csv", ".tsv", ".ods", ".numbers"]);
 const DOCUMENT_EXTS = new Set([".pdf", ".doc", ".docx", ".md", ".txt", ".rtf", ".odt"]);
@@ -52,7 +54,7 @@ export async function listLibraryFiles(
     const root = runtime.workspaceFor(agent);
     await walkWorkspace(root, root, 0, async (fullPath, name, size, mtime) => {
       const rel = relative(root, fullPath);
-      if (!rel || name === agent.instructionFile) return;
+      if (!rel || name === agent.instructionFile || (rel === name && SYSTEM_INSTRUCTION_FILES.has(name))) return;
       const ext = extname(name).toLowerCase();
       const category = classifyExtension(ext);
       const parts = rel.split("/");

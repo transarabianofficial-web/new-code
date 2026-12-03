@@ -13,6 +13,7 @@ import type {
   WorkspaceFile,
 } from "@opencrew/contracts";
 import { DEFAULT_SETTINGS, providerDescriptor } from "@opencrew/contracts";
+import { defaultSpecializedTasksForRole } from "./catalog";
 import { EventBus } from "./events";
 import { AccountPool } from "./accounts";
 import { dataPaths } from "./paths";
@@ -96,10 +97,23 @@ export class AgentRuntime {
   async ensureWorkspace(agent: Agent): Promise<string> {
     const workspace = this.workspaceFor(agent);
     await mkdir(workspace, { recursive: true });
-    const instructionPath = join(workspace, agent.instructionFile);
-    const body = this.buildInstructionFile(agent);
-    if (!existsSync(instructionPath) || (await readFile(instructionPath, "utf8").catch(() => "")) !== body) {
-      await writeFile(instructionPath, body, "utf8");
+    const targetFiles: { file: string; target?: "agents" | "claude" | "gemini" }[] =
+      agent.providerMode === "pinned"
+        ? [{ file: agent.instructionFile }]
+        : [
+            { file: "AGENTS.md", target: "agents" },
+            { file: "CLAUDE.md", target: "claude" },
+            { file: "GEMINI.md", target: "gemini" },
+            ...(agent.instructionFile && !["AGENTS.md", "CLAUDE.md", "GEMINI.md"].includes(agent.instructionFile)
+              ? [{ file: agent.instructionFile }]
+              : []),
+          ];
+    for (const entry of targetFiles) {
+      const instructionPath = join(workspace, entry.file);
+      const body = this.buildInstructionFile(agent, entry.target);
+      if (!existsSync(instructionPath) || (await readFile(instructionPath, "utf8").catch(() => "")) !== body) {
+        await writeFile(instructionPath, body, "utf8");
+      }
     }
     if (this.store.agent(agent.id) && !this.store.members.some((m) => m.id === `member_${agent.id}`)) {
       this.store.upsertMember({
@@ -118,18 +132,31 @@ export class AgentRuntime {
     return workspace;
   }
 
-  buildInstructionFile(agent: Agent): string {
+  buildInstructionFile(agent: Agent, targetFilter?: "agents" | "claude" | "gemini"): string {
     const skills = agent.skills
       .map((skillId) => this.store.skill(skillId))
-      .filter((skill): skill is NonNullable<typeof skill> => Boolean(skill));
+      .filter((skill): skill is NonNullable<typeof skill> => Boolean(skill))
+      .filter((skill) => !targetFilter || !skill.targets?.length || skill.targets.includes(targetFilter));
+    const specializedTasks =
+      agent.specializedTasks && agent.specializedTasks.length > 0
+        ? agent.specializedTasks
+        : defaultSpecializedTasksForRole(agent.role, agent.skills);
     const lines = [
       `# ${agent.name}`,
       "",
       agent.role ? `Role: ${agent.role}` : "",
+      `Runtime: ${agent.providerMode === "pinned" ? `Pinned to ${agent.provider}` : "Universal multi-provider (works across any model provider)"}`,
       "",
       "## Instructions",
       agent.instructions.trim() || "You are a helpful AI teammate. Do the work and report what you changed.",
       "",
+      ...(specializedTasks.length > 0
+        ? [
+            "## Specialized Tasks",
+            ...specializedTasks.map((task) => `- ${task}`),
+            "",
+          ]
+        : []),
       "## Working agreement",
       "- Work inside this workspace. Keep files organized.",
       "- Show the commands you run and the files you change.",
@@ -204,15 +231,23 @@ export class AgentRuntime {
     const agentId = input.id ?? id("agent");
     const provider = input.provider ?? this.store.settings.defaultProvider;
     const model = input.model ?? this.store.settings.defaultModel;
+    const role = input.role ?? "AI teammate";
+    const skills = input.skills ?? ["skill_code_review", "skill_browser", "skill_higgsfield_social"];
+    const specializedTasks =
+      input.specializedTasks && input.specializedTasks.length > 0
+        ? input.specializedTasks
+        : defaultSpecializedTasksForRole(role, skills);
     const agent: Agent = {
       id: agentId,
       name: input.name,
-      role: input.role ?? "AI teammate",
+      role,
       avatar: input.avatar ?? agentAvatar(input.name),
       color: input.color ?? pickColor(input.name),
       provider,
       model,
+      providerMode: input.providerMode ?? "any",
       reasoningEffort: input.reasoningEffort,
+      specializedTasks,
       instructions: input.instructions ?? "",
       workspacePath: input.workspacePath ?? "",
       instructionFile: input.instructionFile ?? instructionFileFor(provider),
@@ -221,7 +256,7 @@ export class AgentRuntime {
       acpArgs: input.acpArgs,
       env: input.env ?? {},
       fallback: input.fallback ?? null,
-      skills: input.skills ?? ["skill_code_review", "skill_browser", "skill_higgsfield_social"],
+      skills,
       mcpServers:
         input.mcpServers ??
         [
