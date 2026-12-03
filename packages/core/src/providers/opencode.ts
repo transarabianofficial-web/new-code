@@ -7,7 +7,18 @@ import { OPENCODE_FREE_MODELS, isFreeOpencodeModelName } from "@opencrew/contrac
 import { dataPaths } from "../paths";
 import { safeJsonParse } from "../util";
 import { spawnLines } from "./spawn";
+import {
+  getOpenCodeAcpConnection,
+  hashConfig,
+} from "./opencode-acp";
+import {
+  getProvisionedOpenCodeBinary,
+  OPENCODE_PINNED_VERSION,
+  provisionOpenCode,
+} from "./opencode-runtime";
 import type { CliInvocation, ParsedEvent, ProviderAdapter, RunContext, RunResult } from "./types";
+
+const acpSupportCache = new Map<string, boolean>();
 
 /**
  * OpenCode adapter.
@@ -22,12 +33,19 @@ export class OpenCodeAdapter implements ProviderAdapter {
 
   async detect(signal?: AbortSignal): Promise<{ installed: boolean; version?: string; path?: string; detail?: string }> {
     const path = await findBinary("opencode", signal);
-    if (!path) return { installed: false, detail: "opencode not found on PATH. Install: curl -fsSL https://opencode.ai/install | bash" };
+    if (!path) {
+      return {
+        installed: false,
+        detail: `opencode not found on PATH or runtime cache (${OPENCODE_PINNED_VERSION}). Click Install / Provision v2.4.4 in Settings → Agent CLIs.`,
+      };
+    }
     const version = await readVersion(path, signal);
-    return { installed: true, version, path };
+    const mode = acpSupportCache.get(path) === false ? "cli" : "acp";
+    return { installed: true, version, path, detail: `OpenCode ${version ?? ""} (${mode})` };
   }
 
   async invocation(ctx: RunContext): Promise<CliInvocation> {
+    const binary = (await findBinary("opencode", ctx.signal)) ?? "opencode";
     const args = ["run", "--format", "json", "--model", ctx.agent.model];
     if (ctx.sessionId) args.push("--session", ctx.sessionId);
     if (ctx.agent.autoApprove) args.push("--auto");
@@ -35,7 +53,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     args.push(...ctx.agent.extraArgs);
     args.push(ctx.prompt);
     return {
-      command: "opencode",
+      command: binary,
       args,
       parseLine: (line, emit) => parseOpenCodeLine(line, emit),
       parseFinal: (stdout, emit) => parseOpenCodeFinal(stdout, emit),
@@ -43,12 +61,18 @@ export class OpenCodeAdapter implements ProviderAdapter {
   }
 
   async run(ctx: RunContext): Promise<RunResult> {
+    let binary = await findBinary("opencode", ctx.signal);
+    if (!binary && process.env.OPENCREW_OPENCODE_AUTO_PROVISION === "1") {
+      const provisioned = await provisionOpenCode({ signal: ctx.signal }).catch(() => null);
+      binary = provisioned?.binPath ?? null;
+    }
+
     const configDir = join(dataPaths().root, "provider-config", "opencode");
     await mkdir(configDir, { recursive: true });
+    const configObj = buildOpenCodeConfig(ctx, ctx.mcpServers);
     const configPath = join(configDir, "opencode.json");
-    await writeFile(configPath, JSON.stringify(buildOpenCodeConfig(ctx, ctx.mcpServers), null, 2), "utf8");
+    await writeFile(configPath, JSON.stringify(configObj, null, 2), "utf8");
 
-    const invocation = await this.invocation(ctx);
     const env = {
       ...ctx.env,
       OPENCODE_CONFIG: configPath,
@@ -59,6 +83,42 @@ export class OpenCodeAdapter implements ProviderAdapter {
       // change retry behavior, which slows down real runs.
       OPENCODE_DISABLE_AUTOUPDATE: "1",
     };
+
+    const forceCli =
+      process.env.OPENCREW_OPENCODE_TRANSPORT === "cli" ||
+      ctx.agent.extraArgs.length > 0 ||
+      Boolean(ctx.agent.reasoningEffort);
+
+    // Primary OpenBot-style persistent `opencode acp` JSON-RPC bridge for free OpenCode cloud LLMs.
+    // Falls back seamlessly to `opencode run --format json` when using mock/CLI-only binaries or custom CLI flags.
+    if (binary && !forceCli && acpSupportCache.get(binary) !== false) {
+      try {
+        const conn = getOpenCodeAcpConnection({
+          binary,
+          cwd: ctx.cwd,
+          configPath,
+          configHash: hashConfig({
+            mcp: ctx.mcpServers.filter((s) => s.enabled).map((s) => ({ id: s.id, url: s.url, cmd: s.command, args: s.args, headers: s.headers })),
+            model: ctx.agent.model,
+          }),
+          env,
+        });
+        const acpResult = await conn.prompt(ctx, ctx.mcpServers);
+        acpSupportCache.set(binary, true);
+        return acpResult;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/exited before initialize|opencode acp exited|timed out/i.test(msg)) {
+          acpSupportCache.set(binary, false);
+        } else if (ctx.signal.aborted) {
+          throw err;
+        } else {
+          ctx.onLog(`ACP fallback to CLI (${msg})`);
+        }
+      }
+    }
+
+    const invocation = await this.invocation(ctx);
 
     let text = "";
     let sessionId: string | undefined;
@@ -158,10 +218,10 @@ export async function findBinary(command: string, signal?: AbortSignal): Promise
   const sep = process.platform === "win32" ? ";" : ":";
   const exts = process.platform === "win32" ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
   const home = homedir();
-  // Global npm binaries normally arrive through PATH. Do not hardcode system
-  // directories here: a caller may deliberately provide a minimal PATH (tests,
-  // sandboxed agents), and those directories would make a CLI appear installed
-  // when it is not available to the spawned process.
+  // Global/PATH binaries take priority (important for tests & user overrides), followed
+  // by OpenCrew's SHA-256 verified provisioned runtime (<data>/runtimes/opencode/v2.4.4/),
+  // then standard user-local bin dirs.
+  const provisioned = command === "opencode" ? getProvisionedOpenCodeBinary() : null;
   const extraDirs = [
     join(home, ".opencrew", "bin"),
     join(home, ".opencode", "bin"),
@@ -169,8 +229,16 @@ export async function findBinary(command: string, signal?: AbortSignal): Promise
     join(home, ".bun", "bin"),
     join(home, ".npm-global", "bin"),
   ];
-  const dirs = [...pathEnv.split(sep).filter(Boolean), ...extraDirs];
-  for (const dir of dirs) {
+  for (const dir of pathEnv.split(sep).filter(Boolean)) {
+    for (const ext of exts) {
+      const candidate = join(dir, `${command}${ext.toLowerCase()}`);
+      if (existsSync(candidate)) return candidate;
+      const upper = join(dir, `${command}${ext}`);
+      if (existsSync(upper)) return upper;
+    }
+  }
+  if (provisioned) return provisioned;
+  for (const dir of extraDirs) {
     for (const ext of exts) {
       const candidate = join(dir, `${command}${ext.toLowerCase()}`);
       if (existsSync(candidate)) return candidate;

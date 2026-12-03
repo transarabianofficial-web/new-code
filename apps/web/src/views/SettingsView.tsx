@@ -815,7 +815,7 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
 }
 
 const CLI_CARDS: { provider: ProviderId; name: string; pkg: string; blurb: string }[] = [
-  { provider: "opencode", name: "OpenCode", pkg: "opencode-ai", blurb: "15+ free & OSS models, no account needed" },
+  { provider: "opencode", name: "OpenCode", pkg: "opencode acp · v2.4.4 verified", blurb: "Persistent ACP JSON-RPC · 12+ free cloud LLMs (0 account needed)" },
   { provider: "gemini", name: "Gemini CLI", pkg: "@google/gemini-cli", blurb: "Gemini + local open-weight Gemma routing" },
   { provider: "claude", name: "Claude Code", pkg: "@anthropic-ai/claude-code", blurb: "Anthropic CLI + Ollama/OpenRouter OSS bridge" },
   { provider: "codex", name: "Codex CLI", pkg: "@openai/codex", blurb: "OpenAI CLI + --oss local Ollama/LM Studio" },
@@ -887,15 +887,36 @@ function CliInstaller() {
                 </div>
               )}
               {progress?.phase === "error" && <p className="text-[10px] text-red-400 mt-1.5 line-clamp-2">{progress.message}</p>}
-              <Button
-                size="sm"
-                variant={status?.installed ? "soft" : "secondary"}
-                className="mt-2.5 w-full"
-                disabled={installing !== null}
-                onClick={() => void install(card.provider)}
-              >
-                {active ? "Installing…" : status?.installed ? "Reinstall / update" : "Install"}
-              </Button>
+              <div className="flex gap-2 mt-2.5">
+                <Button
+                  size="sm"
+                  variant={status?.installed ? "soft" : "secondary"}
+                  className="flex-1"
+                  disabled={installing !== null}
+                  onClick={() => void install(card.provider)}
+                >
+                  {active ? "Installing…" : status?.installed ? "Reinstall / update" : "Install"}
+                </Button>
+                {card.provider === "opencode" && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={installing !== null}
+                    title="Download & SHA-256 verify official OpenCode v2.4.4 release binary into local runtime cache"
+                    onClick={() => {
+                      setError(null);
+                      setInstalling("opencode");
+                      void store
+                        .request<{ ok: boolean; version?: string }>({ type: "cli.provisionOpenCode" })
+                        .then((r) => store.pushToast("success", `OpenCode ${r.version ?? "v2.4.4"} verified via SHA-256 & ready over ACP.`))
+                        .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+                        .finally(() => setInstalling(null));
+                    }}
+                  >
+                    v2.4.4 SHA-256
+                  </Button>
+                )}
+              </div>
             </div>
           );
         })}

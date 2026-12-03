@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ProviderId } from "@opencrew/contracts";
+import { getProvisionedOpenCodeBinary, provisionOpenCode } from "./providers/opencode-runtime";
 
 export interface CliInstallSpec {
   provider: ProviderId;
@@ -46,13 +47,24 @@ export function findInstalledCli(binary: string): string | null {
   const pathEnv = process.env.PATH ?? "";
   const sep = process.platform === "win32" ? ";" : ":";
   const exts = process.platform === "win32" ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
+  for (const dir of pathEnv.split(sep).filter(Boolean)) {
+    for (const ext of exts) {
+      const candidate = join(dir, `${binary}${ext.toLowerCase()}`);
+      if (existsSync(candidate)) return candidate;
+      const upper = join(dir, `${binary}${ext}`);
+      if (existsSync(upper)) return upper;
+    }
+  }
+  if (binary === "opencode") {
+    const provisioned = getProvisionedOpenCodeBinary();
+    if (provisioned) return provisioned;
+  }
   const dirs = [
     join(homedir(), ".opencrew", "bin"),
     join(homedir(), ".opencode", "bin"),
     join(homedir(), ".local", "bin"),
     join(homedir(), ".bun", "bin"),
     join(homedir(), ".npm-global", "bin"),
-    ...pathEnv.split(sep).filter(Boolean),
     "/usr/local/bin",
     "/opt/homebrew/bin",
   ];
@@ -93,6 +105,20 @@ export async function installCli(
   if (already.installed) {
     report("done", `${spec.binary} ${already.version ?? ""} already installed`, 100, already.version);
     return { ok: true, version: already.version };
+  }
+
+  // OpenBot-style verified standalone binary provisioning for OpenCode (SHA-256 verified v2.4.4)
+  if (spec.provider === "opencode") {
+    try {
+      const res = await provisionOpenCode({
+        signal,
+        onProgress: (p) => report(p.phase, p.message, p.percent),
+      });
+      report("done", `OpenCode ${res.version} ready (${res.binPath})`, 100, res.version);
+      return { ok: true, version: res.version };
+    } catch {
+      report("installing", "Falling back to npm install for opencode-ai…", 20);
+    }
   }
 
   const binDir = cliBinDir();

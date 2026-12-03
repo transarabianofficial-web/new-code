@@ -11,6 +11,8 @@ import type { ProviderAdapter } from "./types";
 export * from "./types";
 export * from "./acp";
 export * from "./opencode";
+export * from "./opencode-runtime";
+export * from "./opencode-acp";
 export * from "./gemini";
 export * from "./claude";
 export * from "./codex";

@@ -22,7 +22,7 @@ if (snap.agents.length === 0) {
     skills: ["skill_code_review", "skill_write_tests", "skill_frontend"],
   }});
   await req({ type: "agent.create", input: {
-    name: "Scout", role: "Reverse engineer", provider: "opencode", model: "opencode/deepseek-v4-flash-free",
+    name: "Scout", role: "Reverse engineer", provider: "opencode", model: "opencode/deepseek-v4.1-flash-free",
     instructions: "Investigate software with REA. Cite evidence, state limitations, build clean-room equivalents.",
     skills: ["skill_rea_reverse_engineer", "skill_research"],
   }});
@@ -32,7 +32,7 @@ if (snap.agents.length === 0) {
     skills: ["skill_research"],
   }});
   await req({ type: "agent.create", input: {
-    name: "Forge", role: "DevOps engineer", provider: "opencode", model: "opencode/glm-4.7-free",
+    name: "Forge", role: "DevOps engineer", provider: "opencode", model: "opencode/glm-5.3-flash-free",
     instructions: "Automate builds, deployments, CI/CD checks, and workspace reliability.",
     skills: ["skill_code_review", "skill_write_tests"],
   }});
@@ -42,7 +42,7 @@ if (snap.agents.length === 0) {
     skills: ["skill_frontend", "skill_browser"],
   }});
   await req({ type: "agent.create", input: {
-    name: "Cipher", role: "Code reviewer", provider: "opencode", model: "opencode/glm-4.7-free",
+    name: "Cipher", role: "Code reviewer", provider: "opencode", model: "opencode/beam-free",
     instructions: "Audit code security, MCP permissions, and API credential handling.",
     skills: ["skill_code_review", "skill_security_audit"],
   }});

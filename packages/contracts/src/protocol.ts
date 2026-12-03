@@ -62,6 +62,7 @@ export type ClientRequest =
   | { type: "providers.status" }
   | { type: "cli.install"; provider: ProviderId }
   | { type: "cli.installAll" }
+  | { type: "cli.provisionOpenCode"; force?: boolean; version?: string }
   | { type: "cli.specs" }
   | { type: "browser.status" }
   | { type: "browser.tabs" }

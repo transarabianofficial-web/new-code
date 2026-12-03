@@ -28,11 +28,13 @@ import {
   buildComposioMcpServer,
   buildUsageReport,
   CLI_INSTALL_SPECS,
+  closeAllOpenCodeAcpConnections,
   findInstalledCli,
   generateSkillFromGoal,
   listComposioMcpTools,
   listLibraryFiles,
   manageComposioConnection,
+  provisionOpenCode,
   ReaIntegration,
   installCli,
   Store,
@@ -191,6 +193,7 @@ export async function startServer(options: { port?: number; host?: string; stati
     browser,
     port,
     close: async () => {
+      closeAllOpenCodeAcpConnections();
       for (const client of clients) client.terminate();
       wss.close();
       httpServer.closeAllConnections?.();
@@ -714,6 +717,20 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       const providers = await (getProviders ? getProviders(true) : providerStatuses());
       store.bus.emit({ type: "providers.status", providers });
       return { results };
+    }
+    case "cli.provisionOpenCode": {
+      const res = await provisionOpenCode({
+        force: request.force,
+        version: request.version,
+        onProgress: (p) =>
+          store.bus.emit({
+            type: "cli.progress",
+            progress: { provider: "opencode", phase: p.phase, message: p.message, percent: p.percent },
+          }),
+      });
+      const providers = await (getProviders ? getProviders(true) : providerStatuses());
+      store.bus.emit({ type: "providers.status", providers });
+      return { ok: true, ...res };
     }
     default:
       return { ok: false, error: "Unknown request" };
