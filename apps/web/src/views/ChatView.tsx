@@ -461,7 +461,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
           className="h-14 shrink-0 border-b bevel-panel px-4 flex items-center gap-2.5 z-20"
           onClick={(e) => e.stopPropagation()}
         >
-          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={40} color={agent?.color ?? "#7c6cff"} />
+          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={40} color={agent?.color ?? "#7c6cff"} status={agent?.status} />
 
           {agent && renamingAgent ? (
             <form
@@ -795,15 +795,16 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
           <div className="max-w-3xl mx-auto px-5 py-6 space-y-5">
             {visibleMessages.length === 0 ? (
               <MotionFade className="text-center py-10">
-                <div className="flex justify-center">
-                  <AgentStage3D
-                    value={agent?.avatar ?? "/avatars/atlas.png"}
-                    size={188}
-                    color={agent?.color}
-                    status={agent?.status}
-                  />
-                </div>
-                <h2 className="mt-2 text-2xl font-semibold tracking-tight">{agent?.name ?? conversation.title}</h2>
+                <div data-agent-track="1" className="py-2">
+                  <div className="flex justify-center">
+                    <AgentStage3D
+                      value={agent?.avatar ?? "/avatars/atlas.png"}
+                      size={188}
+                      color={agent?.color}
+                      status={agent?.status}
+                    />
+                  </div>
+                  <h2 className="mt-2 text-2xl font-semibold tracking-tight">{agent?.name ?? conversation.title}</h2>
                 <p className="text-sm text-ink-400 mt-1 max-w-md mx-auto">
                   {agent?.role ?? "AI teammate"}. Persistent cross-chat memory, Virtual Browser & Composio apps are ready.
                 </p>
@@ -826,6 +827,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                       {suggestion}
                     </button>
                   ))}
+                </div>
                 </div>
               </MotionFade>
             ) : (
@@ -1056,7 +1058,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
             <button onClick={() => setInspectorOpen(false)} className="text-ink-400 hover:text-ink-100"><X size={14} /></button>
           </div>
 
-          <div className="flex flex-col items-center text-center gap-1.5 p-3 rounded-2xl bg-[var(--chip-bg)] border border-[var(--line-subtle)]">
+          <div data-agent-track="1" className="flex flex-col items-center text-center gap-1.5 p-3 rounded-2xl bg-[var(--chip-bg)] border border-[var(--line-subtle)]">
             <AgentStage3D value={agent.avatar} size={116} color={agent.color} status={agent.status} />
             <div className="min-w-0 w-full">
               <div className="text-sm font-semibold truncate">{agent.name}</div>
@@ -1104,7 +1106,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                 onClick={() => store.setView({ kind: "browser" })}
                 className="w-full text-left px-2.5 py-2 rounded-xl bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] border border-[var(--line-subtle)] text-xs flex items-center gap-2 transition-colors"
               >
-                <Avatar value={agent.avatar} size={18} color={agent.color} />
+                <Avatar value={agent.avatar} size={18} color={agent.color} status={agent.status} />
                 <span className="truncate">{tab.title || tab.url}</span>
               </button>
             ))}
@@ -1346,7 +1348,7 @@ function VoiceConversationModal({
 
         <div>
           <div className="text-sm font-semibold text-ink-100 flex items-center justify-center gap-2">
-            <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={34} color={agent?.color} />
+            <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={34} color={agent?.color} status={agent?.status} />
             <span>{agent?.name ?? "Agent"}</span>
             <Badge tone={phase === "listening" ? "green" : phase === "speaking" ? "purple" : phase === "thinking" ? "yellow" : "neutral"}>
               {phase}
@@ -1482,7 +1484,7 @@ function MessageBlock({
     <div className={cx("group flex gap-3 fade-in", isUser && "flex-row-reverse")}>
       {!isUser && (
         <div className="shrink-0 mt-0.5">
-          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={40} color={agent?.color} />
+          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={40} color={agent?.color} status={agent?.status} />
         </div>
       )}
       <div className={cx("min-w-0 max-w-[85%]", isUser && "flex flex-col items-end")}>

@@ -2,6 +2,7 @@ import React from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { cx } from "../lib/format";
 import { Section3DIcon, type SectionIconId } from "./Bevel3DIcons";
+import { LivingEyesOverlay, useLivingAgent } from "./AgentLivingAvatar";
 import { triggerAnimePop } from "./MotionStudio";
 
 export interface AgentAvatarOption {
@@ -349,15 +350,20 @@ export function Avatar({
   value,
   size = 36,
   color,
+  status,
+  interactive = true,
   className,
 }: {
   value: string;
   size?: number;
   color?: string;
+  status?: string;
+  interactive?: boolean;
   className?: string;
 }) {
   const { src, fallbackText } = resolveAvatarSrc(value);
   const accent = color || "#6c5ce7";
+  const living = useLivingAgent({ src, status, interactive, maxTiltDeg: 14 });
 
   if (!src) {
     return (
@@ -375,29 +381,42 @@ export function Avatar({
 
   return (
     <div
+      ref={living.rootRef}
+      data-agent-living="1"
+      data-blinking={living.blinking ? "1" : "0"}
+      data-working={living.working ? "1" : "0"}
+      data-gaze={`${living.gaze.nx.toFixed(2)},${living.gaze.ny.toFixed(2)}`}
       className={cx(
-        "agent-3d-scene relative flex items-center justify-center shrink-0 select-none transition-transform duration-200 hover:scale-105",
+        "agent-3d-scene relative flex items-center justify-center shrink-0 select-none touch-none",
         className,
       )}
       style={{ width: size, height: size }}
     >
-      <img
-        src={src}
-        alt=""
-        draggable={false}
-        className="w-full h-full object-contain transition-transform duration-200"
+      <div
+        className="relative w-full h-full aspect-square transition-transform duration-150 ease-out"
         style={{
-          transform: "perspective(520px) rotateY(-5deg) rotateX(2deg) translateZ(6px)",
+          transform: `perspective(520px) translate3d(${living.moveX.toFixed(2)}px, ${living.moveY.toFixed(2)}px, ${living.pointerActive ? 12 : 6}px) rotateX(${living.tiltRx.toFixed(2)}deg) rotateY(${living.tiltRy.toFixed(2)}deg) scale(${living.pointerActive ? 1.07 : 1})`,
           filter: `drop-shadow(0 ${Math.max(4, Math.round(size * 0.13))}px ${Math.max(6, Math.round(size * 0.22))}px rgba(0,0,0,0.52)) drop-shadow(0 0 ${Math.max(5, Math.round(size * 0.16))}px ${accent}38)`,
         }}
-      />
+      >
+        <img src={src} alt="" draggable={false} className="w-full h-full object-contain" />
+        {living.rig && (
+          <LivingEyesOverlay
+            rig={living.rig}
+            gaze={living.gaze}
+            blinking={living.blinking}
+            pointerActive={living.pointerActive}
+          />
+        )}
+      </div>
     </div>
   );
 }
 
 /**
  * Large interactive 3D perspective stage for transparent agent characters:
- * pointer-responsive 3D tilt, ambient rim glow, Z-pop elevation, and ground shadow disc.
+ * cursor/touch gaze tracking, 3D tilt & lean toward pointer, natural & working eye blinks,
+ * ambient rim glow, Z-pop elevation, and ground shadow disc.
  */
 export function AgentStage3D({
   value,
@@ -416,42 +435,27 @@ export function AgentStage3D({
 }) {
   const { src, fallbackText } = resolveAvatarSrc(value);
   const accent = color || "#6c5ce7";
-  const [tilt, setTilt] = React.useState<{ rx: number; ry: number; active: boolean }>({
-    rx: 2,
-    ry: -6,
-    active: false,
-  });
-
-  const handleMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!interactive) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-    setTilt({
-      rx: Math.max(-14, Math.min(14, -ny * 14)),
-      ry: Math.max(-18, Math.min(18, nx * 18)),
-      active: true,
-    });
-  };
-
-  const resetTilt = () => setTilt({ rx: 2, ry: -6, active: false });
+  const living = useLivingAgent({ src, status, interactive, maxTiltDeg: 17 });
 
   return (
     <div
-      onPointerMove={handleMove}
-      onPointerLeave={resetTilt}
+      ref={living.rootRef}
+      data-agent-living="1"
+      data-blinking={living.blinking ? "1" : "0"}
+      data-working={living.working ? "1" : "0"}
+      data-gaze={`${living.gaze.nx.toFixed(2)},${living.gaze.ny.toFixed(2)}`}
       className={cx(
-        "agent-3d-scene relative flex items-center justify-center shrink-0 select-none cursor-grab active:cursor-grabbing",
+        "agent-3d-scene relative flex items-center justify-center shrink-0 select-none touch-none cursor-grab active:cursor-grabbing",
         className,
       )}
       style={{ width: size, height: Math.round(size * 1.06) }}
     >
-      {/* Ambient 3D backdrop aura behind Z-plane */}
+      {/* Ambient 3D backdrop aura behind Z-plane (smooth non-blurred radial falloff prevents preserve-3d box clipping) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-2 rounded-full blur-2xl opacity-55 transition-opacity duration-300"
+        className="pointer-events-none absolute -inset-6 rounded-full opacity-75 transition-opacity duration-300"
         style={{
-          background: `radial-gradient(circle at 48% 44%, ${accent}72 0%, ${accent}1f 48%, transparent 74%)`,
+          background: `radial-gradient(circle at 50% 46%, ${accent}48 0%, ${accent}18 38%, transparent 66%)`,
           transform: "translateZ(-28px)",
         }}
       />
@@ -477,34 +481,41 @@ export function AgentStage3D({
         }}
       />
 
-      {/* Floating 3D Character */}
+      {/* Floating 3D Character (exact 1:1 square inner stage so eye SVG aligns cleanly) */}
       <div
-        className={cx("agent-3d-stage relative z-10 w-[90%] h-[90%] flex items-center justify-center", !tilt.active && "agent-3d-float")}
+        className={cx("agent-3d-stage relative z-10 w-[90%] aspect-square flex items-center justify-center", !living.pointerActive && "agent-3d-float")}
         style={
-          tilt.active
+          living.pointerActive
             ? {
-                transform: `translateZ(34px) scale(1.06) rotateX(${tilt.rx.toFixed(2)}deg) rotateY(${tilt.ry.toFixed(2)}deg)`,
+                transform: `translate3d(${(living.moveX * 1.4).toFixed(2)}px, ${(living.moveY * 1.4).toFixed(2)}px, 34px) scale(1.06) rotateX(${living.tiltRx.toFixed(2)}deg) rotateY(${living.tiltRy.toFixed(2)}deg)`,
               }
             : undefined
         }
       >
         {src ? (
-          <img
-            src={src}
-            alt=""
-            draggable={false}
-            className="w-full h-full object-contain"
-            style={{
-              filter: `drop-shadow(0 ${Math.round(size * 0.11)}px ${Math.round(size * 0.15)}px rgba(0,0,0,0.58)) drop-shadow(0 0 ${Math.round(size * 0.12)}px ${accent}55)`,
-            }}
-          />
+          <div className="relative w-full h-full aspect-square">
+            <img
+              src={src}
+              alt=""
+              draggable={false}
+              className="w-full h-full object-contain"
+            />
+            {living.rig && (
+              <LivingEyesOverlay
+                rig={living.rig}
+                gaze={living.gaze}
+                blinking={living.blinking}
+                pointerActive={living.pointerActive}
+              />
+            )}
+          </div>
         ) : (
           <span className="text-4xl font-semibold text-ink-100">{fallbackText}</span>
         )}
       </div>
 
       {/* Live status pulse indicator on the 3D floor */}
-      {status && (status === "working" || status === "queued") && (
+      {living.working && (
         <span
           aria-hidden="true"
           className="absolute bottom-2 right-3 h-3.5 w-3.5 rounded-full bg-amber-400 border-2 border-ink-950 pulse-dot z-20"

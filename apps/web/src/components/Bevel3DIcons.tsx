@@ -24,23 +24,23 @@ interface ThemeGlow {
 }
 
 const GLOWS: Record<SectionIconId, ThemeGlow> = {
-  chat: { glow: "rgba(99,102,241,0.45)" },
-  agents: { glow: "rgba(245,158,11,0.45)" },
-  workflows: { glow: "rgba(251,146,60,0.45)" },
-  threads: { glow: "rgba(59,130,246,0.45)" },
-  composio: { glow: "rgba(244,63,94,0.45)" },
+  chat: { glow: "rgba(99,102,241,0.48)" },
+  agents: { glow: "rgba(56,189,248,0.48)" },
+  workflows: { glow: "rgba(139,92,246,0.48)" },
+  threads: { glow: "rgba(99,102,241,0.48)" },
+  composio: { glow: "rgba(124,58,237,0.48)" },
   schedule: { glow: "rgba(239,68,68,0.45)" },
-  usage: { glow: "rgba(168,85,247,0.45)" },
-  library: { glow: "rgba(245,158,11,0.45)" },
+  usage: { glow: "rgba(168,85,247,0.48)" },
+  library: { glow: "rgba(245,158,11,0.48)" },
   providers: { glow: "rgba(148,163,184,0.45)" },
-  browser: { glow: "rgba(56,189,248,0.45)" },
-  tasks: { glow: "rgba(45,212,191,0.45)" },
-  rea: { glow: "rgba(192,38,211,0.45)" },
-  skills: { glow: "rgba(167,139,250,0.45)" },
-  help: { glow: "rgba(251,146,60,0.45)" },
-  settings: { glow: "rgba(249,115,22,0.42)" },
-  more: { glow: "rgba(56,189,248,0.42)" },
-  credits: { glow: "rgba(250,204,21,0.48)" },
+  browser: { glow: "rgba(56,189,248,0.48)" },
+  tasks: { glow: "rgba(45,212,191,0.48)" },
+  rea: { glow: "rgba(192,38,211,0.48)" },
+  skills: { glow: "rgba(250,204,21,0.48)" },
+  help: { glow: "rgba(34,211,238,0.48)" },
+  settings: { glow: "rgba(249,115,22,0.45)" },
+  more: { glow: "rgba(99,102,241,0.46)" },
+  credits: { glow: "rgba(250,204,21,0.50)" },
 };
 
 /**

@@ -44,7 +44,7 @@ export function ReaView() {
           icon="rea"
           title="REA Lab"
           subtitle="Reverse-engineer any app, then build a clean equivalent in the workspace."
-          actions={<Avatar value={store.agents.find((a) => a.id === agentId)?.avatar ?? "/avatars/scout.png"} size={56} color="#8b5cf6" />}
+          actions={<Avatar value={store.agents.find((a) => a.id === agentId)?.avatar ?? "/avatars/scout.png"} size={56} color="#8b5cf6" status={store.agents.find((a) => a.id === agentId)?.status} />}
         />
 
         <Card className="p-5">

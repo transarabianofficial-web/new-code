@@ -738,10 +738,11 @@ function ConversationRow({ conversation, active, onClick }: { conversation: Conv
   const store = useStore();
   const agent = store.agents.find((a) => a.id === conversation.agentIds[0]);
   const tasks = useAgentTasks(agent?.id);
-  const running = tasks.some((t) => t.status === "running");
+  const running = tasks.some((t) => t.status === "running" || t.status === "queued") || agent?.status === "working" || agent?.status === "queued";
 
   return (
     <button
+      data-agent-track="1"
       onClick={onClick}
       className={cx(
         "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-2xl text-left transition-all border",
@@ -756,7 +757,7 @@ function ConversationRow({ conversation, active, onClick }: { conversation: Conv
             <Hash size={17} />
           </div>
         ) : (
-          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={48} color={agent?.color} />
+          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={48} color={agent?.color} status={running ? "working" : agent?.status} />
         )}
         {running && <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-amber-400 border-2 border-ink-900 pulse-dot" />}
       </div>
@@ -839,7 +840,7 @@ function AgentDockOverlay() {
             title={`${agent.name} · ${agent.status}`}
             className="relative rounded-xl hover:scale-105 transition-transform"
           >
-            <Avatar value={agent.avatar} size={40} color={agent.color} />
+            <Avatar value={agent.avatar} size={40} color={agent.color} status={agent.status} />
             {agent.status === "working" && <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-amber-400 border border-ink-900 pulse-dot" />}
             {unread && store.settings.agentDockShowUnread && <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[var(--color-accent)] border border-ink-900" />}
           </button>

@@ -131,7 +131,7 @@ export function ThreadsView() {
                       agent.id === selectedAgent?.id ? "bg-ink-700/70 text-ink-100" : "text-ink-300 hover:bg-ink-800",
                     )}
                   >
-                    <Avatar value={agent.avatar} size={22} color={agent.color} />
+                    <Avatar value={agent.avatar} size={22} color={agent.color} status={agent.status} />
                     <div className="min-w-0 flex-1">
                       <div className="font-medium truncate">{agent.name}</div>
                       <div className="text-[10px] text-ink-400 truncate">{agent.provider}/{agent.model}</div>
@@ -207,7 +207,7 @@ export function ThreadsView() {
                     {status === "needs-you" ? (conv.unread > 0 ? `${conv.unread} unread` : "Needs reply") : "Answered"}
                   </Badge>
                   <span className="text-[11px] text-ink-500 shrink-0 hidden sm:inline">{timeAgo(conv.lastMessageAt ?? conv.createdAt)}</span>
-                  {agent && <Avatar value={agent.avatar} size={22} color={agent.color} />}
+                  {agent && <Avatar value={agent.avatar} size={22} color={agent.color} status={agent.status} />}
                 </button>
               ))}
             </div>
@@ -240,7 +240,7 @@ export function ThreadsView() {
                   <span className="flex-1 text-sm text-ink-200 truncate">{conv.title}</span>
                   <Badge tone={status === "working" ? "yellow" : "neutral"}>{status === "working" ? "Working" : "Idle"}</Badge>
                   <span className="text-[11px] text-ink-500 shrink-0">{timeAgo(conv.lastMessageAt ?? conv.createdAt)}</span>
-                  {agent && <Avatar value={agent.avatar} size={22} color={agent.color} />}
+                  {agent && <Avatar value={agent.avatar} size={22} color={agent.color} status={agent.status} />}
                 </button>
               ))}
             </div>

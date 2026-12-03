@@ -50,6 +50,7 @@ export function AgentsView({ onNew }: { onNew: () => void }) {
             <button
               key={agent.id}
               data-gsap-card="1"
+              data-agent-track="1"
               onClick={() => setSelectedId(agent.id)}
               className={cx(
                 "w-full flex items-center gap-3 p-2.5 rounded-2xl text-left transition-all border",
@@ -58,7 +59,7 @@ export function AgentsView({ onNew }: { onNew: () => void }) {
                   : "border-transparent hover:bg-[var(--chip-bg)]",
               )}
             >
-              <Avatar value={agent.avatar} size={52} color={agent.color} />
+              <Avatar value={agent.avatar} size={52} color={agent.color} status={agent.status} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
                   <span className="text-sm font-semibold tracking-wide truncate">{agent.name}</span>
@@ -249,7 +250,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
   return (
     <div className="max-w-3xl mx-auto p-8 space-y-6">
       {/* Header + 3D Stage + Inline Rename */}
-      <div className="flex items-center gap-6">
+      <div data-agent-track="1" className="flex items-center gap-6">
         <AgentStage3D value={agent.avatar} size={138} color={agent.color} status={agent.status} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">

@@ -56,7 +56,7 @@ export function TasksView() {
                       <div className="text-sm text-ink-100 truncate">{task.title}</div>
                       <div className="text-xs text-ink-400 flex items-center gap-2 mt-0.5">
                         <span className="inline-flex items-center gap-1.5">
-                          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={16} color={agent?.color} />
+                          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={22} color={agent?.color} status={task.status === "running" || task.status === "queued" ? "working" : agent?.status} />
                           {agent?.name ?? task.agentId}
                         </span>
                         <span>·</span>
