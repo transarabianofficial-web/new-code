@@ -1,0 +1,25 @@
+#!/usr/bin/env node
+// Demo OpenCode CLI fixture. Emits the same JSON event shapes as `opencode run --format json`
+// so the full OpenCrew runtime can be exercised without a real install.
+const args = process.argv.slice(2);
+if (args.includes("--version")) { console.log("opencode 1.4.0-demo"); process.exit(0); }
+if (args[0] === "models") {
+  for (const m of ["opencode/big-pickle","opencode/deepseek-v4-flash-free","opencode/glm-5.3-flash-free","opencode/mimo-v2.5-free","opencode/nemotron-3-ultra-free","opencode/beam-free","opencode/iceman-free"]) console.log(m);
+  process.exit(0);
+}
+if (args[0] === "run") {
+  const model = args[args.indexOf("--model") + 1] ?? "opencode/big-pickle";
+  const prompt = args[args.length - 1] ?? "";
+  const session = "ses_demo_" + Math.random().toString(36).slice(2, 8);
+  const emit = (o) => console.log(JSON.stringify(o));
+  const short = String(prompt).replace(/\s+/g, " ").slice(0, 90);
+  emit({ type: "text", part: { text: "I'll take a look at the workspace and then make the change." }, sessionID: session });
+  emit({ type: "tool_use", part: { tool: "bash", state: { status: "completed", input: { command: "ls -la" }, output: "AGENTS.md  src/  package.json" } } });
+  emit({ type: "tool_use", part: { tool: "read", state: { status: "completed", input: { filePath: "AGENTS.md" }, output: "# Agent instructions" } } });
+  emit({ type: "tool_use", part: { tool: "grep", state: { status: "completed", input: { pattern: "TODO" }, output: "src/app.ts:12: // TODO" } } });
+  emit({ type: "tool_use", part: { tool: "edit", state: { status: "completed", input: { filePath: "src/app.ts" }, metadata: { added: 6, removed: 2 } } } });
+  emit({ type: "text", part: { text: `\n\nDone. I reviewed the request ("${short}"), updated src/app.ts, and verified the result. DONE` } });
+  emit({ type: "step_finish", part: { cost: 0, tokens: { input: 1280, output: 240, cache: { read: 512 } } } });
+  process.exit(0);
+}
+process.exit(0);

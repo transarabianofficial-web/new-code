@@ -1,0 +1,21 @@
+services:
+  opencrew:
+    build: .
+    ports:
+      - "4777:4777"
+    environment:
+      OPENCREW_HOST: 0.0.0.0
+      OPENCREW_PORT: 4777
+      OPENCREW_DATA_DIR: /data
+      # Optional provider credentials
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GROK_API_KEY: ${GROK_API_KEY:-}
+    volumes:
+      - opencrew-data:/data
+      # Give agents a real workspace on the host if you want them to edit code.
+      - ./workspaces:/data/workspaces
+    restart: unless-stopped
+
+volumes:
+  opencrew-data:

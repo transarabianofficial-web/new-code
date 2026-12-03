@@ -1,0 +1,362 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-ink-950: #0a0c14;
+  --color-ink-900: #111522;
+  --color-ink-850: #171c2d;
+  --color-ink-800: #1e253b;
+  --color-ink-700: #2a3350;
+  --color-ink-600: #3d486e;
+  --color-ink-500: #647196;
+  --color-ink-400: #8e9aba;
+  --color-ink-300: #bcc5dc;
+  --color-ink-200: #e2e7f5;
+  --color-ink-100: #f7f9ff;
+  --color-accent: #6c5ce7;
+  --color-accent-soft: #b2a7ff;
+  --color-mint: #14b8a6;
+  --color-coral: #fb7185;
+}
+
+:root {
+  --chat-color: #6c5ce7;
+  --logo-color: #c4b5fd;
+  --line-subtle: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --chip-bg: #181e30;
+  --chip-hover: #212942;
+  --input-bg: #0b0e18;
+  --bevel-top: rgba(255, 255, 255, 0.14);
+  --bevel-bottom: rgba(2, 4, 10, 0.72);
+  --bevel-shadow: 0 12px 26px -10px rgba(2, 4, 12, 0.75), 0 4px 10px -4px rgba(0, 0, 0, 0.5);
+  --bevel-surface-grad: linear-gradient(180deg, #1b2236 0%, #131828 100%);
+  --bevel-card-grad: linear-gradient(180deg, #1c2338 0%, #131827 100%);
+  --bevel-inset-shadow: inset 0 2px 5px rgba(2, 4, 10, 0.65), inset 0 -1px 0 rgba(255, 255, 255, 0.07);
+  --danger-bg: rgba(244, 63, 94, 0.16);
+  --danger-fg: #fda4af;
+  --danger-border: rgba(244, 63, 94, 0.36);
+  --badge-neutral-bg: #1c2235;
+  --badge-neutral-fg: #dde4f3;
+  --badge-neutral-border: rgba(255, 255, 255, 0.13);
+  --badge-green-bg: rgba(20, 184, 166, 0.16);
+  --badge-green-fg: #5eead4;
+  --badge-green-border: rgba(45, 212, 191, 0.34);
+  --badge-yellow-bg: rgba(251, 191, 36, 0.15);
+  --badge-yellow-fg: #fde68a;
+  --badge-yellow-border: rgba(251, 191, 36, 0.32);
+  --badge-red-bg: rgba(244, 63, 94, 0.16);
+  --badge-red-fg: #fda4af;
+  --badge-red-border: rgba(244, 63, 94, 0.34);
+  --badge-purple-bg: rgba(124, 108, 255, 0.18);
+  --badge-purple-fg: #ddd6fe;
+  --badge-purple-border: rgba(167, 139, 250, 0.36);
+  --badge-blue-bg: rgba(56, 189, 248, 0.16);
+  --badge-blue-fg: #7dd3fc;
+  --badge-blue-border: rgba(56, 189, 248, 0.34);
+  color-scheme: dark;
+  font-family: var(--font-sans);
+  background: var(--color-ink-950);
+  color: var(--color-ink-100);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+[data-theme="light"] {
+  --color-ink-950: #edf1f8;
+  --color-ink-900: #f8faff;
+  --color-ink-850: #ffffff;
+  --color-ink-800: #e5ecf6;
+  --color-ink-700: #cfd9ea;
+  --color-ink-600: #b2bfd6;
+  --color-ink-500: #6b7892;
+  --color-ink-400: #4c5872;
+  --color-ink-300: #2e384e;
+  --color-ink-200: #182034;
+  --color-ink-100: #0a1020;
+  --color-accent: #5b4de0;
+  --color-accent-soft: #4f46e5;
+  --line-subtle: rgba(15, 23, 42, 0.09);
+  --line-strong: rgba(15, 23, 42, 0.15);
+  --chip-bg: #eef2fa;
+  --chip-hover: #e3e9f5;
+  --input-bg: #e7edf8;
+  --bevel-top: rgba(255, 255, 255, 0.96);
+  --bevel-bottom: rgba(15, 23, 42, 0.14);
+  --bevel-shadow: 0 10px 24px -10px rgba(15, 23, 42, 0.16), 0 3px 8px -3px rgba(15, 23, 42, 0.08);
+  --bevel-surface-grad: linear-gradient(180deg, #ffffff 0%, #eff3fb 100%);
+  --bevel-card-grad: linear-gradient(180deg, #ffffff 0%, #f1f5fc 100%);
+  --bevel-inset-shadow: inset 0 2px 5px rgba(15, 23, 42, 0.10), inset 0 -1px 0 rgba(255, 255, 255, 0.95);
+  --danger-bg: rgba(225, 29, 72, 0.10);
+  --danger-fg: #be123c;
+  --danger-border: rgba(225, 29, 72, 0.28);
+  --badge-neutral-bg: #eef2fa;
+  --badge-neutral-fg: #334155;
+  --badge-neutral-border: rgba(15, 23, 42, 0.13);
+  --badge-green-bg: rgba(13, 148, 136, 0.11);
+  --badge-green-fg: #0f766e;
+  --badge-green-border: rgba(13, 148, 136, 0.25);
+  --badge-yellow-bg: rgba(217, 119, 6, 0.11);
+  --badge-yellow-fg: #b45309;
+  --badge-yellow-border: rgba(217, 119, 6, 0.25);
+  --badge-red-bg: rgba(225, 29, 72, 0.11);
+  --badge-red-fg: #be123c;
+  --badge-red-border: rgba(225, 29, 72, 0.25);
+  --badge-purple-bg: rgba(91, 77, 224, 0.12);
+  --badge-purple-fg: #4c1d95;
+  --badge-purple-border: rgba(91, 77, 224, 0.24);
+  --badge-blue-bg: rgba(2, 132, 199, 0.11);
+  --badge-blue-fg: #0369a1;
+  --badge-blue-border: rgba(2, 132, 199, 0.24);
+  color-scheme: light;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background: var(--color-ink-950);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--color-ink-500) 45%, transparent) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+*::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--color-ink-500) 45%, transparent);
+  border-radius: 999px;
+}
+
+/* ---------- 3D Bevel Surface System ---------- */
+
+.glass {
+  background: var(--bevel-surface-grad);
+  box-shadow: inset 0 1px 0 var(--bevel-top);
+}
+
+.glass-popover {
+  background: var(--bevel-card-grad);
+  border: 1px solid var(--line-strong);
+  box-shadow:
+    inset 0 1.5px 0 var(--bevel-top),
+    inset 0 -2px 0 var(--bevel-bottom),
+    0 24px 52px -14px rgba(0, 0, 0, 0.55);
+}
+
+[data-theme="light"] .glass-popover {
+  box-shadow:
+    inset 0 1.5px 0 #ffffff,
+    inset 0 -2px 0 rgba(15, 23, 42, 0.10),
+    0 20px 44px -12px rgba(15, 23, 42, 0.18);
+}
+
+.surface-card,
+.bevel-card {
+  background: var(--bevel-card-grad);
+  border: 1px solid var(--line-strong);
+  box-shadow:
+    inset 0 1.5px 0 var(--bevel-top),
+    inset 0 -2px 0 var(--bevel-bottom),
+    var(--bevel-shadow);
+}
+
+.bevel-panel {
+  background: var(--bevel-surface-grad);
+  border-color: var(--line-strong);
+  box-shadow:
+    inset 0 1px 0 var(--bevel-top),
+    inset 0 -1px 0 var(--bevel-bottom);
+}
+
+.bevel-input {
+  background: var(--input-bg);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--bevel-inset-shadow);
+}
+
+.bevel-pill {
+  background: var(--bevel-card-grad);
+  border: 1px solid var(--line-strong);
+  box-shadow:
+    inset 0 1px 0 var(--bevel-top),
+    inset 0 -1.5px 0 var(--bevel-bottom),
+    0 4px 10px -4px rgba(0, 0, 0, 0.35);
+}
+
+.bevel-btn {
+  background: var(--bevel-card-grad);
+  border: 1px solid var(--line-strong);
+  box-shadow:
+    inset 0 1.5px 0 var(--bevel-top),
+    inset 0 -2.5px 0 var(--bevel-bottom),
+    0 5px 12px -4px rgba(0, 0, 0, 0.4);
+  transition: transform 120ms ease, box-shadow 120ms ease, filter 120ms ease;
+}
+.bevel-btn:hover {
+  filter: brightness(1.06);
+  transform: translateY(-0.5px);
+}
+.bevel-btn:active {
+  transform: translateY(1.5px);
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.35),
+    inset 0 -1px 0 var(--bevel-bottom);
+}
+
+.btn-primary-sheen {
+  background: linear-gradient(180deg, color-mix(in oklab, var(--color-accent) 88%, #ffffff) 0%, var(--color-accent) 60%, color-mix(in oklab, var(--color-accent) 72%, #0b0e18) 100%);
+  border: 1px solid color-mix(in oklab, var(--color-accent) 65%, #ffffff);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.36),
+    inset 0 -2.5px 0 rgba(10, 8, 34, 0.48),
+    0 8px 20px -6px color-mix(in oklab, var(--color-accent) 65%, transparent);
+}
+.btn-primary-sheen:hover {
+  filter: brightness(1.07);
+  transform: translateY(-0.5px);
+}
+.btn-primary-sheen:active {
+  transform: translateY(1.5px);
+  box-shadow:
+    inset 0 2px 4px rgba(10, 8, 34, 0.45),
+    0 3px 10px -4px color-mix(in oklab, var(--color-accent) 55%, transparent);
+}
+
+.bevel-tile {
+  position: relative;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -2.5px 0 rgba(0, 0, 0, 0.36),
+    0 6px 14px -4px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme="light"] .bevel-tile {
+  border-color: rgba(255, 255, 255, 0.72);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.65),
+    inset 0 -2.5px 0 rgba(15, 23, 42, 0.24),
+    0 6px 14px -5px rgba(15, 23, 42, 0.22);
+}
+
+.no-blur .glass,
+.no-blur .glass-popover,
+.no-blur .surface-card {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.dotted-canvas {
+  background-image: radial-gradient(color-mix(in oklab, var(--color-ink-500) 24%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.prose-chat {
+  line-height: 1.68;
+  font-size: 14.5px;
+  overflow-wrap: anywhere;
+}
+.prose-chat pre {
+  background: var(--color-ink-950);
+  border: 1px solid var(--line-subtle);
+  border-radius: 12px;
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  margin: 10px 0;
+}
+.prose-chat code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--chip-bg);
+  border: 1px solid var(--line-subtle);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+.prose-chat pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+.prose-chat p {
+  margin: 8px 0;
+}
+.prose-chat ul,
+.prose-chat ol {
+  margin: 8px 0 8px 20px;
+}
+.prose-chat h1,
+.prose-chat h2,
+.prose-chat h3 {
+  font-weight: 650;
+  margin: 14px 0 6px;
+}
+.prose-chat a {
+  color: var(--color-accent-soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.prose-chat blockquote {
+  border-left: 3px solid color-mix(in oklab, var(--color-accent) 65%, transparent);
+  padding-left: 12px;
+  color: var(--color-ink-300);
+  margin: 8px 0;
+}
+
+.step-line {
+  position: relative;
+}
+.step-line::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 22px;
+  bottom: -6px;
+  width: 1px;
+  background: var(--line-strong);
+}
+.step-line:last-child::before {
+  display: none;
+}
+
+@keyframes pulse-dot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.84);
+  }
+}
+.pulse-dot {
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.fade-in {
+  animation: fade-in 0.16s ease-out both;
+}

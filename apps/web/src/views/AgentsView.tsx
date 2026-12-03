@@ -1,0 +1,612 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Brain,
+  Check,
+  FolderOpen,
+  Globe,
+  MessageSquare,
+  Pencil,
+  Pin,
+  Play,
+  Plug,
+  Plus,
+  Square,
+  Trash2,
+  Wand2,
+  X,
+  Zap,
+} from "lucide-react";
+import type { Agent, ProviderId, Skill } from "@opencrew/contracts";
+import { PROVIDERS, defaultModelForProvider, modelsForProvider } from "@opencrew/contracts";
+import { Avatar, AvatarPicker, Badge, Button, Card, EmptyState, Input, Modal, Select, StatusDot, Textarea, Toggle } from "../components/ui";
+import { Section3DIcon } from "../components/Bevel3DIcons";
+import { useGsapStagger } from "../components/MotionStudio";
+import { useAgentTasks, useStore } from "../lib/store";
+import { cx, timeAgo } from "../lib/format";
+
+export function AgentsView({ onNew }: { onNew: () => void }) {
+  const store = useStore();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = store.agents.find((a) => a.id === selectedId) ?? store.agents[0];
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useGsapStagger(listRef, [store.agents.length]);
+
+  return (
+    <div className="h-full flex min-w-0">
+      <div className="w-[340px] shrink-0 border-r bevel-panel overflow-y-auto">
+        <div className="p-5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <Section3DIcon name="agents" size="md" active />
+            <div>
+              <h1 className="text-lg font-semibold">Agents</h1>
+              <p className="text-xs text-ink-400 mt-0.5">{store.agents.length} persistent teammates</p>
+            </div>
+          </div>
+          <Button size="sm" variant="primary" onClick={onNew}><Plus size={14} /> New</Button>
+        </div>
+        <div ref={listRef} className="px-3 pb-4 space-y-1">
+          {store.agents.map((agent) => (
+            <button
+              key={agent.id}
+              data-gsap-card="1"
+              onClick={() => setSelectedId(agent.id)}
+              className={cx(
+                "w-full flex items-center gap-3 p-2.5 rounded-2xl text-left transition-all border",
+                selected?.id === agent.id
+                  ? "bevel-card border-[var(--color-accent)]/45"
+                  : "border-transparent hover:bg-[var(--chip-bg)]",
+              )}
+            >
+              <Avatar value={agent.avatar} size={38} color={agent.color} />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-medium truncate">{agent.name}</span>
+                  <StatusDot status={agent.status} />
+                </div>
+                <div className="text-xs text-ink-400 truncate">{agent.role}</div>
+                <div className="text-[11px] text-ink-500 truncate">{agent.provider}/{agent.model}</div>
+              </div>
+            </button>
+          ))}
+          {store.agents.length === 0 && (
+            <EmptyState
+              icon={<Avatar value="/avatars/atlas.png" size={64} />}
+              title="No agents"
+              body="Create a teammate with a provider, a workspace and a role."
+              action={<Button variant="primary" onClick={onNew}>Create agent</Button>}
+            />
+          )}
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto">
+        {selected ? (
+          <AgentDetail agent={selected} />
+        ) : (
+          <EmptyState
+            icon={<Avatar value="/avatars/atlas.png" size={64} />}
+            title="Select an agent"
+            body="Pick a teammate to rename, manage skills, view cross-chat memory, and configure tools."
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AgentDetail({ agent }: { agent: Agent }) {
+  const store = useStore();
+  const tasks = useAgentTasks(agent.id);
+  const [editingName, setEditingName] = useState(false);
+  const [nameInput, setNameInput] = useState(agent.name);
+  const [instructions, setInstructions] = useState(agent.instructions);
+  const [role, setRole] = useState(agent.role);
+  const [liveModels, setLiveModels] = useState<{ id: string; name: string; free?: boolean; openSource?: boolean }[]>([]);
+  const [saving, setSaving] = useState(false);
+
+  // Manual & Automatic skill UI state
+  const [manualSkillOpen, setManualSkillOpen] = useState(false);
+  const [skillName, setSkillName] = useState("");
+  const [skillDesc, setSkillDesc] = useState("");
+  const [skillInstructions, setSkillInstructions] = useState("");
+  const [autoGoal, setAutoGoal] = useState("");
+  const [generatingSkill, setGeneratingSkill] = useState(false);
+
+  // Persistent Memory state
+  const [memoryTopic, setMemoryTopic] = useState("");
+  const [memorySummary, setMemorySummary] = useState("");
+
+  const dirty = instructions !== agent.instructions || role !== agent.role;
+
+  useEffect(() => {
+    setNameInput(agent.name);
+    setEditingName(false);
+    setInstructions(agent.instructions);
+    setRole(agent.role);
+  }, [agent.id, agent.name, agent.instructions, agent.role]);
+
+  const { request } = store;
+  useEffect(() => {
+    let cancelled = false;
+    void request<{ models: { id: string; name: string; free?: boolean; openSource?: boolean }[] }>({
+      type: "models.list",
+      provider: agent.provider,
+    })
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.models)) setLiveModels(res.models);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveModels([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [agent.provider, request]);
+
+  const modelChoices = useMemo(() => {
+    const raw =
+      liveModels.length > 0
+        ? liveModels
+        : modelsForProvider(agent.provider).map((m) => ({
+            id: m.id,
+            name: m.name,
+            free: m.free,
+            openSource: m.openSource,
+          }));
+    return agent.provider === "opencode" ? raw.filter((m) => m.free !== false) : raw;
+  }, [liveModels, agent.provider]);
+
+  const memories = useMemo(
+    () =>
+      store.memories
+        .filter((m) => m.agentId === agent.id)
+        .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt.localeCompare(a.updatedAt)),
+    [store.memories, agent.id],
+  );
+
+  const commitRename = async () => {
+    const clean = nameInput.trim();
+    setEditingName(false);
+    if (!clean || clean === agent.name) {
+      setNameInput(agent.name);
+      return;
+    }
+    await store.request({ type: "agent.update", id: agent.id, patch: { name: clean } });
+    store.pushToast("success", `Renamed agent to "${clean}"`);
+  };
+
+  const save = async () => {
+    setSaving(true);
+    await store.request({ type: "agent.update", id: agent.id, patch: { instructions, role } }).catch(() => undefined);
+    setSaving(false);
+    store.pushToast("success", "Saved agent instructions.");
+  };
+
+  const toggleSkillOnAgent = async (skillId: string) => {
+    const next = agent.skills.includes(skillId)
+      ? agent.skills.filter((s) => s !== skillId)
+      : [...agent.skills, skillId];
+    await store.request({ type: "agent.update", id: agent.id, patch: { skills: next } });
+  };
+
+  const createManualSkill = async () => {
+    if (!skillName.trim()) return;
+    const created = await store.request<Skill>({
+      type: "skill.upsert",
+      skill: {
+        name: skillName.trim(),
+        description: skillDesc.trim() || "Custom teammate skill",
+        instructions: skillInstructions.trim() || `Follow ${skillName.trim()} accurately.`,
+        targets: ["agents", "claude", "gemini"],
+      },
+    });
+    if (created?.id && !agent.skills.includes(created.id)) {
+      await store.request({ type: "agent.update", id: agent.id, patch: { skills: [...agent.skills, created.id] } });
+    }
+    setSkillName("");
+    setSkillDesc("");
+    setSkillInstructions("");
+    setManualSkillOpen(false);
+    store.pushToast("success", `Added skill "${created.name}" to ${agent.name}`);
+  };
+
+  const autoGenerateSkill = async () => {
+    if (!autoGoal.trim()) return;
+    setGeneratingSkill(true);
+    try {
+      const created = await store.request<Skill>({
+        type: "skill.generate",
+        goal: autoGoal.trim(),
+        agentId: agent.id,
+      });
+      setAutoGoal("");
+      store.pushToast("success", `Auto-generated & attached "${created.name}"`);
+    } finally {
+      setGeneratingSkill(false);
+    }
+  };
+
+  const addMemory = async () => {
+    if (!memorySummary.trim()) return;
+    await store.request({
+      type: "memory.upsert",
+      entry: {
+        agentId: agent.id,
+        topic: memoryTopic.trim() || "Preference",
+        summary: memorySummary.trim(),
+        pinned: true,
+      },
+    });
+    setMemoryTopic("");
+    setMemorySummary("");
+    store.pushToast("success", `Saved persistent memory for ${agent.name}`);
+  };
+
+  const browserAttached = agent.mcpServers.includes("mcp_browser");
+  const connectedApps = store.composio.toolkits.filter((t) => t.connected && t.enabled);
+
+  return (
+    <div className="max-w-3xl mx-auto p-8 space-y-6">
+      {/* Header + Inline Rename */}
+      <div className="flex items-start gap-4">
+        <Avatar value={agent.avatar} size={60} color={agent.color} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            {editingName ? (
+              <form
+                className="flex items-center gap-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void commitRename();
+                }}
+              >
+                <Input
+                  value={nameInput}
+                  onChange={(e) => setNameInput(e.target.value)}
+                  className="h-8 text-base font-semibold w-52"
+                  autoFocus
+                  onBlur={() => void commitRename()}
+                />
+                <Button type="submit" size="sm" variant="primary"><Check size={13} /></Button>
+              </form>
+            ) : (
+              <>
+                <h2 className="text-xl font-semibold truncate">{agent.name}</h2>
+                <button
+                  onClick={() => setEditingName(true)}
+                  title="Rename agent"
+                  className="h-7 w-7 rounded-lg hover:bg-[var(--chip-hover)] flex items-center justify-center text-ink-400 hover:text-ink-100"
+                >
+                  <Pencil size={13} />
+                </button>
+              </>
+            )}
+            <StatusDot status={agent.status} />
+            <span className="text-xs text-ink-400">{agent.status}</span>
+          </div>
+          <p className="text-sm text-ink-400 mt-0.5">{agent.role}</p>
+          <div className="flex flex-wrap gap-1.5 mt-2">
+            <Badge tone="purple">{agent.provider}</Badge>
+            <Badge>{agent.model}</Badge>
+            {browserAttached && <Badge tone="green"><Globe size={10} /> Virtual Browser</Badge>}
+            {connectedApps.length > 0 && <Badge tone="blue"><Plug size={10} /> {connectedApps.length} Composio</Badge>}
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              const conv = store.conversations.find((c) => c.kind === "dm" && c.agentIds[0] === agent.id);
+              if (conv) {
+                store.setActiveConversationId(conv.id);
+                store.setView({ kind: "chat" });
+              }
+            }}
+          >
+            <MessageSquare size={13} /> Chat
+          </Button>
+          {agent.status === "working" || agent.status === "queued" ? (
+            <Button size="sm" variant="danger" onClick={() => void store.request({ type: "agent.stop", id: agent.id })}>
+              <Square size={12} /> Stop
+            </Button>
+          ) : (
+            <Button size="sm" variant="secondary" onClick={() => void store.request({ type: "agent.start", id: agent.id })}>
+              <Play size={12} /> Resume
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              if (confirm(`Remove ${agent.name}?`)) void store.request({ type: "agent.delete", id: agent.id });
+            }}
+          >
+            <Trash2 size={13} />
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-3">
+        <InfoCard label="Workspace" value={agent.workspacePath || "Not created"} icon={<FolderOpen size={14} />} />
+        <InfoCard label="Queued" value={String(tasks.filter((t) => t.status === "queued" || t.status === "running").length)} icon={<Zap size={14} />} />
+        <InfoCard label="Last active" value={agent.lastActiveAt ? timeAgo(agent.lastActiveAt) : "Never"} icon={<Play size={14} />} />
+      </div>
+
+      {/* Identity, Provider, Model & Instructions */}
+      <Card className="p-5 space-y-4">
+        <div>
+          <label className="text-xs font-medium text-ink-300 block mb-2">Cute 3D Agent Icon</label>
+          <AvatarPicker
+            value={agent.avatar}
+            onChange={(nextAvatar) =>
+              void store.request({ type: "agent.update", id: agent.id, patch: { avatar: nextAvatar } })
+            }
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="text-xs font-medium text-ink-300">Provider CLI / runtime</label>
+            <Select
+              value={agent.provider}
+              onChange={(e) => {
+                const next = e.target.value as ProviderId;
+                void store.request({
+                  type: "agent.update",
+                  id: agent.id,
+                  patch: { provider: next, model: defaultModelForProvider(next) },
+                });
+              }}
+              className="mt-1.5 w-full"
+            >
+              {PROVIDERS.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <label className="text-xs font-medium text-ink-300">Model</label>
+            <Select
+              value={agent.model}
+              onChange={(e) => void store.request({ type: "agent.update", id: agent.id, patch: { model: e.target.value } })}
+              className="mt-1.5 w-full"
+            >
+              {!modelChoices.some((m) => m.id === agent.model) && <option value={agent.model}>{agent.model}</option>}
+              {modelChoices.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}{m.free ? " · free" : ""}{m.openSource ? " · OSS" : ""}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </div>
+        <Toggle
+          label="Virtual Browser tool (auto-connect)"
+          description="Give this agent live DOM reading, clicks, screenshots, and web browsing."
+          checked={browserAttached}
+          onChange={(v) => {
+            const next = v
+              ? Array.from(new Set([...agent.mcpServers, "mcp_browser"]))
+              : agent.mcpServers.filter((idVal) => idVal !== "mcp_browser");
+            void store.request({ type: "agent.update", id: agent.id, patch: { mcpServers: next } });
+          }}
+        />
+        <Toggle
+          label="Auto-approve tool calls"
+          description="Let this agent run commands and edit workspace files without waiting for approval."
+          checked={agent.autoApprove}
+          onChange={(v) => void store.request({ type: "agent.update", id: agent.id, patch: { autoApprove: v } })}
+        />
+        <div>
+          <label className="text-xs font-medium text-ink-300">Role</label>
+          <Input value={role} onChange={(e) => setRole(e.target.value)} className="mt-1.5" />
+        </div>
+        <div>
+          <label className="text-xs font-medium text-ink-300">Instructions</label>
+          <Textarea
+            value={instructions}
+            onChange={(e) => setInstructions(e.target.value)}
+            rows={5}
+            placeholder="Describe how this teammate should work, what it owns, and what good output looks like."
+            className="mt-1.5"
+          />
+          <p className="text-[11px] text-ink-500 mt-1.5">Written to {agent.instructionFile} alongside active skills &amp; persistent memory.</p>
+        </div>
+        <div className="flex justify-end">
+          <Button variant="primary" size="sm" disabled={!dirty || saving} onClick={() => void save()}>
+            {saving ? "Saving…" : "Save instructions"}
+          </Button>
+        </div>
+      </Card>
+
+      {/* Skills: Toggle, Manual Add & Automatic Generation */}
+      <Card className="p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-400">Skills ({agent.skills.length} active)</h3>
+            <p className="text-xs text-ink-400 mt-0.5">Add skills manually or let OpenCrew auto-generate a skill from any workflow goal.</p>
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => setManualSkillOpen(true)}>
+            <Plus size={13} /> Add manual skill
+          </Button>
+        </div>
+
+        {/* Auto-generate skill bar */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void autoGenerateSkill();
+          }}
+          className="flex items-center gap-2 p-2.5 rounded-xl bg-[var(--chip-bg)] border border-[var(--line-subtle)]"
+        >
+          <Wand2 size={14} className="text-[var(--color-accent-soft)] shrink-0 ml-1" />
+          <Input
+            value={autoGoal}
+            onChange={(e) => setAutoGoal(e.target.value)}
+            placeholder="Describe a skill to auto-generate (e.g., Export Canva social banners & post to Slack)…"
+            className="flex-1 h-8 text-xs"
+          />
+          <Button type="submit" size="sm" variant="primary" disabled={!autoGoal.trim() || generatingSkill}>
+            {generatingSkill ? "Generating…" : "Auto-generate"}
+          </Button>
+        </form>
+
+        <div className="flex flex-wrap gap-2">
+          {store.skills.map((skill) => {
+            const active = agent.skills.includes(skill.id);
+            return (
+              <button
+                key={skill.id}
+                onClick={() => void toggleSkillOnAgent(skill.id)}
+                title={skill.description}
+                className={cx(
+                  "px-3 py-1.5 rounded-xl text-xs border transition-all flex items-center gap-1.5",
+                  active
+                    ? "bg-[var(--color-accent)]/20 border-[var(--color-accent)]/45 text-ink-100 font-medium"
+                    : "bg-[var(--chip-bg)] border-[var(--line-subtle)] text-ink-400 hover:text-ink-100 hover:bg-[var(--chip-hover)]",
+                )}
+              >
+                {active && <Check size={11} className="text-[var(--color-accent-soft)]" />}
+                <span>{skill.name}</span>
+                {!skill.builtin && <span className="text-[10px] text-emerald-400">custom</span>}
+              </button>
+            );
+          })}
+        </div>
+      </Card>
+
+      {/* Cross-Conversation Persistent Memory */}
+      <Card className="p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-400 flex items-center gap-1.5">
+              <Brain size={13} className="text-[var(--color-accent-soft)]" />
+              Persistent Memory Across Conversations ({memories.length})
+            </h3>
+            <p className="text-xs text-ink-400 mt-0.5">
+              Automatically remembered from past chats (including single-turn topics before auto-cleanup) and injected into new conversations.
+            </p>
+          </div>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void addMemory();
+          }}
+          className="grid grid-cols-[140px_1fr_auto] gap-2"
+        >
+          <Input
+            value={memoryTopic}
+            onChange={(e) => setMemoryTopic(e.target.value)}
+            placeholder="Topic"
+            className="h-8 text-xs"
+          />
+          <Input
+            value={memorySummary}
+            onChange={(e) => setMemorySummary(e.target.value)}
+            placeholder="Add persistent context or preference for this agent to remember…"
+            className="h-8 text-xs"
+          />
+          <Button type="submit" size="sm" variant="secondary" disabled={!memorySummary.trim()}>
+            Save memory
+          </Button>
+        </form>
+
+        <div className="space-y-2 max-h-60 overflow-y-auto">
+          {memories.map((mem) => (
+            <div key={mem.id} className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[var(--chip-bg)] border border-[var(--line-subtle)] text-xs">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-ink-100">{mem.topic}</span>
+                  <span className="text-[10px] text-ink-500">{timeAgo(mem.updatedAt)}</span>
+                </div>
+                <p className="text-ink-300 mt-0.5 leading-relaxed">{mem.summary}</p>
+              </div>
+              <button
+                onClick={() =>
+                  void store.request({
+                    type: "memory.upsert",
+                    entry: { ...mem, pinned: !mem.pinned },
+                  })
+                }
+                title={mem.pinned ? "Unpin memory" : "Pin memory"}
+                className={cx("p-1 rounded hover:bg-[var(--chip-hover)]", mem.pinned ? "text-amber-400" : "text-ink-500")}
+              >
+                <Pin size={12} />
+              </button>
+              <button
+                onClick={() => void store.request({ type: "memory.delete", id: mem.id })}
+                title="Delete memory"
+                className="p-1 rounded hover:bg-[var(--chip-hover)] text-ink-500 hover:text-rose-400"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          ))}
+          {memories.length === 0 && (
+            <p className="text-xs text-ink-500">No memories stored yet — talk to {agent.name} or add a preference above.</p>
+          )}
+        </div>
+      </Card>
+
+      {/* Recent Tasks */}
+      <Card className="p-5">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-400 mb-3">Recent tasks</h3>
+        <div className="space-y-1">
+          {tasks.slice(0, 8).map((task) => (
+            <div key={task.id} className="flex items-center gap-2.5 py-1.5">
+              <StatusDot status={task.status} />
+              <span className="text-sm text-ink-200 truncate flex-1">{task.title}</span>
+              <span className="text-[11px] text-ink-500">{timeAgo(task.createdAt)}</span>
+              <Badge tone={task.status === "done" ? "green" : task.status === "failed" ? "red" : task.status === "running" ? "yellow" : "neutral"}>
+                {task.status}
+              </Badge>
+            </div>
+          ))}
+          {tasks.length === 0 && <p className="text-sm text-ink-400">No tasks yet.</p>}
+        </div>
+      </Card>
+
+      {/* Manual Skill Modal */}
+      <Modal open={manualSkillOpen} onClose={() => setManualSkillOpen(false)} title="Add manual skill" width="max-w-md">
+        <div className="space-y-3.5">
+          <div>
+            <label className="text-xs text-ink-300">Skill name</label>
+            <Input value={skillName} onChange={(e) => setSkillName(e.target.value)} placeholder="e.g., Brand Design QA" className="mt-1" autoFocus />
+          </div>
+          <div>
+            <label className="text-xs text-ink-300">Short description</label>
+            <Input value={skillDesc} onChange={(e) => setSkillDesc(e.target.value)} placeholder="What this skill achieves" className="mt-1" />
+          </div>
+          <div>
+            <label className="text-xs text-ink-300">Instructions</label>
+            <Textarea
+              value={skillInstructions}
+              onChange={(e) => setSkillInstructions(e.target.value)}
+              rows={5}
+              placeholder="Step-by-step instructions injected into agent prompt & AGENTS.md"
+              className="mt-1"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button variant="ghost" onClick={() => setManualSkillOpen(false)}>Cancel</Button>
+            <Button variant="primary" disabled={!skillName.trim()} onClick={() => void createManualSkill()}>
+              Save &amp; attach skill
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+function InfoCard({ label, value, icon }: { label: string; value: string; icon: React.ReactNode }) {
+  return (
+    <Card className="p-3.5">
+      <div className="flex items-center gap-1.5 text-[11px] text-ink-400">{icon} {label}</div>
+      <div className="text-sm text-ink-100 mt-1 truncate" title={value}>{value}</div>
+    </Card>
+  );
+}
