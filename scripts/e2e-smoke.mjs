@@ -256,6 +256,10 @@ for (const name of ["atlas", "scout", "gem", "forge", "nova", "cipher"]) {
   const r = await fetch(`${baseHttpUrl}/avatars/${name}.png`);
   check(`Uploaded agent avatar ${name}.png served`, r.status === 200 && (r.headers.get("content-type") ?? "").startsWith("image/"));
 }
+for (const sec of ["chat", "agents", "workflows", "threads", "composio", "schedule", "usage", "library", "providers", "browser", "tasks", "rea", "skills", "help", "settings", "more", "credits"]) {
+  const r = await fetch(`${baseHttpUrl}/icons/3d/${sec}.png`);
+  check(`3dicons.co section icon ${sec}.png served`, r.status === 200 && (r.headers.get("content-type") ?? "").startsWith("image/"));
+}
 
 const memEntry = await req({ type: "memory.upsert", entry: { agentId: agent.id, topic: "Brand Colors", summary: "Always use cosmic indigo and mint", pinned: true } });
 check("agent memory persisted", Boolean(memEntry.id));

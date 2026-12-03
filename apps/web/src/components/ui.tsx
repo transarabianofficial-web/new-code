@@ -12,12 +12,12 @@ export interface AgentAvatarOption {
 }
 
 export const AGENT_AVATARS: readonly AgentAvatarOption[] = [
-  { id: "atlas", label: "Atlas · Headphones", path: "/avatars/atlas.png", accent: "#2563eb" },
-  { id: "scout", label: "Scout · Top Hat", path: "/avatars/scout.png", accent: "#84cc16" },
-  { id: "gem", label: "Gem · Glasses", path: "/avatars/gem.png", accent: "#eab308" },
-  { id: "forge", label: "Forge · Hard Hat", path: "/avatars/forge.png", accent: "#ef4444" },
-  { id: "nova", label: "Nova · Sunhat", path: "/avatars/nova.png", accent: "#ec4899" },
-  { id: "cipher", label: "Cipher · Beanie", path: "/avatars/cipher.png", accent: "#8b5cf6" },
+  { id: "01", label: "AGENT 01 · Headphones", path: "/avatars/atlas.png", accent: "#2563eb" },
+  { id: "02", label: "AGENT 02 · Top Hat", path: "/avatars/scout.png", accent: "#84cc16" },
+  { id: "03", label: "AGENT 03 · Glasses", path: "/avatars/gem.png", accent: "#eab308" },
+  { id: "04", label: "AGENT 04 · Hard Hat", path: "/avatars/forge.png", accent: "#ef4444" },
+  { id: "05", label: "AGENT 05 · Sunhat", path: "/avatars/nova.png", accent: "#ec4899" },
+  { id: "06", label: "AGENT 06 · Beanie", path: "/avatars/cipher.png", accent: "#8b5cf6" },
 ] as const;
 
 const LEGACY_EMOJI_AVATAR_MAP: Record<string, string> = {
@@ -347,7 +347,7 @@ export function Spinner({ className }: { className?: string }) {
 
 export function Avatar({
   value,
-  size = 32,
+  size = 36,
   color,
   className,
 }: {
@@ -358,31 +358,158 @@ export function Avatar({
 }) {
   const { src, fallbackText } = resolveAvatarSrc(value);
   const accent = color || "#6c5ce7";
-  const radius = size >= 48 ? "rounded-2xl" : size >= 28 ? "rounded-xl" : "rounded-lg";
+
+  if (!src) {
+    return (
+      <div
+        className={cx(
+          "rounded-2xl relative flex items-center justify-center shrink-0 border border-[var(--line-strong)] bevel-pill select-none",
+          className,
+        )}
+        style={{ width: size, height: size, fontSize: Math.round(size * 0.5) }}
+      >
+        <span className="text-ink-100 font-semibold">{fallbackText}</span>
+      </div>
+    );
+  }
+
   return (
     <div
       className={cx(
-        radius,
-        "relative flex items-center justify-center shrink-0 overflow-hidden border border-[var(--line-strong)] select-none",
+        "agent-3d-scene relative flex items-center justify-center shrink-0 select-none transition-transform duration-200 hover:scale-105",
         className,
       )}
-      style={{
-        width: size,
-        height: size,
-        fontSize: Math.round(size * 0.5),
-        background: `linear-gradient(180deg, #eff6ff 0%, #dbeafe 100%)`,
-        boxShadow:
-          size >= 32
-            ? `inset 0 1.5px 0 rgba(255,255,255,0.85), inset 0 -2px 0 rgba(15,23,42,0.22), 0 6px 16px -6px ${accent}66`
-            : `inset 0 1px 0 rgba(255,255,255,0.75), inset 0 -1px 0 rgba(15,23,42,0.2)`,
-      }}
+      style={{ width: size, height: size }}
     >
-      {src ? (
-        <img src={src} alt="" className="w-full h-full object-cover" draggable={false} />
-      ) : (
-        <span className="text-ink-900 font-semibold">{fallbackText}</span>
+      <img
+        src={src}
+        alt=""
+        draggable={false}
+        className="w-full h-full object-contain transition-transform duration-200"
+        style={{
+          transform: "perspective(520px) rotateY(-5deg) rotateX(2deg) translateZ(6px)",
+          filter: `drop-shadow(0 ${Math.max(4, Math.round(size * 0.13))}px ${Math.max(6, Math.round(size * 0.22))}px rgba(0,0,0,0.52)) drop-shadow(0 0 ${Math.max(5, Math.round(size * 0.16))}px ${accent}38)`,
+        }}
+      />
+    </div>
+  );
+}
+
+/**
+ * Large interactive 3D perspective stage for transparent agent characters:
+ * pointer-responsive 3D tilt, ambient rim glow, Z-pop elevation, and ground shadow disc.
+ */
+export function AgentStage3D({
+  value,
+  size = 152,
+  color,
+  status,
+  className,
+  interactive = true,
+}: {
+  value: string;
+  size?: number;
+  color?: string;
+  status?: string;
+  className?: string;
+  interactive?: boolean;
+}) {
+  const { src, fallbackText } = resolveAvatarSrc(value);
+  const accent = color || "#6c5ce7";
+  const [tilt, setTilt] = React.useState<{ rx: number; ry: number; active: boolean }>({
+    rx: 2,
+    ry: -6,
+    active: false,
+  });
+
+  const handleMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!interactive) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+    setTilt({
+      rx: Math.max(-14, Math.min(14, -ny * 14)),
+      ry: Math.max(-18, Math.min(18, nx * 18)),
+      active: true,
+    });
+  };
+
+  const resetTilt = () => setTilt({ rx: 2, ry: -6, active: false });
+
+  return (
+    <div
+      onPointerMove={handleMove}
+      onPointerLeave={resetTilt}
+      className={cx(
+        "agent-3d-scene relative flex items-center justify-center shrink-0 select-none cursor-grab active:cursor-grabbing",
+        className,
       )}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/[0.14] via-transparent to-black/15" />
+      style={{ width: size, height: Math.round(size * 1.06) }}
+    >
+      {/* Ambient 3D backdrop aura behind Z-plane */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-2 rounded-full blur-2xl opacity-55 transition-opacity duration-300"
+        style={{
+          background: `radial-gradient(circle at 48% 44%, ${accent}72 0%, ${accent}1f 48%, transparent 74%)`,
+          transform: "translateZ(-28px)",
+        }}
+      />
+
+      {/* Orbital 3D ring */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-3 rounded-full border border-white/10"
+        style={{
+          transform: "translateZ(-16px) rotateX(68deg)",
+          boxShadow: `0 0 24px -4px ${accent}55, inset 0 0 18px ${accent}25`,
+        }}
+      />
+
+      {/* Ground perspective shadow */}
+      <div
+        aria-hidden="true"
+        className="agent-3d-shadow pointer-events-none absolute bottom-1 left-1/2 rounded-full blur-md"
+        style={{
+          width: Math.round(size * 0.62),
+          height: Math.round(size * 0.16),
+          background: `radial-gradient(ellipse at center, rgba(0,0,0,0.68) 0%, ${accent}33 55%, transparent 80%)`,
+        }}
+      />
+
+      {/* Floating 3D Character */}
+      <div
+        className={cx("agent-3d-stage relative z-10 w-[90%] h-[90%] flex items-center justify-center", !tilt.active && "agent-3d-float")}
+        style={
+          tilt.active
+            ? {
+                transform: `translateZ(34px) scale(1.06) rotateX(${tilt.rx.toFixed(2)}deg) rotateY(${tilt.ry.toFixed(2)}deg)`,
+              }
+            : undefined
+        }
+      >
+        {src ? (
+          <img
+            src={src}
+            alt=""
+            draggable={false}
+            className="w-full h-full object-contain"
+            style={{
+              filter: `drop-shadow(0 ${Math.round(size * 0.11)}px ${Math.round(size * 0.15)}px rgba(0,0,0,0.58)) drop-shadow(0 0 ${Math.round(size * 0.12)}px ${accent}55)`,
+            }}
+          />
+        ) : (
+          <span className="text-4xl font-semibold text-ink-100">{fallbackText}</span>
+        )}
+      </div>
+
+      {/* Live status pulse indicator on the 3D floor */}
+      {status && (status === "working" || status === "queued") && (
+        <span
+          aria-hidden="true"
+          className="absolute bottom-2 right-3 h-3.5 w-3.5 rounded-full bg-amber-400 border-2 border-ink-950 pulse-dot z-20"
+        />
+      )}
     </div>
   );
 }
@@ -396,7 +523,7 @@ export function AvatarPicker({
 }) {
   const resolved = resolveAvatarSrc(value).src;
   return (
-    <div className="grid grid-cols-6 gap-2">
+    <div className="grid grid-cols-6 gap-2.5">
       {AGENT_AVATARS.map((item) => {
         const active = resolved === item.path;
         return (
@@ -409,14 +536,14 @@ export function AvatarPicker({
             }}
             title={item.label}
             className={cx(
-              "group flex flex-col items-center gap-1 p-1.5 rounded-xl border transition-all",
+              "group flex flex-col items-center gap-1 p-2 rounded-2xl border transition-all",
               active
-                ? "bevel-card border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/35"
+                ? "bevel-card border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/40"
                 : "bevel-btn",
             )}
           >
-            <Avatar value={item.path} size={42} color={item.accent} className="group-hover:scale-105 transition-transform" />
-            <span className="text-[10px] text-ink-200 font-medium truncate max-w-full capitalize">{item.id}</span>
+            <Avatar value={item.path} size={54} color={item.accent} className="group-hover:scale-110 transition-transform" />
+            <span className="text-[10px] text-ink-200 font-semibold tracking-wider truncate max-w-full">AGENT {item.id}</span>
           </button>
         );
       })}

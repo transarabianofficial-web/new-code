@@ -236,15 +236,16 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       if (!agent) throw new Error("Agent not found");
       const previousName = agent.name;
       Object.assign(agent, request.patch, { updatedAt: now() });
+      if (typeof agent.name === "string") agent.name = agent.name.trim() || previousName;
       const member = store.member(`member_${agent.id}`);
       if (member && (request.patch.avatar || request.patch.name)) {
         if (request.patch.avatar) member.avatar = agent.avatar;
         if (request.patch.name) member.name = agent.name;
         store.upsertMember(member);
       }
-      if (request.patch.name && request.patch.name !== previousName) {
+      if (request.patch.name && agent.name !== previousName) {
         for (const conv of store.conversations) {
-          if (conv.kind === "dm" && conv.agentIds[0] === agent.id && conv.title === previousName) {
+          if (conv.kind === "dm" && conv.agentIds[0] === agent.id && conv.title.trim() === previousName.trim()) {
             conv.title = agent.name;
             store.upsertConversation(conv);
           }

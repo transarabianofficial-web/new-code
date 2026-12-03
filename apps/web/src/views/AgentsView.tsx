@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import type { Agent, ProviderId, Skill } from "@opencrew/contracts";
 import { PROVIDERS, defaultModelForProvider, modelsForProvider } from "@opencrew/contracts";
-import { Avatar, AvatarPicker, Badge, Button, Card, EmptyState, Input, Modal, Select, StatusDot, Textarea, Toggle } from "../components/ui";
+import { AgentStage3D, Avatar, AvatarPicker, Badge, Button, Card, EmptyState, Input, Modal, Select, StatusDot, Textarea, Toggle } from "../components/ui";
 import { Section3DIcon } from "../components/Bevel3DIcons";
 import { useGsapStagger } from "../components/MotionStudio";
 import { useAgentTasks, useStore } from "../lib/store";
@@ -58,10 +58,10 @@ export function AgentsView({ onNew }: { onNew: () => void }) {
                   : "border-transparent hover:bg-[var(--chip-bg)]",
               )}
             >
-              <Avatar value={agent.avatar} size={38} color={agent.color} />
+              <Avatar value={agent.avatar} size={52} color={agent.color} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-medium truncate">{agent.name}</span>
+                  <span className="text-sm font-semibold tracking-wide truncate">{agent.name}</span>
                   <StatusDot status={agent.status} />
                 </div>
                 <div className="text-xs text-ink-400 truncate">{agent.role}</div>
@@ -71,7 +71,7 @@ export function AgentsView({ onNew }: { onNew: () => void }) {
           ))}
           {store.agents.length === 0 && (
             <EmptyState
-              icon={<Avatar value="/avatars/atlas.png" size={64} />}
+              icon={<AgentStage3D value="/avatars/atlas.png" size={120} />}
               title="No agents"
               body="Create a teammate with a provider, a workspace and a role."
               action={<Button variant="primary" onClick={onNew}>Create agent</Button>}
@@ -85,7 +85,7 @@ export function AgentsView({ onNew }: { onNew: () => void }) {
           <AgentDetail agent={selected} />
         ) : (
           <EmptyState
-            icon={<Avatar value="/avatars/atlas.png" size={64} />}
+            icon={<AgentStage3D value="/avatars/atlas.png" size={136} />}
             title="Select an agent"
             body="Pick a teammate to rename, manage skills, view cross-chat memory, and configure tools."
           />
@@ -248,9 +248,9 @@ function AgentDetail({ agent }: { agent: Agent }) {
 
   return (
     <div className="max-w-3xl mx-auto p-8 space-y-6">
-      {/* Header + Inline Rename */}
-      <div className="flex items-start gap-4">
-        <Avatar value={agent.avatar} size={60} color={agent.color} />
+      {/* Header + 3D Stage + Inline Rename */}
+      <div className="flex items-center gap-6">
+        <AgentStage3D value={agent.avatar} size={138} color={agent.color} status={agent.status} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             {editingName ? (

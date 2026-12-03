@@ -752,11 +752,11 @@ function ConversationRow({ conversation, active, onClick }: { conversation: Conv
     >
       <div className="relative shrink-0">
         {conversation.kind === "channel" ? (
-          <div className="h-9 w-9 rounded-xl bevel-tile bg-ink-800 flex items-center justify-center text-ink-100">
-            <Hash size={15} />
+          <div className="h-11 w-11 rounded-xl bevel-tile bg-ink-800 flex items-center justify-center text-ink-100">
+            <Hash size={17} />
           </div>
         ) : (
-          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={38} color={agent?.color} />
+          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={48} color={agent?.color} />
         )}
         {running && <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-amber-400 border-2 border-ink-900 pulse-dot" />}
       </div>
@@ -839,7 +839,7 @@ function AgentDockOverlay() {
             title={`${agent.name} · ${agent.status}`}
             className="relative rounded-xl hover:scale-105 transition-transform"
           >
-            <Avatar value={agent.avatar} size={32} color={agent.color} />
+            <Avatar value={agent.avatar} size={40} color={agent.color} />
             {agent.status === "working" && <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-amber-400 border border-ink-900 pulse-dot" />}
             {unread && store.settings.agentDockShowUnread && <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[var(--color-accent)] border border-ink-900" />}
           </button>

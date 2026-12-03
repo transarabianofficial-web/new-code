@@ -1,8 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ProviderId } from "@opencrew/contracts";
 import { PROVIDERS, defaultModelForProvider, modelsForProvider } from "@opencrew/contracts";
-import { AGENT_AVATARS, Avatar, AvatarPicker, Badge, Button, Input, Modal, Select, Textarea } from "../components/ui";
+import { AGENT_AVATARS, AgentStage3D, AvatarPicker, Badge, Button, Input, Modal, Select, Textarea } from "../components/ui";
 import { useStore } from "../lib/store";
+
+function nextAgentDefaultName(existing: { name: string }[]): string {
+  const used = new Set(existing.map((a) => a.name.trim().toUpperCase()));
+  let idx = 1;
+  while (used.has(`AGENT ${String(idx).padStart(2, "0")}`)) idx += 1;
+  return `AGENT ${String(idx).padStart(2, "0")}`;
+}
 
 const ROLES = [
   "AI teammate",
@@ -36,10 +43,13 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
   const [acpCommand, setAcpCommand] = useState("");
   const [skills, setSkills] = useState<string[]>(["skill_code_review", "skill_browser"]);
   const [creating, setCreating] = useState(false);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
-    setName("");
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!justOpened) return;
+    setName(nextAgentDefaultName(store.agents));
     const used = new Set(store.agents.map((a) => a.avatar));
     const nextAvatar = AGENT_AVATARS.find((opt) => !used.has(opt.path))?.path ?? AGENT_AVATARS[store.agents.length % AGENT_AVATARS.length]!.path;
     setAvatar(nextAvatar);
@@ -111,12 +121,12 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
   return (
     <Modal open={open} onClose={onClose} title="New AI teammate" width="max-w-xl">
       <div className="space-y-4">
-        <div className="flex items-center gap-3 p-3 rounded-xl bg-[var(--chip-bg)] border border-[var(--line-subtle)]">
-          <Avatar value={avatar} size={46} />
+        <div className="flex items-center gap-4 p-3.5 rounded-2xl bg-[var(--chip-bg)] border border-[var(--line-subtle)]">
+          <AgentStage3D value={avatar} size={90} />
           <div className="flex-1 grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-medium text-ink-300">Name</label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Atlas" className="mt-1" autoFocus />
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="AGENT 07" className="mt-1" autoFocus />
             </div>
             <div>
               <label className="text-xs font-medium text-ink-300">Role</label>

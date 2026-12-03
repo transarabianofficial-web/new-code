@@ -241,7 +241,7 @@ winget install Hibbiki.Chromium # Windows</pre>
         {activeAgent ? (
           <Avatar
             value={activeAgent.avatar}
-            size={34}
+            size={42}
             color={activeAgent.color || "#0ea5e9"}
           />
         ) : (
@@ -425,7 +425,7 @@ winget install Hibbiki.Chromium # Windows</pre>
               </button>
               {activeAgent && (
                 <span className="flex items-center gap-1.5 text-ink-200 pl-2 border-l border-[var(--line-subtle)]">
-                  <Avatar value={activeAgent.avatar} size={16} color={activeAgent.color} />
+                  <Avatar value={activeAgent.avatar} size={22} color={activeAgent.color} />
                   {activeAgent.name}
                 </span>
               )}

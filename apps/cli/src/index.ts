@@ -67,7 +67,7 @@ async function main(): Promise<void> {
     switch (command) {
       case "agents": {
         if (snapshot.agents.length === 0) {
-          console.log("No agents yet. Create one: opencrew agent add Atlas --provider opencode --model opencode/big-pickle");
+          console.log("No agents yet. Create one: opencrew agent add \"AGENT 01\" --provider opencode --model opencode/big-pickle");
           break;
         }
         for (const agent of snapshot.agents) printAgent(agent);
@@ -222,7 +222,7 @@ async function chatLoop(client: CrewClient, snapshot: Snapshot, agentRef?: strin
   } else if (snapshot.agents.length > 0) {
     agent = snapshot.agents[0]!;
   } else {
-    agent = (await client.request({ type: "agent.create", input: { name: "Atlas", provider: "opencode", model: "opencode/big-pickle", role: "AI teammate" } })) as Agent;
+    agent = (await client.request({ type: "agent.create", input: { name: "AGENT 01", provider: "opencode", model: "opencode/big-pickle", role: "AI teammate" } })) as Agent;
     console.log(`${c.green}Created ${agent.name} on OpenCode free models.${c.reset}`);
   }
   let conversation = snapshot.conversations.find((c) => c.kind === "dm" && c.agentIds[0] === agent.id);

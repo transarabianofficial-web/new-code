@@ -43,7 +43,7 @@ import {
 } from "lucide-react";
 import type { Agent, AgentStep, Attachment, Message, ProviderId, Skill, WorkspaceFile } from "@opencrew/contracts";
 import { PROVIDERS, modelsForProvider } from "@opencrew/contracts";
-import { Avatar, Badge, Button, EmptyState, IconButton, Input, Modal, Textarea, StatusDot } from "../components/ui";
+import { AgentStage3D, Avatar, Badge, Button, EmptyState, IconButton, Input, Modal, Textarea, StatusDot } from "../components/ui";
 import { MotionFade, MotionPopover, VoiceOrbCanvas, triggerAnimePop } from "../components/MotionStudio";
 import { Markdown } from "../lib/markdown";
 import { useStore, useConversationMessages } from "../lib/store";
@@ -91,6 +91,10 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   // Voice conversation modal
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
 
+  // Inline agent rename state in chat header
+  const [renamingAgent, setRenamingAgent] = useState(false);
+  const [renameInput, setRenameInput] = useState(agent?.name ?? "");
+
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -111,6 +115,23 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   useEffect(() => {
     if (agent?.provider) setBrowseProvider(agent.provider);
   }, [agent?.id, agent?.provider]);
+
+  useEffect(() => {
+    setRenamingAgent(false);
+    setRenameInput(agent?.name ?? "");
+  }, [agent?.id, agent?.name]);
+
+  const commitAgentRename = async () => {
+    if (!agent) return;
+    const clean = renameInput.trim();
+    setRenamingAgent(false);
+    if (!clean || clean === agent.name) {
+      setRenameInput(agent.name);
+      return;
+    }
+    await store.request({ type: "agent.update", id: agent.id, patch: { name: clean } });
+    store.pushToast("success", `Renamed agent to "${clean}"`);
+  };
 
   const agentThreads = useMemo(
     () =>
@@ -199,7 +220,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   if (!conversation) {
     return (
       <EmptyState
-        icon={<Avatar value="/avatars/atlas.png" size={72} />}
+        icon={<AgentStage3D value="/avatars/atlas.png" size={140} color="#6c5ce7" />}
         title="Welcome to OpenCrew"
         body="Create your first AI teammate. It runs on OpenCode's free & GLM models by default — no account needed."
         action={<Button variant="primary" onClick={() => store.setView({ kind: "agents" })}>Create an agent</Button>}
@@ -437,14 +458,53 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
       <div className={cx("flex-1 min-w-0 flex flex-col relative", store.settings.chatBackground === "subtle-grid" && "dotted-canvas")}>
         {/* Top Bar */}
         <header
-          className="h-12 shrink-0 border-b bevel-panel px-4 flex items-center gap-2 z-20"
+          className="h-14 shrink-0 border-b bevel-panel px-4 flex items-center gap-2.5 z-20"
           onClick={(e) => e.stopPropagation()}
         >
-          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={30} color={agent?.color ?? "#7c6cff"} />
+          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={40} color={agent?.color ?? "#7c6cff"} />
 
-          <span className="text-xs font-semibold uppercase tracking-wide px-2.5 py-1 rounded-xl bevel-pill text-ink-100">
-            {agent?.name ?? conversation.title}
-          </span>
+          {agent && renamingAgent ? (
+            <form
+              className="flex items-center gap-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void commitAgentRename();
+              }}
+            >
+              <Input
+                value={renameInput}
+                onChange={(e) => setRenameInput(e.target.value)}
+                onBlur={() => void commitAgentRename()}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setRenamingAgent(false);
+                    setRenameInput(agent.name);
+                  }
+                }}
+                className="h-7 w-32 text-xs font-semibold uppercase tracking-wide"
+                autoFocus
+              />
+              <button
+                type="submit"
+                title="Save name"
+                className="h-7 w-7 rounded-lg bevel-btn flex items-center justify-center text-emerald-400"
+              >
+                <Check size={12} />
+              </button>
+            </form>
+          ) : (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => agent && setRenamingAgent(true)}
+                title={agent ? "Click to rename agent" : undefined}
+                className="text-xs font-semibold uppercase tracking-wide px-2.5 py-1 rounded-xl bevel-pill text-ink-100 hover:border-[var(--color-accent)] transition-colors inline-flex items-center gap-1.5"
+              >
+                <span>{agent?.name ?? conversation.title}</span>
+                {agent && <Pencil size={10} className="text-ink-400" />}
+              </button>
+            </div>
+          )}
 
           {/* Thread switcher */}
           <div className="relative flex items-center gap-1 min-w-0">
@@ -734,11 +794,16 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
           <div className="max-w-3xl mx-auto px-5 py-6 space-y-5">
             {visibleMessages.length === 0 ? (
-              <MotionFade className="text-center py-14">
+              <MotionFade className="text-center py-10">
                 <div className="flex justify-center">
-                  <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={76} color={agent?.color} />
+                  <AgentStage3D
+                    value={agent?.avatar ?? "/avatars/atlas.png"}
+                    size={188}
+                    color={agent?.color}
+                    status={agent?.status}
+                  />
                 </div>
-                <h2 className="mt-4 text-xl font-semibold tracking-tight">{agent?.name ?? conversation.title}</h2>
+                <h2 className="mt-2 text-2xl font-semibold tracking-tight">{agent?.name ?? conversation.title}</h2>
                 <p className="text-sm text-ink-400 mt-1 max-w-md mx-auto">
                   {agent?.role ?? "AI teammate"}. Persistent cross-chat memory, Virtual Browser & Composio apps are ready.
                 </p>
@@ -991,9 +1056,9 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
             <button onClick={() => setInspectorOpen(false)} className="text-ink-400 hover:text-ink-100"><X size={14} /></button>
           </div>
 
-          <div className="flex items-center gap-3">
-            <Avatar value={agent.avatar} size={38} color={agent.color} />
-            <div className="min-w-0">
+          <div className="flex flex-col items-center text-center gap-1.5 p-3 rounded-2xl bg-[var(--chip-bg)] border border-[var(--line-subtle)]">
+            <AgentStage3D value={agent.avatar} size={116} color={agent.color} status={agent.status} />
+            <div className="min-w-0 w-full">
               <div className="text-sm font-semibold truncate">{agent.name}</div>
               <div className="text-xs text-ink-400 truncate">{agent.role}</div>
             </div>
@@ -1281,7 +1346,7 @@ function VoiceConversationModal({
 
         <div>
           <div className="text-sm font-semibold text-ink-100 flex items-center justify-center gap-2">
-            <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={24} color={agent?.color} />
+            <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={34} color={agent?.color} />
             <span>{agent?.name ?? "Agent"}</span>
             <Badge tone={phase === "listening" ? "green" : phase === "speaking" ? "purple" : phase === "thinking" ? "yellow" : "neutral"}>
               {phase}
@@ -1417,7 +1482,7 @@ function MessageBlock({
     <div className={cx("group flex gap-3 fade-in", isUser && "flex-row-reverse")}>
       {!isUser && (
         <div className="shrink-0 mt-0.5">
-          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={30} color={agent?.color} />
+          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={40} color={agent?.color} />
         </div>
       )}
       <div className={cx("min-w-0 max-w-[85%]", isUser && "flex flex-col items-end")}>

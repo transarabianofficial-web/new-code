@@ -4,7 +4,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/store";
-import { agentAvatar } from "../src/util";
+import { agentAvatar, nextDefaultAgentName } from "../src/util";
 import type { Agent } from "@opencrew/contracts";
 
 function makeAgent(id: string): Agent {
@@ -47,7 +47,16 @@ test("store persists and reloads", async () => {
   assert.ok(reloaded.skills.some((s) => s.id === "skill_rea_reverse_engineer"));
 });
 
-test("agentAvatar maps roles to 3D portraits and store migrates legacy emojis", async () => {
+test("agentAvatar maps roles and AGENT 01-06 to 3D portraits and store migrates legacy emojis", async () => {
+  assert.equal(agentAvatar("AGENT 01"), "/avatars/atlas.png");
+  assert.equal(agentAvatar("AGENT 02"), "/avatars/scout.png");
+  assert.equal(agentAvatar("AGENT 03"), "/avatars/gem.png");
+  assert.equal(agentAvatar("AGENT 04"), "/avatars/forge.png");
+  assert.equal(agentAvatar("AGENT 05"), "/avatars/nova.png");
+  assert.equal(agentAvatar("AGENT 06"), "/avatars/cipher.png");
+  assert.equal(agentAvatar("AGENT 07"), "/avatars/atlas.png");
+  assert.equal(nextDefaultAgentName([]), "AGENT 01");
+  assert.equal(nextDefaultAgentName(["AGENT 01", "AGENT 02"]), "AGENT 03");
   assert.equal(agentAvatar("Atlas"), "/avatars/atlas.png");
   assert.equal(agentAvatar("Scout"), "/avatars/scout.png");
   assert.equal(agentAvatar("Gem"), "/avatars/gem.png");
