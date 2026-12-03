@@ -107,26 +107,40 @@ export function useGsapStagger(containerRef: React.RefObject<HTMLElement | null>
     const el = containerRef.current;
     if (!el) return;
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    const targets = el.querySelectorAll("[data-gsap-card]");
-    if (targets.length === 0) return;
+    const allTargets = Array.from(el.querySelectorAll<HTMLElement>("[data-gsap-card]"));
+    const pending = allTargets.filter((node) => node.dataset.gsapRevealed !== "1");
+    if (pending.length === 0) return;
+
+    for (const node of pending) node.dataset.gsapRevealed = "1";
+    const animateBatch = pending.slice(0, 24);
+    for (const node of pending.slice(24)) {
+      node.style.opacity = "1";
+      node.style.transform = "";
+    }
 
     const ctx = gsap.context(() => {
       gsap.fromTo(
-        targets,
-        { opacity: 0, y: 12, scale: 0.98 },
+        animateBatch,
+        { opacity: 0, y: 10, scale: 0.985 },
         {
           opacity: 1,
           y: 0,
           scale: 1,
-          duration: 0.32,
-          stagger: 0.025,
+          duration: 0.26,
+          stagger: { amount: 0.22, from: "start" },
           ease: "power3.out",
-          clearProps: "transform",
+          clearProps: "transform,opacity",
         },
       );
     }, el);
 
-    return () => ctx.revert();
+    return () => {
+      ctx.revert();
+      for (const node of animateBatch) {
+        node.style.opacity = "1";
+        node.style.transform = "";
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 }

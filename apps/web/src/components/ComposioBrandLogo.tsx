@@ -1,6 +1,6 @@
-import React from "react";
+import React, { useSyncExternalStore } from "react";
 import type { ComposioToolkit } from "@opencrew/contracts";
-import { BRAND_VECTORS, COMPOSIO_ICON_MAP } from "./composioBrandData";
+import { COMPOSIO_BRAND_META, type EmblemMotif } from "./composioBrandData";
 import { cx } from "../lib/format";
 
 function baseSlugOf(slug: string): string {
@@ -24,14 +24,57 @@ function fallbackColor(slug: string): string {
   return FALLBACK_SWATCHES[hash % FALLBACK_SWATCHES.length]!;
 }
 
+// Lazy-loaded single chunk holding sanitized pure-vector multi-color brand SVGs
+let svgPack: Record<string, string> | null = null;
+let svgPackPromise: Promise<void> | null = null;
+const svgListeners = new Set<() => void>();
+const svgUriCache = new Map<string, string>();
+
+function ensureSvgPack(): void {
+  if (svgPack || svgPackPromise) return;
+  svgPackPromise = import("./composioBrandSvgs")
+    .then((mod) => {
+      svgPack = mod.COMPOSIO_BRAND_SVGS;
+      svgListeners.forEach((cb) => cb());
+    })
+    .catch(() => {
+      svgPack = {};
+      svgListeners.forEach((cb) => cb());
+    });
+}
+
+function subscribeSvgPack(cb: () => void): () => void {
+  svgListeners.add(cb);
+  ensureSvgPack();
+  return () => {
+    svgListeners.delete(cb);
+  };
+}
+
+const noopSubscribe = () => () => {};
+
+function getSvgPackSnapshot(): Record<string, string> | null {
+  return svgPack;
+}
+
+function getSvgDataUri(key: string, pack: Record<string, string>): string | null {
+  const cached = svgUriCache.get(key);
+  if (cached) return cached;
+  const raw = pack[key];
+  if (!raw) return null;
+  const uri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(raw)}`;
+  svgUriCache.set(key, uri);
+  return uri;
+}
+
 /**
- * Handcrafted official-style SVG brand marks for flagship Composio apps that are
- * either multicolor (Slack, Figma, Google Workspace, Microsoft) or excluded from
- * simple-icons v16 (Canva, Adobe Creative Cloud suite, LinkedIn, Salesforce, OpenAI, AWS).
+ * Handcrafted instant-render official SVG brand tiles for the Adobe Creative Cloud
+ * suite and core workspace connectors (zero async wait on first paint).
  */
-function renderCustomBrandTile(
+function renderFlagshipBrandTile(
   baseSlug: string,
   size: number,
+  name?: string,
   className?: string,
 ): React.ReactNode | null {
   const tileStyle = (bg: string, borderColor?: string): React.CSSProperties => ({
@@ -43,7 +86,6 @@ function renderCustomBrandTile(
   const cls = cx("rounded-xl bevel-tile flex items-center justify-center shrink-0 overflow-hidden select-none", className);
   const iconPx = Math.round(size * 0.58);
 
-  // Adobe Suite (authentic dark-badge + 2-letter signature color framing)
   const adobeMap: Record<string, { code: string; fg: string; bg: string }> = {
     "adobe-photoshop": { code: "Ps", fg: "#31a8ff", bg: "#001e36" },
     "adobe-illustrator": { code: "Ai", fg: "#ff9a00", bg: "#330000" },
@@ -53,13 +95,14 @@ function renderCustomBrandTile(
     "adobe-lightroom": { code: "Lr", fg: "#31a8ff", bg: "#001e36" },
     "adobe-lightroom-cloud": { code: "Lr", fg: "#31a8ff", bg: "#001e36" },
     "adobe-xd": { code: "Xd", fg: "#ff61f6", bg: "#470137" },
-    "adobe-express": { code: "Ae", fg: "#ffffff", bg: "linear-gradient(135deg,#ff3b6b,#7c3aed,#2563eb)" },
+    "adobe-express": { code: "Ex", fg: "#ffffff", bg: "linear-gradient(135deg,#ff3b6b,#7c3aed,#2563eb)" },
   };
   if (adobeMap[baseSlug]) {
     const ad = adobeMap[baseSlug]!;
     return (
       <div
         className={cls}
+        title={name}
         style={{
           width: size,
           height: size,
@@ -83,9 +126,9 @@ function renderCustomBrandTile(
     );
   }
 
-  if (baseSlug === "adobe-acrobat" || baseSlug.startsWith("adobe-")) {
+  if (baseSlug === "adobe-acrobat" || baseSlug === "adobe-frame-io") {
     return (
-      <div className={cls} style={tileStyle("linear-gradient(155deg, #fa0f00 0%, #a50600 100%)")}>
+      <div className={cls} title={name} style={tileStyle("linear-gradient(155deg, #fa0f00 0%, #a50600 100%)")}>
         <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none">
           <path d="M13.97 2H10.03L2 22h4.2l1.82-4.65h7.96L17.8 22H22L13.97 2Zm-4.53 11.75L12 7.12l2.56 6.63H9.44Z" fill="#fff" />
         </svg>
@@ -93,22 +136,9 @@ function renderCustomBrandTile(
     );
   }
 
-  if (baseSlug === "canva") {
-    return (
-      <div className={cls} style={tileStyle("linear-gradient(135deg, #00c4cc 0%, #3b82f6 55%, #7d2ae8 100%)")}>
-        <svg width={Math.round(size * 0.68)} height={Math.round(size * 0.68)} viewBox="0 0 32 32" fill="none">
-          <path
-            d="M21.8 19.9c-.8 1.9-2.7 3.6-5.3 3.6-3.7 0-6-3-6-7 0-4.7 3.2-8.4 7-8.4 2.2 0 3.7 1.1 3.7 2.6 0 1-.6 1.7-1.5 1.7-.9 0-1.3-.6-1.3-1.2 0-.4.2-.8.4-1-.4-.3-.9-.5-1.5-.5-2.1 0-3.7 2.7-3.7 6.1 0 3 1.4 4.8 3.6 4.8 1.7 0 3-1 3.7-2.2.3-.5.9-.6 1.2-.2.3.4.1 1-.3 1.7Z"
-            fill="#ffffff"
-          />
-        </svg>
-      </div>
-    );
-  }
-
   if (baseSlug === "slack") {
     return (
-      <div className={cls} style={tileStyle("linear-gradient(155deg, #271a30 0%, #150e1c 100%)", "rgba(255,255,255,0.16)")}>
+      <div className={cls} title={name} style={tileStyle("linear-gradient(155deg, #271a30 0%, #150e1c 100%)", "rgba(255,255,255,0.16)")}>
         <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none">
           <path d="M5.5 15a2 2 0 1 1-2-2h2v2Zm1 0a2 2 0 1 1 4 0v5a2 2 0 1 1-4 0v-5Z" fill="#E01E5A" />
           <path d="M8.5 5.5a2 2 0 1 1 2-2v2h-2Zm0 1a2 2 0 1 1 0 4h-5a2 2 0 1 1 0-4h5Z" fill="#36C5F0" />
@@ -121,7 +151,7 @@ function renderCustomBrandTile(
 
   if (baseSlug === "figma") {
     return (
-      <div className={cls} style={tileStyle("linear-gradient(155deg, #232638 0%, #131521 100%)", "rgba(255,255,255,0.18)")}>
+      <div className={cls} title={name} style={tileStyle("linear-gradient(155deg, #232638 0%, #131521 100%)", "rgba(255,255,255,0.18)")}>
         <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none">
           <path d="M8.5 2h3.5v6.5H8.5a3.25 3.25 0 0 1 0-6.5Z" fill="#F24E1E" />
           <path d="M12 2h3.5a3.25 3.25 0 1 1 0 6.5H12V2Z" fill="#FF7262" />
@@ -135,9 +165,8 @@ function renderCustomBrandTile(
 
   if (baseSlug === "googledrive") {
     return (
-      <div className={cls} style={tileStyle("linear-gradient(155deg, #20273b 0%, #121724 100%)")}>
+      <div className={cls} title={name} style={tileStyle("linear-gradient(155deg, #20273b 0%, #121724 100%)")}>
         <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none">
-          <path d="M8.7 3.5h6.6l6.2 10.7-3.3 5.7H5.8L2.5 14.2 8.7 3.5Z" fill="#0F9D58" opacity="0.1" />
           <path d="M8.6 3.5h6.8l6.1 10.6h-6.8L8.6 3.5Z" fill="#FBBC04" />
           <path d="M8.6 3.5 2.5 14.1l3.4 5.9 6.1-10.6L8.6 3.5Z" fill="#0F9D58" />
           <path d="M5.9 20h12.2l3.4-5.9H9.3L5.9 20Z" fill="#4285F4" />
@@ -148,7 +177,7 @@ function renderCustomBrandTile(
 
   if (baseSlug === "gmail") {
     return (
-      <div className={cls} style={tileStyle("linear-gradient(155deg, #ffffff 0%, #e5ecf6 100%)")}>
+      <div className={cls} title={name} style={tileStyle("linear-gradient(155deg, #ffffff 0%, #e5ecf6 100%)")}>
         <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none">
           <path d="M2 7.2V18a1.5 1.5 0 0 0 1.5 1.5H6V11l6 4.5L18 11v8.5h2.5A1.5 1.5 0 0 0 22 18V7.2c0-1.4-1.6-2.2-2.7-1.4L12 11.2 4.7 5.8C3.6 5 2 5.8 2 7.2Z" fill="#EA4335" />
           <path d="M2 7.2V18a1.5 1.5 0 0 0 1.5 1.5H6V11L2 8V7.2Z" fill="#4285F4" />
@@ -161,7 +190,7 @@ function renderCustomBrandTile(
 
   if (baseSlug === "openai-api" || baseSlug === "openai") {
     return (
-      <div className={cls} style={tileStyle("linear-gradient(155deg, #10a37f 0%, #0a6e56 100%)")}>
+      <div className={cls} title={name} style={tileStyle("linear-gradient(155deg, #10a37f 0%, #0a6e56 100%)")}>
         <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none">
           <path
             d="M21.2 10.1a5.4 5.4 0 0 0-.47-4.44 5.47 5.47 0 0 0-5.88-2.62 5.47 5.47 0 0 0-8.19 0 5.4 5.4 0 0 0-3.65 2.61 5.47 5.47 0 0 0 .67 6.4 5.4 5.4 0 0 0 .47 4.44 5.47 5.47 0 0 0 5.88 2.62 5.47 5.47 0 0 0 8.19 0 5.4 5.4 0 0 0 3.65-2.61 5.47 5.47 0 0 0-.67-6.4Zm-9.2 8.75a3.7 3.7 0 0 1-2.38-.86l.12-.07 3.96-2.29a.64.64 0 0 0 .32-.56V9.48l1.67.97v4.71a3.72 3.72 0 0 1-3.69 3.69ZM4.06 15.5a3.7 3.7 0 0 1-.44-2.49l.12.07 3.96 2.29a.64.64 0 0 0 .64 0l4.85-2.8v1.93l-4.08 2.36a3.72 3.72 0 0 1-5.05-1.36Zm-1.03-8.6A3.7 3.7 0 0 1 4.97 5.3v4.7a.64.64 0 0 0 .32.56l4.85 2.8-1.67.97-4.08-2.36a3.72 3.72 0 0 1-1.36-5.07Zm13.8 3.21-4.85-2.8 1.67-.97 4.08 2.36a3.72 3.72 0 0 1-.57 6.72v-4.75a.64.64 0 0 0-.33-.56Zm1.66-2.51-.12-.07-3.96-2.29a.64.64 0 0 0-.64 0L8.92 8.04V6.11L13 3.75a3.72 3.72 0 0 1 5.49 3.85Zm-10.47 3.44-1.67-.96V5.37A3.72 3.72 0 0 1 12.44 3l-.12.07-3.96 2.29a.64.64 0 0 0-.34.56v5.12Zm.91-1.96 2.16-1.25 2.16 1.25v2.49l-2.16 1.25-2.16-1.25V9.08Z"
@@ -174,7 +203,7 @@ function renderCustomBrandTile(
 
   if (baseSlug === "salesforce" || baseSlug.startsWith("salesforce-")) {
     return (
-      <div className={cls} style={tileStyle("linear-gradient(155deg, #00a1e0 0%, #0070d2 100%)")}>
+      <div className={cls} title={name} style={tileStyle("linear-gradient(155deg, #00a1e0 0%, #0070d2 100%)")}>
         <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none">
           <path
             d="M9.8 6.2a4.3 4.3 0 0 1 3.7 2.1 3.4 3.4 0 0 1 5.2 2.4 3.3 3.3 0 0 1 2.8 3.3 3.4 3.4 0 0 1-3.4 3.4H6.4a3.9 3.9 0 0 1-.6-7.7 4.4 4.4 0 0 1 4-3.5Z"
@@ -187,7 +216,7 @@ function renderCustomBrandTile(
 
   if (baseSlug === "linkedin" || baseSlug.startsWith("linkedin-")) {
     return (
-      <div className={cls} style={tileStyle("linear-gradient(155deg, #0a66c2 0%, #004182 100%)")}>
+      <div className={cls} title={name} style={tileStyle("linear-gradient(155deg, #0a66c2 0%, #004182 100%)")}>
         <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none">
           <path
             d="M6.94 8.5H3.56V19.5H6.94V8.5ZM5.25 3.5a1.96 1.96 0 1 0 0 3.92 1.96 1.96 0 0 0 0-3.92ZM20.44 13.02c0-3.04-1.62-4.74-4.16-4.74-1.72 0-2.68.94-3.14 1.62V8.5H9.88v11h3.38v-5.78c0-1.52.29-2.99 2.18-2.99 1.86 0 1.88 1.74 1.88 3.09v5.68h3.12v-6.48Z"
@@ -198,50 +227,9 @@ function renderCustomBrandTile(
     );
   }
 
-  if (baseSlug.startsWith("microsoft-") || baseSlug === "power-bi" || baseSlug === "power-automate" || baseSlug === "azure-devops") {
-    const msAccent =
-      baseSlug.includes("excel")
-        ? "#107c41"
-        : baseSlug.includes("word")
-          ? "#185abd"
-          : baseSlug.includes("powerpoint")
-            ? "#c43e1c"
-            : baseSlug.includes("teams")
-              ? "#5b5fc7"
-              : baseSlug.includes("outlook")
-                ? "#0078d4"
-                : baseSlug.includes("azure")
-                  ? "#0078d4"
-                  : "#1b243b";
-    return (
-      <div className={cls} style={tileStyle(`linear-gradient(155deg, ${msAccent}, color-mix(in oklab, ${msAccent} 55%, #0b0f1d))`)}>
-        <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none">
-          <rect x="3" y="3" width="8.2" height="8.2" rx="1" fill="#f25022" />
-          <rect x="12.8" y="3" width="8.2" height="8.2" rx="1" fill="#7fba00" />
-          <rect x="3" y="12.8" width="8.2" height="8.2" rx="1" fill="#00a4ef" />
-          <rect x="12.8" y="12.8" width="8.2" height="8.2" rx="1" fill="#ffb900" />
-        </svg>
-      </div>
-    );
-  }
-
-  if (baseSlug.startsWith("aws-") || baseSlug === "amazon-ses") {
-    return (
-      <div className={cls} style={tileStyle("linear-gradient(155deg, #232f3e 0%, #131a22 100%)")}>
-        <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none">
-          <path d="M4.5 14.5c4.6 3.2 10.6 3.2 15.2.1" stroke="#FF9900" strokeWidth="2.2" strokeLinecap="round" />
-          <path d="M17.4 13.4l2.7.9-.9 2.7" stroke="#FF9900" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-          <text x="12" y="11" textAnchor="middle" fill="#ffffff" fontSize="8" fontWeight="800" fontFamily="Inter, sans-serif">
-            AWS
-          </text>
-        </svg>
-      </div>
-    );
-  }
-
   if (baseSlug === "monday-com") {
     return (
-      <div className={cls} style={tileStyle("linear-gradient(155deg, #1d2336 0%, #101422 100%)")}>
+      <div className={cls} title={name} style={tileStyle("linear-gradient(155deg, #1d2336 0%, #101422 100%)")}>
         <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none">
           <path d="M4.2 17.5a1.9 1.9 0 0 1-1.6-2.9l3.2-5.4a1.9 1.9 0 1 1 3.3 1.9l-3.2 5.4c-.4.7-1.1 1-1.7 1Z" fill="#FF3D57" />
           <path d="M10.8 17.5a1.9 1.9 0 0 1-1.6-2.9l3.2-5.4a1.9 1.9 0 1 1 3.3 1.9l-3.2 5.4c-.4.7-1.1 1-1.7 1Z" fill="#FFCB00" />
@@ -254,7 +242,7 @@ function renderCustomBrandTile(
   if (baseSlug.startsWith("twilio") || baseSlug === "sendgrid") {
     const color = baseSlug === "sendgrid" ? "#1a82e2" : "#f22f46";
     return (
-      <div className={cls} style={tileStyle(`linear-gradient(155deg, ${color}, color-mix(in oklab, ${color} 55%, #0b0f1d))`)}>
+      <div className={cls} title={name} style={tileStyle(`linear-gradient(155deg, ${color}, color-mix(in oklab, ${color} 55%, #0b0f1d))`)}>
         <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none">
           <circle cx="12" cy="12" r="8.5" stroke="#fff" strokeWidth="2.2" />
           <circle cx="9.2" cy="9.2" r="1.7" fill="#fff" />
@@ -266,44 +254,151 @@ function renderCustomBrandTile(
     );
   }
 
-  if (baseSlug === "runway" || baseSlug === "midjourney-bridge" || baseSlug === "capcut-cloud" || baseSlug === "pipedrive" || baseSlug === "lucidchart" || baseSlug === "invision") {
-    const customMap: Record<string, { bg: string; glyph: React.ReactNode }> = {
-      runway: {
-        bg: "linear-gradient(155deg, #1b2032, #0d101b)",
-        glyph: <path d="M5 18V6h7.5a4 4 0 0 1 0 8H9l5.5 4h-3.8L6.5 14H8v4H5Z" fill="#fff" />,
-      },
-      "midjourney-bridge": {
-        bg: "linear-gradient(155deg, #1f2940, #0d1220)",
-        glyph: <path d="M4 17c4 2 12 2 16 0M6 15l5-10 2 10M13 15l4-7 1.5 7" stroke="#fff" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />,
-      },
-      "capcut-cloud": {
-        bg: "linear-gradient(155deg, #1c2230, #0e1118)",
-        glyph: <path d="M5 7h10l4 4v2l-4 4H5V7Zm3 3.5v3l6-1.5-6-1.5Z" fill="#fff" />,
-      },
-      pipedrive: {
-        bg: "linear-gradient(155deg, #17a34a, #0e6930)",
-        glyph: <path d="M9 19V7.5a4.5 4.5 0 1 1 3 8.1" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" />,
-      },
-      lucidchart: {
-        bg: "linear-gradient(155deg, #f97316, #c2410c)",
-        glyph: <path d="M6 5h6v6H6V5Zm6 7h6v7h-6v-7Z" fill="#fff" opacity="0.95" />,
-      },
-      invision: {
-        bg: "linear-gradient(155deg, #ff3366, #be123c)",
-        glyph: <path d="M7.5 6.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm-1.2 4.8h2.4V18H6.3v-6.7Zm5.2 0h2.3v1.1c.6-.8 1.5-1.3 2.7-1.3 1.8 0 3 1.2 3 3.2V18h-2.4v-3.2c0-1-.5-1.6-1.4-1.6-.9 0-1.6.7-1.6 1.7V18h-2.6v-6.7Z" fill="#fff" />,
-      },
-    };
-    const c = customMap[baseSlug]!;
+  if (baseSlug === "lucidchart" || baseSlug === "invision") {
+    const isInvision = baseSlug === "invision";
     return (
-      <div className={cls} style={tileStyle(c.bg)}>
+      <div
+        className={cls}
+        title={name}
+        style={tileStyle(isInvision ? "linear-gradient(155deg, #ff3366, #be123c)" : "linear-gradient(155deg, #f97316, #c2410c)")}
+      >
         <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" fill="none">
-          {c.glyph}
+          {isInvision ? (
+            <path d="M7.5 6.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm-1.2 4.8h2.4V18H6.3v-6.7Zm5.2 0h2.3v1.1c.6-.8 1.5-1.3 2.7-1.3 1.8 0 3 1.2 3 3.2V18h-2.4v-3.2c0-1-.5-1.6-1.4-1.6-.9 0-1.6.7-1.6 1.7V18h-2.6v-6.7Z" fill="#fff" />
+          ) : (
+            <path d="M6 5h6v6H6V5Zm6 7h6v7h-6v-7Z" fill="#fff" opacity="0.95" />
+          )}
         </svg>
       </div>
     );
   }
 
   return null;
+}
+
+function EmblemVector({ motif, tag, size }: { motif: EmblemMotif; tag: string; size: number }) {
+  const glyph = (() => {
+    switch (motif) {
+      case "prism":
+        return (
+          <>
+            <path d="M12 2.5 21 17.5H3L12 2.5Z" fill="rgba(255,255,255,0.22)" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" />
+            <path d="M12 2.5v15" stroke="rgba(255,255,255,0.55)" strokeWidth="1.3" />
+          </>
+        );
+      case "orbit":
+        return (
+          <>
+            <ellipse cx="12" cy="12" rx="9.2" ry="4.5" transform="rotate(-28 12 12)" stroke="rgba(255,255,255,0.85)" strokeWidth="1.6" />
+            <ellipse cx="12" cy="12" rx="9.2" ry="4.5" transform="rotate(28 12 12)" stroke="rgba(255,255,255,0.45)" strokeWidth="1.4" />
+            <circle cx="12" cy="12" r="2.6" fill="#fff" />
+          </>
+        );
+      case "hex":
+        return (
+          <path d="M12 2.8 20 7.4v9.2L12 21.2 4 16.6V7.4L12 2.8Z" fill="rgba(255,255,255,0.18)" stroke="#fff" strokeWidth="1.7" strokeLinejoin="round" />
+        );
+      case "wave":
+        return (
+          <>
+            <path d="M3 10c2.5-3 5.5-3 8 0s5.5 3 8 0" stroke="#fff" strokeWidth="2.1" strokeLinecap="round" />
+            <path d="M3 15c2.5-3 5.5-3 8 0s5.5 3 8 0" stroke="rgba(255,255,255,0.68)" strokeWidth="2.1" strokeLinecap="round" />
+          </>
+        );
+      case "spark":
+        return (
+          <path d="M12 2.5 14.4 9.6 21.5 12l-7.1 2.4L12 21.5l-2.4-7.1L2.5 12l7.1-2.4L12 2.5Z" fill="rgba(255,255,255,0.24)" stroke="#fff" strokeWidth="1.6" strokeLinejoin="round" />
+        );
+      case "shield":
+        return (
+          <path d="M12 2.8 19.5 6v5.8c0 4.6-3.2 8.2-7.5 9.4-4.3-1.2-7.5-4.8-7.5-9.4V6L12 2.8Z" fill="rgba(255,255,255,0.2)" stroke="#fff" strokeWidth="1.7" strokeLinejoin="round" />
+        );
+      case "rings":
+        return (
+          <>
+            <circle cx="9.5" cy="12" r="5.5" stroke="#fff" strokeWidth="1.8" fill="rgba(255,255,255,0.14)" />
+            <circle cx="14.5" cy="12" r="5.5" stroke="rgba(255,255,255,0.8)" strokeWidth="1.8" fill="rgba(255,255,255,0.14)" />
+          </>
+        );
+      case "aperture":
+        return (
+          <>
+            <circle cx="12" cy="12" r="8.8" stroke="#fff" strokeWidth="1.7" />
+            <path d="M12 3.5v4.5m0 8v4.5M3.5 12H8m8 0h4.5" stroke="rgba(255,255,255,0.75)" strokeWidth="1.6" strokeLinecap="round" />
+          </>
+        );
+      case "ribbon":
+        return (
+          <>
+            <path d="M4 16 11 5l4.5 6.5L20 6" stroke="#fff" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="20" cy="6" r="1.8" fill="#fff" />
+          </>
+        );
+      case "cube":
+        return (
+          <>
+            <path d="M12 3 20 7.5v9L12 21l-8-4.5v-9L12 3Z" fill="rgba(255,255,255,0.16)" stroke="#fff" strokeWidth="1.6" />
+            <path d="M12 3v9m0 0 8-4.5M12 12 4 7.5" stroke="rgba(255,255,255,0.6)" strokeWidth="1.4" />
+          </>
+        );
+      case "pulse":
+        return (
+          <path d="M3 13h4l2.5-6 3.5 11 2.5-5H21" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        );
+      case "compass":
+        return (
+          <>
+            <circle cx="12" cy="12" r="8.6" stroke="rgba(255,255,255,0.85)" strokeWidth="1.6" />
+            <path d="m15.8 8.2-2.4 5.2-5.2 2.4 2.4-5.2 5.2-2.4Z" fill="#fff" />
+          </>
+        );
+      case "chevron":
+        return (
+          <>
+            <path d="m5.5 7 5.5 5-5.5 5" stroke="rgba(255,255,255,0.75)" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="m12 7 5.5 5-5.5 5" stroke="#fff" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        );
+      case "nodes":
+        return (
+          <>
+            <path d="M7 7.5 17 7.5M7 7.5 12 17M17 7.5 12 17" stroke="rgba(255,255,255,0.7)" strokeWidth="1.6" />
+            <circle cx="7" cy="7.5" r="2.4" fill="#fff" />
+            <circle cx="17" cy="7.5" r="2.4" fill="#fff" />
+            <circle cx="12" cy="17" r="2.4" fill="#fff" />
+          </>
+        );
+      case "petal":
+        return (
+          <>
+            <path d="M12 3.5c3.5 2.5 3.5 6.5 0 8.5-3.5-2-3.5-6 0-8.5Zm0 8.5c3.5 2 3.5 6 0 8.5-3.5-2.5-3.5-6.5 0-8.5Z" fill="rgba(255,255,255,0.24)" stroke="#fff" strokeWidth="1.4" />
+            <path d="M3.5 12c2.5-3.5 6.5-3.5 8.5 0-2 3.5-6 3.5-8.5 0Zm8.5 0c2-3.5 6-3.5 8.5 0-2.5 3.5-6.5 3.5-8.5 0Z" fill="rgba(255,255,255,0.24)" stroke="#fff" strokeWidth="1.4" />
+          </>
+        );
+      default:
+        return (
+          <>
+            <rect x="4" y="4.5" width="16" height="4.2" rx="1.6" fill="#fff" />
+            <rect x="4" y="10.2" width="12" height="4.2" rx="1.6" fill="rgba(255,255,255,0.78)" />
+            <rect x="4" y="15.9" width="16" height="4.2" rx="1.6" fill="rgba(255,255,255,0.52)" />
+          </>
+        );
+    }
+  })();
+
+  return (
+    <div className="relative flex items-center justify-center w-full h-full">
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className="opacity-95" aria-hidden="true">
+        {glyph}
+      </svg>
+      <span
+        className="absolute bottom-[3px] right-[4px] rounded-[4px] bg-black/55 px-[3px] py-[0.5px] text-[8px] font-bold leading-none tracking-tight text-white/95 border border-white/20"
+        style={{ fontSize: Math.max(7, Math.round(size * 0.27)) }}
+      >
+        {tag}
+      </span>
+    </div>
+  );
 }
 
 function CategoryGlyph({ category, size }: { category?: ComposioToolkit["category"]; size: number }) {
@@ -368,15 +463,60 @@ export function ComposioBrandLogo({
   className?: string;
 }) {
   const baseSlug = baseSlugOf(slug);
-  const custom = renderCustomBrandTile(baseSlug, size, className);
-  if (custom) return <>{custom}</>;
+  const meta = COMPOSIO_BRAND_META[baseSlug];
+  const needsSvgPack = meta?.t === "svg";
+  const pack = useSyncExternalStore(
+    needsSvgPack ? subscribeSvgPack : noopSubscribe,
+    getSvgPackSnapshot,
+  );
 
-  const siKey = COMPOSIO_ICON_MAP[baseSlug];
-  const vec = siKey ? BRAND_VECTORS[siKey] : undefined;
+  const flagship = renderFlagshipBrandTile(baseSlug, size, name, className);
+  if (flagship) return <>{flagship}</>;
+
+  const cls = cx("rounded-xl bevel-tile flex items-center justify-center shrink-0 overflow-hidden select-none", className);
   const iconPx = Math.round(size * 0.56);
 
-  if (vec) {
-    const hex = `#${vec.h}`;
+  if (meta?.t === "svg") {
+    const uri = pack ? getSvgDataUri(meta.k, pack) : null;
+    const isLightWell = meta.bg === "light";
+    const bg = isLightWell
+      ? "linear-gradient(155deg, #f8fafc 0%, #e2e8f0 100%)"
+      : "linear-gradient(155deg, rgba(30,38,58,0.95) 0%, rgba(13,18,31,0.98) 100%)";
+    return (
+      <div
+        className={cls}
+        title={name}
+        data-brand-logo={meta.k}
+        style={{
+          width: size,
+          height: size,
+          background: bg,
+          borderColor: isLightWell ? "rgba(255,255,255,0.72)" : `${meta.c}44`,
+          boxShadow: isLightWell
+            ? "inset 0 1px 0 rgba(255,255,255,0.85), 0 4px 10px -4px rgba(0,0,0,0.45)"
+            : `inset 0 1px 0 rgba(255,255,255,0.16), 0 4px 12px -4px ${meta.c}55`,
+        }}
+      >
+        {uri ? (
+          <img
+            src={uri}
+            alt={name ?? slug}
+            draggable={false}
+            decoding="async"
+            className="w-[70%] h-[70%] object-contain select-none pointer-events-none"
+          />
+        ) : (
+          <span
+            className="w-3/5 h-3/5 rounded-md opacity-40"
+            style={{ background: meta.c }}
+          />
+        )}
+      </div>
+    );
+  }
+
+  if (meta?.t === "si") {
+    const hex = `#${meta.h}`;
     const lum = hexLuminance(hex);
     const tileBg =
       lum < 0.16
@@ -388,18 +528,70 @@ export function ComposioBrandLogo({
 
     return (
       <div
-        className={cx("rounded-xl bevel-tile flex items-center justify-center shrink-0 overflow-hidden select-none", className)}
+        className={cls}
+        title={name}
+        data-brand-logo={`si:${baseSlug}`}
         style={{
           width: size,
           height: size,
           background: tileBg,
           boxShadow: `inset 0 1px 0 rgba(255,255,255,0.22), 0 4px 10px -4px ${lum < 0.16 ? "rgba(0,0,0,0.65)" : `${hex}55`}`,
         }}
-        title={name}
       >
         <svg width={iconPx} height={iconPx} viewBox="0 0 24 24" aria-hidden="true">
-          <path d={vec.p} fill={glyphFill} />
+          <path d={meta.d} fill={glyphFill} />
         </svg>
+      </div>
+    );
+  }
+
+  if (meta?.t === "arc") {
+    const hex = `#${meta.h}`;
+    const lum = hexLuminance(hex);
+    const tileBg =
+      lum < 0.16
+        ? "linear-gradient(155deg, #27314b 0%, #111626 100%)"
+        : `linear-gradient(155deg, ${hex}, color-mix(in oklab, ${hex} 55%, #0b1120))`;
+    const arcSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${meta.b}</svg>`;
+    const arcUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(arcSvg)}`;
+    return (
+      <div
+        className={cls}
+        title={name}
+        data-brand-logo={`arc:${baseSlug}`}
+        style={{
+          width: size,
+          height: size,
+          background: tileBg,
+          boxShadow: `inset 0 1px 0 rgba(255,255,255,0.24), 0 4px 10px -4px ${hex}55`,
+        }}
+      >
+        <img
+          src={arcUri}
+          alt={name ?? slug}
+          draggable={false}
+          decoding="async"
+          className="w-[68%] h-[68%] object-contain select-none pointer-events-none"
+        />
+      </div>
+    );
+  }
+
+  if (meta?.t === "em") {
+    return (
+      <div
+        className={cls}
+        title={name}
+        data-brand-logo={`em:${baseSlug}`}
+        style={{
+          width: size,
+          height: size,
+          background: `linear-gradient(145deg, ${meta.c1} 0%, color-mix(in oklab, ${meta.c2} 58%, #0b1120) 100%)`,
+          borderColor: "rgba(255,255,255,0.22)",
+          boxShadow: `inset 0 1px 0 rgba(255,255,255,0.24), 0 4px 12px -4px ${meta.c1}66`,
+        }}
+      >
+        <EmblemVector motif={meta.g} tag={meta.l} size={Math.round(size * 0.62)} />
       </div>
     );
   }
@@ -407,13 +599,13 @@ export function ComposioBrandLogo({
   const accent = fallbackColor(baseSlug);
   return (
     <div
-      className={cx("rounded-xl bevel-tile flex items-center justify-center shrink-0 overflow-hidden select-none", className)}
+      className={cls}
+      title={name}
       style={{
         width: size,
         height: size,
         background: `linear-gradient(155deg, ${accent}, color-mix(in oklab, ${accent} 55%, #0f172a))`,
       }}
-      title={name}
     >
       <CategoryGlyph category={category} size={Math.round(size * 0.52)} />
     </div>
