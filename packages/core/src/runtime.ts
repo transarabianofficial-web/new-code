@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile, copyFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import type {
@@ -115,6 +115,18 @@ export class AgentRuntime {
         await writeFile(instructionPath, body, "utf8");
       }
     }
+    // Mirror attached skill files (.md, .txt, .pdf, etc.) into workspace/skill-files/<slug>/
+    for (const skillId of agent.skills) {
+      const skill = this.store.skill(skillId);
+      if (!skill?.files || skill.files.length === 0) continue;
+      const skillDir = join(workspace, "skill-files", slugify(skill.name) || skill.id);
+      await mkdir(skillDir, { recursive: true });
+      for (const sf of skill.files) {
+        if (!sf.path || !existsSync(sf.path)) continue;
+        const dest = join(skillDir, sf.name);
+        await copyFile(sf.path, dest).catch(() => undefined);
+      }
+    }
     if (this.store.agent(agent.id) && !this.store.members.some((m) => m.id === `member_${agent.id}`)) {
       this.store.upsertMember({
         id: `member_${agent.id}`,
@@ -148,7 +160,7 @@ export class AgentRuntime {
       `Runtime: ${agent.providerMode === "pinned" ? `Pinned to ${agent.provider}` : "Universal multi-provider (works across any model provider)"}`,
       "",
       "## Instructions",
-      agent.instructions.trim() || "You are a helpful AI teammate. Do the work and report what you changed.",
+      (agent.instructions ?? "").trim() || "You are a helpful AI teammate. Do the work and report what you changed.",
       "",
       ...(specializedTasks.length > 0
         ? [
@@ -168,7 +180,15 @@ export class AgentRuntime {
     if (skills.length > 0) {
       lines.push("## Skills", "");
       for (const skill of skills) {
-        lines.push(`### ${skill.name}`, "", skill.instructions.trim(), "");
+        lines.push(`### ${skill.name}`, "", skill.instructions.trim());
+        if (skill.files && skill.files.length > 0) {
+          const folderName = slugify(skill.name) || skill.id;
+          lines.push(
+            "",
+            `Reference files in \`./skill-files/${folderName}/\`: ${skill.files.map((f) => `${f.name} (${f.format.toUpperCase()})`).join(", ")}`,
+          );
+        }
+        lines.push("");
       }
     }
     const memories = this.store.agentMemories(agent.id).slice(0, 12);

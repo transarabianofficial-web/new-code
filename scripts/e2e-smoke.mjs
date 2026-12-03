@@ -240,6 +240,37 @@ check("Skill Factory multi-agent skill.assign works", assigned.ok === true && as
 const genAllSkill = await req({ type: "skill.generate", goal: "Verify deployment endpoints automatically", assignToAll: true });
 const snapAfterAssignAll = await req({ type: "snapshot" });
 check("skill.generate assignToAll attaches across crew", snapAfterAssignAll.agents.every((a) => a.skills.includes(genAllSkill.id)));
+check("Composio Apps unpinned from main rail into More views", !snapAfterAssignAll.settings.pinnedNavItems.includes("composio") && snapAfterAssignAll.settings.pinnedNavItems.includes("skills"));
+
+const importedMd = await req({
+  type: "skill.importFile",
+  name: "release-runbook.md",
+  mime: "text/markdown",
+  dataBase64: Buffer.from("---\nname: Release Runbook\ndescription: Ship builds safely\ncategory: engineering\ntags: [release, qa]\n---\nRun typecheck and E2E smoke.\n", "utf8").toString("base64"),
+  agentIds: [agent.id],
+});
+check("Skill Factory imports .md file as structured skill", importedMd.name === "Release Runbook" && importedMd.sourceFormat === "md" && (importedMd.files?.length ?? 0) === 1);
+
+const exportPdfRes = await fetch(`${baseHttpUrl}/api/skills/${encodeURIComponent(importedMd.id)}/export?format=pdf`);
+const exportPdfBuf = Buffer.from(await exportPdfRes.arrayBuffer());
+check("Skill Factory exports skill as valid PDF", exportPdfRes.status === 200 && exportPdfBuf.toString("latin1").startsWith("%PDF-1.4"));
+
+const importedPdf = await req({
+  type: "skill.importFile",
+  name: "release-runbook.pdf",
+  mime: "application/pdf",
+  dataBase64: exportPdfBuf.toString("base64"),
+});
+check("Skill Factory imports .pdf file and extracts instructions", importedPdf.sourceFormat === "pdf" && importedPdf.instructions.includes("Release Runbook"));
+
+const attachedFileRes = await fetch(`${baseHttpUrl}${importedMd.files[0].url}`);
+check("Skill attached file downloads over HTTP", attachedFileRes.status === 200 && (await attachedFileRes.text()).includes("Run typecheck"));
+
+const syncedSkillFile = await req({ type: "workspace.read", agentId: agent.id, path: "skill-files/release-runbook/release-runbook.md" });
+check("Attached skill file synced to teammate workspace", Boolean(syncedSkillFile?.content.includes("Release Runbook")));
+
+const afterRemove = await req({ type: "skill.removeFile", skillId: importedMd.id, fileId: importedMd.files[0].id });
+check("skill.removeFile detaches stored file", (afterRemove.files?.length ?? 0) === 0);
 
 const compStatus = await req({ type: "composio.status" });
 check("Composio hosted MCP URL configured", compStatus.mcpUrl === "https://connect.composio.dev/mcp" && compStatus.mcpHeaderName === "x-consumer-api-key");

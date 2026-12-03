@@ -202,8 +202,8 @@ function Shell() {
 
   const savedCount = store.conversations.filter((c) => !c.archived && (c.starred || c.saved)).length;
   const pinnedIds = store.settings.pinnedNavItems?.length
-    ? Array.from(new Set([...store.settings.pinnedNavItems, "composio"]))
-    : ["workflows", "threads", "composio", "usage", "library", "browser"];
+    ? store.settings.pinnedNavItems
+    : ["workflows", "threads", "skills", "usage", "library", "browser"];
   const pinnedRailItems = PINNABLE_ITEMS.filter((item) => pinnedIds.includes(item.id));
   const unreadConvs = sortedConversations.filter((c) => c.unread > 0);
   const readConvs = sortedConversations.filter((c) => c.unread === 0);

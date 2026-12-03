@@ -90,6 +90,17 @@ export type ClientRequest =
   | { type: "skill.upsert"; skill: Partial<Skill> & { name: string } }
   | { type: "skill.generate"; goal: string; agentId?: string; agentIds?: string[]; assignToAll?: boolean; targetApps?: string[] }
   | { type: "skill.assign"; skillId: string; agentIds: string[] }
+  | {
+      type: "skill.importFile";
+      name: string;
+      mime?: string;
+      dataBase64: string;
+      skillId?: string;
+      category?: Skill["category"];
+      agentIds?: string[];
+      assignToAll?: boolean;
+    }
+  | { type: "skill.removeFile"; skillId: string; fileId: string }
   | { type: "skill.delete"; id: string }
   | { type: "mcp.upsert"; server: Partial<McpServer> & { name: string } }
   | { type: "mcp.delete"; id: string }

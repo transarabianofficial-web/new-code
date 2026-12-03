@@ -91,7 +91,7 @@ const EMPTY: DbShape = {
   profile: DEFAULT_PROFILE,
   servers: DEFAULT_SERVERS,
   activity: [],
-  meta: { version: 1, createdAt: now(), catalogRevision: 3 },
+  meta: { version: 1, createdAt: now(), catalogRevision: 4 },
 };
 
 const MAX_MESSAGES = 20_000;
@@ -134,7 +134,8 @@ export class Store {
       meta: { ...defaults.meta, ...(loaded.meta ?? {}) },
     };
     const prevRevision = loaded.meta?.catalogRevision ?? 1;
-    if (prevRevision < 2) {
+    let rev = prevRevision;
+    if (rev < 2) {
       const stamp = now();
       for (const tk of this.#db.composioToolkits) {
         if (isDefaultConnectedSocialOrHiggsfield(tk)) {
@@ -144,10 +145,11 @@ export class Store {
           tk.connectedAt ||= stamp;
         }
       }
+      rev = 2;
       this.#db.meta.catalogRevision = 2;
       this.#touch();
     }
-    if ((this.#db.meta.catalogRevision ?? 1) < 3) {
+    if (rev < 3) {
       for (const agent of this.#db.agents) {
         if (!agent.providerMode) agent.providerMode = "any";
         if (!agent.specializedTasks || agent.specializedTasks.length === 0) {
@@ -160,7 +162,21 @@ export class Store {
         copy.splice(idx >= 0 ? idx + 1 : copy.length, 0, "skills");
         this.#db.settings.pinnedNavItems = copy;
       }
+      rev = 3;
       this.#db.meta.catalogRevision = 3;
+      this.#touch();
+    }
+    if (rev < 4) {
+      if (this.#db.settings.pinnedNavItems.includes("composio")) {
+        this.#db.settings.pinnedNavItems = this.#db.settings.pinnedNavItems.filter((item) => item !== "composio");
+      }
+      if (!this.#db.settings.pinnedNavItems.includes("skills")) {
+        const idx = this.#db.settings.pinnedNavItems.indexOf("threads");
+        const copy = [...this.#db.settings.pinnedNavItems];
+        copy.splice(idx >= 0 ? idx + 1 : copy.length, 0, "skills");
+        this.#db.settings.pinnedNavItems = copy;
+      }
+      this.#db.meta.catalogRevision = 4;
       this.#touch();
     }
     for (const builtin of BUILTIN_SKILLS) {

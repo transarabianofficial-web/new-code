@@ -4,6 +4,7 @@ export * from "./events";
 export * from "./redact";
 export * from "./store";
 export * from "./catalog";
+export * from "./skill-files";
 export * from "./composio";
 export * from "./runtime";
 export * from "./workflows";

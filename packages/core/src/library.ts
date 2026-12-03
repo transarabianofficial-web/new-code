@@ -55,6 +55,7 @@ export async function listLibraryFiles(
     await walkWorkspace(root, root, 0, async (fullPath, name, size, mtime) => {
       const rel = relative(root, fullPath);
       if (!rel || name === agent.instructionFile || (rel === name && SYSTEM_INSTRUCTION_FILES.has(name))) return;
+      if (rel === "skill-files" || rel.startsWith("skill-files/") || rel.startsWith("skill-files\\")) return;
       const ext = extname(name).toLowerCase();
       const category = classifyExtension(ext);
       const parts = rel.split("/");
