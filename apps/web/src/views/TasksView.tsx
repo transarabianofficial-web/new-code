@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Ban, RotateCcw } from "lucide-react";
 import { Avatar, Badge, Button, Card, EmptyState, SectionHeader, SectionTitle, StatusDot } from "../components/ui";
-import { Section3DIcon } from "../components/Bevel3DIcons";
+import { Section3DIcon, SubSectionIcon } from "../components/Bevel3DIcons";
 import { useStore } from "../lib/store";
 import { clock, cx, timeAgo, usd } from "../lib/format";
 
@@ -30,7 +30,8 @@ export function TasksView() {
             <>
               {(["all", "active", "done"] as const).map((key) => (
                 <Button key={key} size="sm" variant={filter === key ? "primary" : "secondary"} onClick={() => setFilter(key)}>
-                  {key[0]!.toUpperCase() + key.slice(1)}
+                  <SubSectionIcon name={key} size="xs" active={filter === key} />
+                  <span>{key[0]!.toUpperCase() + key.slice(1)}</span>
                 </Button>
               ))}
             </>

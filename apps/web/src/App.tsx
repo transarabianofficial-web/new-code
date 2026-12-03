@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import type { Conversation } from "@opencrew/contracts";
 import { Avatar, Button, Input, Modal, StatusDot } from "./components/ui";
-import { Section3DIcon, type SectionIconId } from "./components/Bevel3DIcons";
+import { Section3DIcon, SubSectionIcon, type SectionIconId } from "./components/Bevel3DIcons";
 import { MotionPopover, MotionViewShell, triggerAnimePop } from "./components/MotionStudio";
 import {
   BuyCreditsModal,
@@ -352,7 +352,10 @@ function Shell() {
                 />
 
                 <MotionPopover open={helpMenuOpen} className="absolute left-14 bottom-0 z-50 w-72 rounded-2xl glass-popover p-2.5 space-y-2">
-                  <div className="px-2 py-1 text-[11px] font-semibold text-ink-400">What's new</div>
+                  <div className="px-2 py-1 flex items-center gap-2 text-[11px] font-semibold text-ink-300">
+                    <SubSectionIcon name="changelog" size="xs" />
+                    <span>What's new</span>
+                  </div>
                   <div className="space-y-1">
                     {CHANGELOG_ENTRIES.map((c) => (
                       <button
@@ -373,28 +376,32 @@ function Shell() {
                       setHelpMenuOpen(false);
                       setChangelogOpen(true);
                     }}
-                    className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-xs text-[var(--color-accent-soft)] text-left"
+                    className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-xs text-[var(--color-accent-soft)] text-left flex items-center gap-2"
                   >
-                    Full changelog →
+                    <SubSectionIcon name="sparkles" size="xs" />
+                    <span>Full changelog →</span>
                   </button>
                   <div className="border-t border-[var(--line-subtle)] pt-1.5 space-y-0.5 text-xs">
                     <button
                       onClick={() => { setHelpMenuOpen(false); setShortcutsOpen(true); }}
-                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left text-ink-200"
+                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left text-ink-200 flex items-center gap-2"
                     >
-                      Keyboard shortcuts
+                      <SubSectionIcon name="shortcuts" size="xs" />
+                      <span>Keyboard shortcuts</span>
                     </button>
                     <button
                       onClick={() => { setHelpMenuOpen(false); store.setView({ kind: "settings", scope: "user", tab: "billing" }); }}
-                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left text-ink-200"
+                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left text-ink-200 flex items-center gap-2"
                     >
-                      What are credits?
+                      <SubSectionIcon name="credits" size="xs" />
+                      <span>What are credits?</span>
                     </button>
                     <button
                       onClick={() => { setHelpMenuOpen(false); store.setView({ kind: "settings", scope: "user", tab: "computer-use" }); }}
-                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left text-ink-200"
+                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left text-ink-200 flex items-center gap-2"
                     >
-                      Computer Use &amp; Virtual Browser
+                      <SubSectionIcon name="computer-use" size="xs" />
+                      <span>Computer Use &amp; Virtual Browser</span>
                     </button>
                   </div>
                 </MotionPopover>
@@ -423,7 +430,10 @@ function Shell() {
 
                 <MotionPopover open={serverMenuOpen} className="absolute left-14 bottom-0 z-50 w-64 rounded-2xl glass-popover p-2.5 space-y-2">
                   <div className="px-2 py-1.5 flex items-center justify-between text-xs">
-                    <span className="text-ink-400">Your credits</span>
+                    <span className="flex items-center gap-2 text-ink-300">
+                      <SubSectionIcon name="credits" size="xs" />
+                      <span>Your credits</span>
+                    </span>
                     <span className="font-semibold text-ink-100 flex items-center gap-1">
                       <Sparkles size={11} className="text-[var(--color-accent-soft)]" />
                       {store.profile.credits}
@@ -440,7 +450,10 @@ function Shell() {
                   </div>
 
                   <div className="border-t border-[var(--line-subtle)] pt-2">
-                    <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-500">Servers</div>
+                    <div className="px-2 pb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-400">
+                      <SubSectionIcon name="server" size="xs" />
+                      <span>Servers</span>
+                    </div>
                     {store.servers.map((srv) => (
                       <div key={srv.id} className="flex items-center gap-2 px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-xs">
                         <span
@@ -457,7 +470,8 @@ function Shell() {
                       onClick={() => { setServerMenuOpen(false); setAddServerOpen(true); }}
                       className="w-full flex items-center gap-2 px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-xs text-ink-300 text-left mt-0.5"
                     >
-                      <Plus size={13} /> Add a server
+                      <SubSectionIcon name="add-skill" size="xs" />
+                      <span>Add a server</span>
                     </button>
                   </div>
 
@@ -469,7 +483,10 @@ function Shell() {
                       }}
                       className="w-full flex items-center justify-between px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-ink-200"
                     >
-                      <span>Server settings</span>
+                      <span className="flex items-center gap-2">
+                        <SubSectionIcon name="server-general" size="xs" />
+                        <span>Server settings</span>
+                      </span>
                       <span className="text-ink-500">›</span>
                     </button>
                     <button
@@ -479,7 +496,10 @@ function Shell() {
                       }}
                       className="w-full flex items-center justify-between px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-ink-200"
                     >
-                      <span>Manage teammates</span>
+                      <span className="flex items-center gap-2">
+                        <SubSectionIcon name="teammates" size="xs" />
+                        <span>Manage teammates</span>
+                      </span>
                       <span className="text-ink-500">›</span>
                     </button>
                   </div>
@@ -524,30 +544,32 @@ function Shell() {
               </button>
             </div>
 
-            <div className="px-3 pb-2 flex items-center gap-1">
+            <div className="px-2.5 pb-2 flex items-center gap-0.5">
               {(
                 [
-                  { id: "all", label: "All" },
-                  { id: "unread", label: "Unread" },
-                  { id: "saved", label: savedCount > 0 ? `Saved (${savedCount})` : "Saved" },
+                  { id: "all", label: "All", icon: "all" as const },
+                  { id: "unread", label: "Unread", icon: "unread" as const },
+                  { id: "saved", label: savedCount > 0 ? `Saved (${savedCount})` : "Saved", icon: "saved" as const },
                 ] as const
               ).map((t) => (
                 <button
                   key={t.id}
                   onClick={() => setChatTab(t.id)}
                   className={cx(
-                    "px-2.5 h-7 rounded-xl text-[11px] transition-all whitespace-nowrap",
+                    "px-1.5 h-7 rounded-xl text-[10.5px] transition-all whitespace-nowrap inline-flex items-center gap-1",
                     chatTab === t.id ? "bevel-pill text-ink-100 font-semibold" : "text-ink-400 hover:text-ink-200",
                   )}
                 >
-                  {t.label}
+                  <SubSectionIcon name={t.icon} size="xs" active={chatTab === t.id} />
+                  <span>{t.label}</span>
                 </button>
               ))}
               <button
                 onClick={() => store.setView({ kind: "agents" })}
-                className="ml-auto text-[11px] text-ink-300 hover:text-ink-100 px-2 h-7 rounded-xl hover:bg-[var(--chip-hover)] font-medium"
+                className="ml-auto text-[10.5px] text-ink-300 hover:text-ink-100 px-1.5 h-7 rounded-xl hover:bg-[var(--chip-hover)] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0"
               >
-                Crew ({store.agents.length})
+                <SubSectionIcon name="teammates" size="xs" />
+                <span>Crew ({store.agents.length})</span>
               </button>
             </div>
 

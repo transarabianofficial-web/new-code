@@ -43,6 +43,7 @@ import {
 } from "lucide-react";
 import type { Agent, AgentStep, Attachment, Message, ProviderId, Skill, WorkspaceFile } from "@opencrew/contracts";
 import { PROVIDERS, modelsForProvider } from "@opencrew/contracts";
+import { SubSectionIcon } from "../components/Bevel3DIcons";
 import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
 import { AgentStage3D, Avatar, Badge, Button, EmptyState, IconButton, Input, Modal, Textarea, StatusDot } from "../components/ui";
 import { MotionFade, MotionPopover, VoiceOrbCanvas, triggerAnimePop } from "../components/MotionStudio";
@@ -906,7 +907,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
             >
               <div className="space-y-0.5">
                 <ComposerMenuRow
-                  icon={<Paperclip size={15} />}
+                  icon={<SubSectionIcon name="attach" size="xs" />}
                   label="Attach files"
                   onClick={() => {
                     setPlusMenuOpen(false);
@@ -915,7 +916,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                 />
                 <div className="relative">
                   <ComposerMenuRow
-                    icon={<Zap size={15} />}
+                    icon={<SubSectionIcon name="skills-mcp" size="xs" />}
                     label="Use a skill"
                     trailing={<ChevronRight size={13} className="text-ink-400" />}
                     onClick={() => setSkillMenuOpen((v) => !v)}
@@ -939,7 +940,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                   )}
                 </div>
                 <ComposerMenuRow
-                  icon={<GraduationCap size={15} />}
+                  icon={<SubSectionIcon name="teach" size="xs" />}
                   label="Teach a task"
                   onClick={() => {
                     setPlusMenuOpen(false);
@@ -947,7 +948,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                   }}
                 />
                 <ComposerMenuRow
-                  icon={<HelpCircle size={15} />}
+                  icon={<SubSectionIcon name="side-question" size="xs" />}
                   label={sideQuestionActive ? "Side question (active)" : "Side question"}
                   onClick={() => {
                     setSideQuestionActive((v) => !v);
@@ -956,7 +957,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                   }}
                 />
                 <ComposerMenuRow
-                  icon={<AudioLines size={15} />}
+                  icon={<SubSectionIcon name="voice" size="xs" />}
                   label="Voice"
                   onClick={() => {
                     setPlusMenuOpen(false);
@@ -965,7 +966,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                 />
                 <div className="my-1 border-t border-[var(--line-subtle)]" />
                 <ComposerMenuRow
-                  icon={<MessageSquarePlus size={15} />}
+                  icon={<SubSectionIcon name="new-chat" size="xs" />}
                   label="New chat"
                   onClick={() => {
                     setPlusMenuOpen(false);
@@ -1095,8 +1096,9 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
           {store.composio.toolkits.some((t) => t.connected && t.enabled) && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">
-                  Composio apps ({store.composio.toolkits.filter((t) => t.connected && t.enabled).length})
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-300">
+                  <SubSectionIcon name="connected" size="xs" />
+                  <span>Composio apps ({store.composio.toolkits.filter((t) => t.connected && t.enabled).length})</span>
                 </span>
                 <button onClick={() => store.setView({ kind: "composio" })} className="text-[11px] text-[var(--color-accent-soft)] hover:underline">
                   Manage
@@ -1122,8 +1124,9 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">
-                Browser tabs ({agentTabs.length})
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-300">
+                <SubSectionIcon name="browser-tabs" size="xs" />
+                <span>Browser tabs ({agentTabs.length})</span>
               </span>
               <button onClick={() => store.setView({ kind: "browser" })} className="text-[11px] text-[var(--color-accent-soft)] hover:underline">
                 Open preview
@@ -1143,7 +1146,10 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">Workspace files</span>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-300">
+                <SubSectionIcon name="workspace" size="xs" />
+                <span>Workspace files</span>
+              </span>
               <button onClick={() => store.setView({ kind: "library" })} className="text-[11px] text-[var(--color-accent-soft)] hover:underline">
                 Library
               </button>

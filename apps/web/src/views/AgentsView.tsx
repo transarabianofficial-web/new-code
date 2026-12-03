@@ -20,7 +20,7 @@ import {
 import type { Agent, ProviderId, Skill } from "@opencrew/contracts";
 import { PROVIDERS, defaultModelForProvider, modelsForProvider } from "@opencrew/contracts";
 import { AgentStage3D, Avatar, AvatarPicker, Badge, Button, Card, EmptyState, Input, Modal, Select, StatusDot, Textarea, Toggle } from "../components/ui";
-import { Section3DIcon } from "../components/Bevel3DIcons";
+import { Section3DIcon, SubSectionIcon } from "../components/Bevel3DIcons";
 import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
 import { useGsapStagger } from "../components/MotionStudio";
 import { useAgentTasks, useStore } from "../lib/store";
@@ -356,15 +356,18 @@ function AgentDetail({ agent }: { agent: Agent }) {
       </div>
 
       <div className="grid grid-cols-3 gap-3">
-        <InfoCard label="Workspace" value={agent.workspacePath || "Not created"} icon={<FolderOpen size={14} />} />
-        <InfoCard label="Queued" value={String(tasks.filter((t) => t.status === "queued" || t.status === "running").length)} icon={<Zap size={14} />} />
-        <InfoCard label="Last active" value={agent.lastActiveAt ? timeAgo(agent.lastActiveAt) : "Never"} icon={<Play size={14} />} />
+        <InfoCard label="Workspace" value={agent.workspacePath || "Not created"} icon={<SubSectionIcon name="workspace" size="xs" />} />
+        <InfoCard label="Queued" value={String(tasks.filter((t) => t.status === "queued" || t.status === "running").length)} icon={<SubSectionIcon name="active" size="xs" />} />
+        <InfoCard label="Last active" value={agent.lastActiveAt ? timeAgo(agent.lastActiveAt) : "Never"} icon={<SubSectionIcon name="runs" size="xs" />} />
       </div>
 
       {/* Identity, Provider, Model & Instructions */}
       <Card className="p-5 space-y-4">
         <div>
-          <label className="text-xs font-medium text-ink-300 block mb-2">Cute 3D Agent Icon</label>
+          <label className="text-xs font-medium text-ink-300 flex items-center gap-2 mb-2">
+            <SubSectionIcon name="agent" size="xs" />
+            <span>Cute 3D Agent Icon</span>
+          </label>
           <AvatarPicker
             value={agent.avatar}
             onChange={(nextAvatar) =>
@@ -451,7 +454,10 @@ function AgentDetail({ agent }: { agent: Agent }) {
       <Card className="p-5 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-400">Skills ({agent.skills.length} active)</h3>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-300 flex items-center gap-2">
+              <SubSectionIcon name="skills-mcp" size="xs" />
+              <span>Skills ({agent.skills.length} active)</span>
+            </h3>
             <p className="text-xs text-ink-400 mt-0.5">Add skills manually or let OpenCrew auto-generate a skill from any workflow goal.</p>
           </div>
           <Button size="sm" variant="secondary" onClick={() => setManualSkillOpen(true)}>
@@ -507,9 +513,9 @@ function AgentDetail({ agent }: { agent: Agent }) {
       <Card className="p-5 space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-400 flex items-center gap-1.5">
-              <Brain size={13} className="text-[var(--color-accent-soft)]" />
-              Persistent Memory Across Conversations ({memories.length})
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-300 flex items-center gap-2">
+              <SubSectionIcon name="memory" size="xs" />
+              <span>Persistent Memory Across Conversations ({memories.length})</span>
             </h3>
             <p className="text-xs text-ink-400 mt-0.5">
               Automatically remembered from past chats (including single-turn topics before auto-cleanup) and injected into new conversations.
@@ -580,7 +586,10 @@ function AgentDetail({ agent }: { agent: Agent }) {
 
       {/* Recent Tasks */}
       <Card className="p-5">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-400 mb-3">Recent tasks</h3>
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-300 flex items-center gap-2 mb-3">
+          <SubSectionIcon name="runs" size="xs" />
+          <span>Recent tasks</span>
+        </h3>
         <div className="space-y-1">
           {tasks.slice(0, 8).map((task) => (
             <div key={task.id} className="flex items-center gap-2.5 py-1.5">

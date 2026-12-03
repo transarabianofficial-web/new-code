@@ -1,7 +1,7 @@
 import React from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { cx } from "../lib/format";
-import { Section3DIcon, type SectionIconId } from "./Bevel3DIcons";
+import { Section3DIcon, SubSectionIcon, type SectionIconId, type SubIconId } from "./Bevel3DIcons";
 import { LivingEyesOverlay, useLivingAgent } from "./AgentLivingAvatar";
 import { triggerAnimePop } from "./MotionStudio";
 
@@ -210,10 +210,21 @@ export function SectionHeader({
   );
 }
 
-export function SectionTitle({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
+export function SectionTitle({
+  icon,
+  children,
+  action,
+}: {
+  icon?: SubIconId;
+  children: React.ReactNode;
+  action?: React.ReactNode;
+}) {
   return (
     <div className="flex items-center justify-between mb-3">
-      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">{children}</h3>
+      <h3 className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-ink-300">
+        {icon && <SubSectionIcon name={icon} size="xs" />}
+        <span>{children}</span>
+      </h3>
       {action}
     </div>
   );

@@ -2,9 +2,20 @@ import { useEffect, useState } from "react";
 import { Check, ChevronDown, Clock, GitBranch, Play, Plus, ShieldCheck, Trash2, X, Zap } from "lucide-react";
 import type { Workflow, WorkflowStep } from "@opencrew/contracts";
 import { Badge, Button, Card, Input, Modal, SectionHeader, Textarea, Toggle } from "../components/ui";
-import { Section3DIcon } from "../components/Bevel3DIcons";
+import { Section3DIcon, SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
 import { useStore } from "../lib/store";
 import { cx, timeAgo } from "../lib/format";
+
+function workflowSubIcon(wf?: { name?: string; schedule?: string } | null): SubIconId {
+  const n = (wf?.name ?? "").toLowerCase();
+  if (/report|weekly|brief|analytics|usage/.test(n)) return "insights";
+  if (/review|ship|code|issue|pr|bug/.test(n)) return "engineering";
+  if (/research|search|audit|study/.test(n)) return "side-question";
+  if (/post|social|video|tiktok|youtube|higgsfield|picture|image/.test(n)) return "social";
+  if (/price|shop|commerce|deal/.test(n)) return "commerce";
+  if (wf?.schedule) return "schedule";
+  return "workflows";
+}
 
 interface WorkflowTemplateCard {
   id: "morning-brief" | "answer-issues" | "weekly-report" | "price-watch" | "post-with-picture" | "blank";
@@ -166,13 +177,13 @@ export function WorkflowsView() {
                 onClick={() => { setActiveId(null); setSubMode("templates"); setDropdownOpen(false); }}
                 className="w-full px-2.5 py-2 rounded-lg text-xs text-left text-ink-200 hover:bg-ink-800 flex items-center gap-2"
               >
-                <Plus size={13} /> Start from a template
+                <SubSectionIcon name="templates" size="xs" /> Start from a template
               </button>
               <button
                 onClick={() => { setActiveId(null); setSubMode("schedule"); setDropdownOpen(false); }}
                 className="w-full px-2.5 py-2 rounded-lg text-xs text-left text-ink-200 hover:bg-ink-800 flex items-center gap-2"
               >
-                <Clock size={13} /> Schedule ({scheduledWorkflows.length})
+                <SubSectionIcon name="schedule" size="xs" /> Schedule ({scheduledWorkflows.length})
               </button>
               {store.workflows.length > 0 && <div className="my-1 border-t border-ink-700/70" />}
               {store.workflows.map((wf) => (
@@ -181,7 +192,7 @@ export function WorkflowsView() {
                   onClick={() => openWorkflow(wf.id)}
                   className="w-full px-2.5 py-2 rounded-lg text-xs text-left text-ink-200 hover:bg-ink-800 flex items-center gap-2"
                 >
-                  <span>{wf.icon}</span>
+                  <SubSectionIcon name={workflowSubIcon(wf)} size="xs" />
                   <span className="flex-1 truncate">{wf.name}</span>
                   {wf.schedule && <span className="text-[10px] text-ink-400">{wf.schedule}</span>}
                 </button>
@@ -200,11 +211,11 @@ export function WorkflowsView() {
               key={wf.id}
               onClick={() => setActiveId(wf.id)}
               className={cx(
-                "h-7 pl-2.5 pr-1.5 rounded-lg flex items-center gap-1.5 text-xs cursor-pointer transition-colors shrink-0",
+                "h-7 pl-2 pr-1.5 rounded-lg flex items-center gap-1.5 text-xs cursor-pointer transition-colors shrink-0",
                 activeId === wf.id ? "bg-ink-800 text-ink-100 border border-ink-700" : "text-ink-400 hover:bg-ink-800/50",
               )}
             >
-              <span>{wf.icon}</span>
+              <SubSectionIcon name={workflowSubIcon(wf)} size="xs" active={activeId === wf.id} />
               <span className="max-w-[140px] truncate">{wf.name}</span>
               <button
                 onClick={(e) => {
@@ -234,11 +245,12 @@ export function WorkflowsView() {
                 key={m}
                 onClick={() => setSubMode(m)}
                 className={cx(
-                  "px-2.5 h-7 rounded-md text-xs capitalize",
+                  "px-2.5 h-7 rounded-md text-xs capitalize inline-flex items-center gap-1.5",
                   subMode === m ? "bg-ink-800 text-ink-100 font-medium" : "text-ink-400 hover:text-ink-200",
                 )}
               >
-                {m === "runs" ? `Runs (${store.workflowRuns.length})` : m === "schedule" ? `Schedule (${scheduledWorkflows.length})` : "Templates"}
+                <SubSectionIcon name={m} size="xs" active={subMode === m} />
+                <span>{m === "runs" ? `Runs (${store.workflowRuns.length})` : m === "schedule" ? `Schedule (${scheduledWorkflows.length})` : "Templates"}</span>
               </button>
             ))}
           </div>
@@ -259,7 +271,7 @@ export function WorkflowsView() {
                   const workflow = store.workflows.find((w) => w.id === run.workflowId);
                   return (
                     <div key={run.id} className="flex items-center gap-3 bg-ink-900/80 rounded-lg px-3 py-2.5">
-                      <span className="text-lg">{workflow?.icon ?? "⚡"}</span>
+                      <SubSectionIcon name={workflowSubIcon(workflow)} size="sm" active />
                       <div className="min-w-0 flex-1">
                         <div className="text-sm">{workflow?.name ?? run.workflowId}</div>
                         <div className="text-xs text-ink-400">{run.log.at(-1)?.stepTitle}</div>
@@ -306,7 +318,7 @@ export function WorkflowsView() {
                 {scheduledWorkflows.map((wf) => (
                   <Card key={wf.id} className="p-5 flex flex-col gap-3">
                     <div className="flex items-start gap-3">
-                      <span className="text-2xl">{wf.icon}</span>
+                      <SubSectionIcon name={workflowSubIcon(wf)} size="md" active />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-semibold">{wf.name}</span>
@@ -339,14 +351,17 @@ export function WorkflowsView() {
             </div>
           ) : subMode === "runs" ? (
             <div className="space-y-3">
-              <h2 className="text-lg font-semibold text-ink-100">Recent runs</h2>
+              <h2 className="text-lg font-semibold text-ink-100 flex items-center gap-2.5">
+                <SubSectionIcon name="runs" size="sm" active />
+                <span>Recent runs</span>
+              </h2>
               <Card>
                 <div className="divide-y divide-ink-800">
                   {store.workflowRuns.slice(0, 20).map((run) => {
                     const workflow = store.workflows.find((w) => w.id === run.workflowId);
                     return (
                       <div key={run.id} className="px-4 py-3 flex items-center gap-3">
-                        <span className="text-lg">{workflow?.icon ?? "⚡"}</span>
+                        <SubSectionIcon name={workflowSubIcon(workflow)} size="sm" />
                         <div className="min-w-0 flex-1">
                           <div className="text-sm">{workflow?.name ?? run.workflowId}</div>
                           <div className="text-xs text-ink-400 truncate">{run.log.map((l) => l.stepTitle).join(" → ")}</div>
@@ -368,15 +383,16 @@ export function WorkflowsView() {
               {store.workflows.length > 0 && (
                 <section className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-400">Your workflows ({store.workflows.length})</h2>
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-300 flex items-center gap-2">
+                      <SubSectionIcon name="workflows" size="xs" />
+                      <span>Your workflows ({store.workflows.length})</span>
+                    </h2>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                     {store.workflows.map((workflow) => (
                       <Card key={workflow.id} className="p-4 hover:border-ink-600 transition-colors flex flex-col justify-between gap-3">
                         <div className="flex items-start gap-2.5">
-                          <div className="h-9 w-9 rounded-lg bg-ink-800 border border-ink-700 flex items-center justify-center text-lg shrink-0">
-                            {workflow.icon}
-                          </div>
+                          <SubSectionIcon name={workflowSubIcon(workflow)} size="md" active />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <span className="text-sm font-semibold truncate">{workflow.name}</span>
@@ -407,7 +423,10 @@ export function WorkflowsView() {
 
               {/* Page 2 "Start from a template" gallery */}
               <section className="space-y-4">
-                <h2 className="text-center text-lg font-medium text-ink-200">Start from a template</h2>
+                <h2 className="text-center text-lg font-medium text-ink-200 flex items-center justify-center gap-2.5">
+                  <SubSectionIcon name="templates" size="sm" active />
+                  <span>Start from a template</span>
+                </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 max-w-4xl mx-auto">
                   {TEMPLATE_CARDS.map((tpl) => (
                     <button
@@ -536,7 +555,7 @@ function WorkflowCanvasView({
     <div className="space-y-6">
       <Card className="p-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="h-11 w-11 rounded-xl bg-ink-800 border border-ink-700 flex items-center justify-center text-2xl">{workflow.icon}</div>
+          <SubSectionIcon name={workflowSubIcon(workflow)} size="md" active />
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-base font-semibold text-ink-100">{workflow.name}</h2>

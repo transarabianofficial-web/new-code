@@ -14,20 +14,21 @@ import {
 } from "lucide-react";
 import type { ComposioAuthField, ComposioToolkit } from "@opencrew/contracts";
 import { Badge, Button, Card, Input, Modal, SectionHeader } from "../components/ui";
+import { SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
 import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
 import { triggerAnimePop, useGsapStagger } from "../components/MotionStudio";
 import { useStore } from "../lib/store";
 import { cx } from "../lib/format";
 
-const CATEGORIES: { id: "all" | ComposioToolkit["category"]; label: string }[] = [
-  { id: "all", label: "All apps" },
-  { id: "design", label: "Design & Adobe" },
-  { id: "productivity", label: "Productivity" },
-  { id: "code", label: "Engineering" },
-  { id: "communication", label: "Communication" },
-  { id: "social", label: "Social Media" },
-  { id: "commerce", label: "Commerce" },
-  { id: "media", label: "Media" },
+const CATEGORIES: { id: "all" | ComposioToolkit["category"]; label: string; icon: SubIconId }[] = [
+  { id: "all", label: "All apps", icon: "all" },
+  { id: "design", label: "Design & Adobe", icon: "design" },
+  { id: "productivity", label: "Productivity", icon: "productivity" },
+  { id: "code", label: "Engineering", icon: "engineering" },
+  { id: "communication", label: "Communication", icon: "communication" },
+  { id: "social", label: "Social Media", icon: "social" },
+  { id: "commerce", label: "Commerce", icon: "commerce" },
+  { id: "media", label: "Media", icon: "media" },
 ];
 
 const FEATURED_BRAND_SLUGS = [
@@ -329,8 +330,9 @@ export function ComposioView() {
         {featuredBrands.length > 0 && (
           <Card className="p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">
-                Featured Composio Brands &amp; Logos
+              <span className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-ink-300">
+                <SubSectionIcon name="brand" size="xs" />
+                <span>Featured Composio Brands &amp; Logos</span>
               </span>
               {query && (
                 <button
@@ -393,21 +395,23 @@ export function ComposioView() {
                   setVisibleLimit(60);
                 }}
                 className={cx(
-                  "px-3 h-8 rounded-xl text-xs font-medium transition-all",
+                  "px-2.5 h-8 rounded-xl text-xs font-medium transition-all inline-flex items-center gap-1.5",
                   category === c.id ? "bevel-pill border-[var(--color-accent)]/50 text-ink-100 font-semibold" : "bevel-btn text-ink-300",
                 )}
               >
-                {c.label}
+                <SubSectionIcon name={c.icon} size="xs" active={category === c.id} />
+                <span>{c.label}</span>
               </button>
             ))}
             <button
               onClick={() => setOnlyConnected((v) => !v)}
               className={cx(
-                "px-3 h-8 rounded-xl text-xs font-medium transition-all",
+                "px-2.5 h-8 rounded-xl text-xs font-medium transition-all inline-flex items-center gap-1.5",
                 onlyConnected ? "btn-primary-sheen text-white" : "bevel-btn text-ink-300",
               )}
             >
-              Connected ({connectedCount})
+              <SubSectionIcon name="connected" size="xs" active={onlyConnected} />
+              <span>Connected ({connectedCount})</span>
             </button>
           </div>
         </div>
