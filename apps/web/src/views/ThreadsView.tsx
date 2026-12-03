@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, CheckCircle2, ChevronDown, Clock, AlertCircle, Mic, MicOff, MessageSquare } from "lucide-react";
+import { ArrowUp, CheckCircle2, ChevronDown, Clock, AlertCircle, Mic, MicOff } from "lucide-react";
 import { Avatar, Badge, EmptyState, SectionHeader } from "../components/ui";
+import { Section3DIcon } from "../components/Bevel3DIcons";
 import { cx, timeAgo } from "../lib/format";
 import { useStore } from "../lib/store";
 
@@ -235,7 +236,7 @@ export function ThreadsView() {
                   {status === "working" ? (
                     <Clock size={15} className="text-amber-400 animate-spin shrink-0" />
                   ) : (
-                    <MessageSquare size={15} className="text-ink-500 shrink-0" />
+                    <Section3DIcon name="threads" size="xs" />
                   )}
                   <span className="flex-1 text-sm text-ink-200 truncate">{conv.title}</span>
                   <Badge tone={status === "working" ? "yellow" : "neutral"}>{status === "working" ? "Working" : "Idle"}</Badge>
@@ -249,7 +250,7 @@ export function ThreadsView() {
 
         {threads.length === 0 && (
           <EmptyState
-            icon={<MessageSquare size={34} />}
+            icon={<Section3DIcon name="threads" size="lg" active />}
             title="No threads yet"
             body="Ask any agent a question above to kick off your first thread."
           />

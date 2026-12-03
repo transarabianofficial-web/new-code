@@ -261,7 +261,7 @@ export function LibraryView() {
         <div className="flex-1 overflow-y-auto p-6">
           {files.length === 0 ? (
             <EmptyState
-              icon={<Archive size={34} />}
+              icon={<Section3DIcon name="library" size="lg" active />}
               title="No files here yet"
               body="Files and images created or attached in agent workspaces appear in your Library automatically."
             />

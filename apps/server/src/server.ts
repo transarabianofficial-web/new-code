@@ -927,13 +927,17 @@ async function handleHttp(
     }
     try {
       const data = await readFile(filePath);
-      res.writeHead(200, { "content-type": contentType(filePath) });
+      const isHashedAsset = safePath.startsWith("/assets/") || safePath.startsWith("assets/");
+      res.writeHead(200, {
+        "content-type": contentType(filePath),
+        "cache-control": isHashedAsset ? "public, max-age=31536000, immutable" : "no-cache, must-revalidate",
+      });
       res.end(data);
       return;
     } catch {
       try {
         const data = await readFile(join(deps.staticDir, "index.html"));
-        res.writeHead(200, { "content-type": "text/html" });
+        res.writeHead(200, { "content-type": "text/html", "cache-control": "no-cache, must-revalidate" });
         res.end(data);
         return;
       } catch {

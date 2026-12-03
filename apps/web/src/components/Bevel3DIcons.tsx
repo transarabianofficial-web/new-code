@@ -1,4 +1,21 @@
 import { cx } from "../lib/format";
+import agentsIcon from "../assets/icons3d/agents.png";
+import browserIcon from "../assets/icons3d/browser.png";
+import chatIcon from "../assets/icons3d/chat.png";
+import composioIcon from "../assets/icons3d/composio.png";
+import creditsIcon from "../assets/icons3d/credits.png";
+import helpIcon from "../assets/icons3d/help.png";
+import libraryIcon from "../assets/icons3d/library.png";
+import moreIcon from "../assets/icons3d/more.png";
+import providersIcon from "../assets/icons3d/providers.png";
+import reaIcon from "../assets/icons3d/rea.png";
+import scheduleIcon from "../assets/icons3d/schedule.png";
+import settingsIcon from "../assets/icons3d/settings.png";
+import skillsIcon from "../assets/icons3d/skills.png";
+import tasksIcon from "../assets/icons3d/tasks.png";
+import threadsIcon from "../assets/icons3d/threads.png";
+import usageIcon from "../assets/icons3d/usage.png";
+import workflowsIcon from "../assets/icons3d/workflows.png";
 
 export type SectionIconId =
   | "chat"
@@ -18,6 +35,26 @@ export type SectionIconId =
   | "settings"
   | "more"
   | "credits";
+
+const ICON_URLS: Record<SectionIconId, string> = {
+  chat: chatIcon,
+  agents: agentsIcon,
+  workflows: workflowsIcon,
+  threads: threadsIcon,
+  composio: composioIcon,
+  schedule: scheduleIcon,
+  usage: usageIcon,
+  library: libraryIcon,
+  providers: providersIcon,
+  browser: browserIcon,
+  tasks: tasksIcon,
+  rea: reaIcon,
+  skills: skillsIcon,
+  help: helpIcon,
+  settings: settingsIcon,
+  more: moreIcon,
+  credits: creditsIcon,
+};
 
 interface ThemeGlow {
   glow: string;
@@ -44,8 +81,8 @@ const GLOWS: Record<SectionIconId, ThemeGlow> = {
 };
 
 /**
- * Renders authentic CC0 3D icon renders sourced from https://3dicons.co/
- * (dynamic-color series, transparent PNG) inside a 3D perspective stage.
+ * Renders 3dicons.co-matched dynamic-color transparent 3D icon renders
+ * using Vite content-hashed asset URLs inside a 3D perspective stage.
  */
 export function Section3DIcon({
   name,
@@ -85,7 +122,7 @@ export function Section3DIcon({
         />
       )}
       <img
-        src={`/icons/3d/${name}.png`}
+        src={ICON_URLS[name]}
         alt=""
         draggable={false}
         className="icon3d-img relative z-10 w-full h-full object-contain"

@@ -290,10 +290,13 @@ export function WorkflowsView() {
             />
           ) : subMode === "schedule" ? (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-lg font-semibold text-ink-100">Schedule</h2>
-                  <p className="text-xs text-ink-400">Workflows running automatically on daily times or recurring intervals.</p>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <Section3DIcon name="schedule" size="md" active />
+                  <div>
+                    <h2 className="text-lg font-semibold text-ink-100">Schedule</h2>
+                    <p className="text-xs text-ink-400">Workflows running automatically on daily times or recurring intervals.</p>
+                  </div>
                 </div>
                 <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
                   <Plus size={14} /> Add scheduled workflow

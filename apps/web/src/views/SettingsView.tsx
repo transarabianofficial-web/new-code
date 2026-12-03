@@ -75,8 +75,8 @@ const USER_TABS: SettingsItem[] = [
 
 const SERVER_TABS = [
   { id: "server-general", label: "General & Privacy", icon: <Shield size={14} /> },
-  { id: "providers", label: "Providers & Pool", icon: <KeyRound size={14} /> },
-  { id: "skills-mcp", label: "Skills & MCP", icon: <Wrench size={14} /> },
+  { id: "providers", label: "Providers & Pool", icon: <Section3DIcon name="providers" size="xs" /> },
+  { id: "skills-mcp", label: "Skills & MCP", icon: <Section3DIcon name="skills" size="xs" /> },
   { id: "server", label: "Server & Export", icon: <Server size={14} /> },
 ];
 
@@ -438,9 +438,12 @@ function ProvidersTab() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Providers & Account Pool</h2>
-        <p className="text-xs text-ink-400 mt-1">Bring up to 100 accounts per provider with automatic Fill first or Spread routing.</p>
+      <div className="flex items-center gap-3">
+        <Section3DIcon name="providers" size="md" active />
+        <div>
+          <h2 className="text-base font-semibold">Providers & Account Pool</h2>
+          <p className="text-xs text-ink-400 mt-0.5">Bring up to 100 accounts per provider with automatic Fill first or Spread routing.</p>
+        </div>
       </div>
 
       <CliInstaller />
@@ -671,11 +674,15 @@ function SkillsAndMcpTab() {
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between gap-4">
-        <div>
-          <h2 className="text-base font-semibold">Skills &amp; MCP</h2>
-          <p className="text-xs text-ink-400 mt-1">Shared skills, Composio app integrations, and MCP servers with per-agent isolation.</p>
+        <div className="flex items-center gap-3">
+          <Section3DIcon name="skills" size="md" active />
+          <div>
+            <h2 className="text-base font-semibold">Skills &amp; MCP</h2>
+            <p className="text-xs text-ink-400 mt-0.5">Shared skills, Composio app integrations, and MCP servers with per-agent isolation.</p>
+          </div>
         </div>
         <Button size="sm" variant="primary" onClick={() => store.setView({ kind: "composio" })}>
+          <Section3DIcon name="composio" size="xs" />
           Open Composio Hub
         </Button>
       </div>
