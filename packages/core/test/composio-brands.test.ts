@@ -53,7 +53,48 @@ test("all 1,146+ built-in Composio toolkits have dedicated brand logos", () => {
 test("distinct per-service logos resolve for major SaaS suites", () => {
   assert.notEqual(COMPOSIO_BRAND_META["microsoft-teams"], COMPOSIO_BRAND_META["microsoft-excel"]);
   assert.notEqual(COMPOSIO_BRAND_META["aws-s3"], COMPOSIO_BRAND_META["aws-lambda"]);
-  for (const slug of ["canva", "figma", "slack", "gmail", "github", "notion", "stripe", "spline", "rippling", "superhuman", "clay-com"]) {
+  for (const slug of [
+    "canva", "figma", "slack", "gmail", "github", "notion", "stripe", "spline", "rippling", "superhuman", "clay-com",
+    "higgsfield", "youtube", "youtube-studio", "youtube-shorts", "tiktok", "tiktok-studio", "instagram", "facebook",
+    "x-twitter", "linkedin", "threads", "bluesky", "reddit", "pinterest", "snapchat", "twitch", "discord",
+  ]) {
     assert.ok(COMPOSIO_BRAND_META[slug], `missing brand meta for ${slug}`);
   }
+});
+
+test("Higgsfield MCP and all social media apps (YouTube, TikTok, Instagram, X, LinkedIn, etc.) are enabled by default", () => {
+  const bySlug = new Map(BUILTIN_COMPOSIO_TOOLKITS.map((t) => [t.slug, t]));
+  for (const slug of [
+    "higgsfield",
+    "youtube",
+    "youtube-studio",
+    "youtube-analytics",
+    "youtube-shorts",
+    "tiktok",
+    "tiktok-studio",
+    "tiktok-shop",
+    "tiktok-ads",
+    "instagram",
+    "instagram-reels",
+    "facebook",
+    "facebook-pages",
+    "x-twitter",
+    "linkedin",
+    "threads",
+    "bluesky",
+    "mastodon",
+    "reddit",
+    "pinterest",
+    "snapchat",
+    "twitch",
+    "discord",
+  ]) {
+    const tk = bySlug.get(slug);
+    assert.ok(tk, `expected built-in toolkit ${slug}`);
+    assert.equal(tk.connected, true, `expected ${slug} to be connected by default`);
+    assert.equal(tk.enabled, true, `expected ${slug} to be enabled by default`);
+  }
+  const socialApps = BUILTIN_COMPOSIO_TOOLKITS.filter((t) => t.category === "social");
+  assert.ok(socialApps.length >= 60, `expected >= 60 social media apps, got ${socialApps.length}`);
+  assert.ok(socialApps.every((t) => t.connected && t.enabled), "expected all social media apps connected & enabled");
 });

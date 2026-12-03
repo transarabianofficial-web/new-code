@@ -174,7 +174,7 @@ export interface ComposioAuthField {
 export interface ComposioToolkit {
   readonly slug: string;
   readonly name: string;
-  readonly category: "design" | "productivity" | "code" | "communication" | "commerce" | "media";
+  readonly category: "design" | "productivity" | "code" | "communication" | "commerce" | "media" | "social";
   readonly description: string;
   readonly authMode: "oauth2" | "api-key" | "mcp-local";
   readonly badge?: string;

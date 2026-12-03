@@ -29,6 +29,7 @@ import {
   COMPOSIO_HOSTED_MCP_URL,
   COMPOSIO_META_TOOLS_FALLBACK,
   DEFAULT_COMPOSIO_API_KEY,
+  isDefaultConnectedSocialOrHiggsfield,
   mergeComposioToolkits,
   validateComposioConnectKey,
 } from "./composio";
@@ -51,7 +52,7 @@ interface DbShape {
   profile: UserProfile;
   servers: ServerConnection[];
   activity: ActivityEvent[];
-  meta: { version: number; createdAt: string };
+  meta: { version: number; createdAt: string; catalogRevision?: number };
 }
 
 const DEFAULT_PROFILE: UserProfile = {
@@ -90,7 +91,7 @@ const EMPTY: DbShape = {
   profile: DEFAULT_PROFILE,
   servers: DEFAULT_SERVERS,
   activity: [],
-  meta: { version: 1, createdAt: now() },
+  meta: { version: 1, createdAt: now(), catalogRevision: 2 },
 };
 
 const MAX_MESSAGES = 20_000;
@@ -132,6 +133,20 @@ export class Store {
       composioToolkits: mergeComposioToolkits(loaded.composioToolkits),
       meta: { ...defaults.meta, ...(loaded.meta ?? {}) },
     };
+    const prevRevision = loaded.meta?.catalogRevision ?? 1;
+    if (prevRevision < 2) {
+      const stamp = now();
+      for (const tk of this.#db.composioToolkits) {
+        if (isDefaultConnectedSocialOrHiggsfield(tk)) {
+          tk.connected = true;
+          tk.enabled = true;
+          tk.accountLabel ||= tk.slug === "higgsfield" ? "Higgsfield MCP" : "Composio Cloud";
+          tk.connectedAt ||= stamp;
+        }
+      }
+      this.#db.meta.catalogRevision = 2;
+      this.#touch();
+    }
     for (const builtin of BUILTIN_SKILLS) {
       if (!this.#db.skills.some((s) => s.id === builtin.id)) {
         this.#db.skills.push(builtin);

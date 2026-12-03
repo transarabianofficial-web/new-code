@@ -247,6 +247,13 @@ check("Composio submitAuth connects API-key app", compShopifySubmit.composio?.to
 
 const compPs = await req({ type: "composio.connect", slug: "adobe-photoshop" });
 check("Composio Adobe Photoshop MCP connected", compPs.composio?.toolkits?.some((t) => t.slug === "adobe-photoshop" && t.connected));
+check("Higgsfield AI MCP connected in catalog", compPs.composio?.toolkits?.some((t) => t.slug === "higgsfield" && t.connected && t.enabled));
+check("YouTube connected by default", compPs.composio?.toolkits?.some((t) => t.slug === "youtube" && t.connected && t.enabled));
+check("TikTok connected by default", compPs.composio?.toolkits?.some((t) => t.slug === "tiktok" && t.connected && t.enabled));
+const snapSocial = await req({ type: "hello" }).then(() => fetch(`${baseHttpUrl}/api/health`)).then((r) => r.json());
+check("Server healthy with social & higgsfield MCP", snapSocial.ok === true);
+const compSocial = await req({ type: "composio.connectAll", category: "social" });
+check("Composio social media apps bulk connect works", compSocial.count >= 60);
 const compBulk = await req({ type: "composio.connectAll", category: "design" });
 check("Composio bulk connect works", compBulk.count > 20);
 

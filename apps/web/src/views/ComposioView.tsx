@@ -25,11 +25,21 @@ const CATEGORIES: { id: "all" | ComposioToolkit["category"]; label: string }[] =
   { id: "productivity", label: "Productivity" },
   { id: "code", label: "Engineering" },
   { id: "communication", label: "Communication" },
+  { id: "social", label: "Social Media" },
   { id: "commerce", label: "Commerce" },
   { id: "media", label: "Media" },
 ];
 
 const FEATURED_BRAND_SLUGS = [
+  "higgsfield",
+  "youtube",
+  "tiktok",
+  "instagram",
+  "x-twitter",
+  "linkedin",
+  "threads",
+  "reddit",
+  "twitch",
   "canva",
   "adobe-photoshop",
   "adobe-acrobat",
@@ -42,18 +52,11 @@ const FEATURED_BRAND_SLUGS = [
   "notion",
   "github",
   "linear",
-  "jira",
   "discord",
-  "hubspot",
   "shopify",
   "stripe",
-  "airtable",
-  "dropbox",
-  "zoom",
-  "salesforce",
   "openai-api",
   "anthropic-api",
-  "youtube",
 ];
 
 export function ComposioView() {
@@ -80,6 +83,7 @@ export function ComposioView() {
   const mcpTools = store.composio.mcpTools ?? [];
   const mcpUrl = store.composio.mcpUrl ?? "https://connect.composio.dev/mcp";
   const mcpHeader = store.composio.mcpHeaderName ?? "x-consumer-api-key";
+  const higgsfieldMcp = useMemo(() => store.mcpServers.find((m) => m.id === "mcp_higgsfield"), [store.mcpServers]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -234,6 +238,11 @@ export function ComposioView() {
               <Badge tone={store.composio.mcpAttached ? "purple" : "neutral"}>
                 <Layers size={11} /> {store.composio.mcpAttached ? "Hosted MCP attached" : "MCP ready"}
               </Badge>
+              {higgsfieldMcp?.enabled && (
+                <Badge tone="yellow">
+                  <Sparkles size={11} /> Higgsfield MCP active
+                </Badge>
+              )}
               <Button size="sm" variant="primary" disabled={syncing} onClick={() => void connectAll()}>
                 <Zap size={13} /> Connect {category === "all" ? `all ${totalCount.toLocaleString()}+` : category}
               </Button>
@@ -308,6 +317,11 @@ export function ComposioView() {
                   {tool.name}
                 </span>
               ))}
+              {higgsfieldMcp?.enabled && (
+                <span className="ml-auto inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bevel-pill text-[10px] text-lime-300 border border-lime-400/35">
+                  <Sparkles size={11} /> Higgsfield MCP · {higgsfieldMcp.url}
+                </span>
+              )}
             </div>
           )}
         </Card>
@@ -366,7 +380,7 @@ export function ComposioView() {
                 setQuery(e.target.value);
                 setVisibleLimit(60);
               }}
-              placeholder={`Search ${totalCount.toLocaleString()}+ apps (Canva, Adobe, Salesforce…)`}
+              placeholder={`Search ${totalCount.toLocaleString()}+ apps (Higgsfield MCP, YouTube, TikTok, Canva…)`}
               className="pl-8 h-9 text-xs"
             />
           </div>

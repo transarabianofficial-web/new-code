@@ -26,6 +26,7 @@ import {
   browserToken,
   browserService,
   buildComposioMcpServer,
+  buildHiggsfieldMcpServer,
   buildUsageReport,
   CLI_INSTALL_SPECS,
   closeAllOpenCodeAcpConnections,
@@ -1113,6 +1114,19 @@ function syncComposioMcpServers(store: Store): void {
   const composioMcp = buildComposioMcpServer(store.composioApiKey, enabledSlugs);
   store.upsertMcp(composioMcp);
 
+  const hfToolkit = store.composioToolkits.find((t) => t.slug === "higgsfield");
+  const existingHf = store.mcpServer("mcp_higgsfield");
+  if (hfToolkit?.connected && hfToolkit.enabled) {
+    const built = buildHiggsfieldMcpServer(existingHf?.env?.HIGGSFIELD_API_KEY, true);
+    store.upsertMcp({
+      ...built,
+      headers: Object.keys(existingHf?.headers ?? {}).length > 0 ? existingHf!.headers : built.headers,
+      env: Object.keys(existingHf?.env ?? {}).length > 0 ? existingHf!.env : built.env,
+    });
+  } else if (existingHf) {
+    store.upsertMcp({ ...existingHf, enabled: false });
+  }
+
   const psToolkit = store.composioToolkits.find((t) => t.slug === "adobe-photoshop");
   if (psToolkit?.connected && psToolkit.enabled) {
     store.upsertMcp({
@@ -1131,6 +1145,9 @@ function syncComposioMcpServers(store: Store): void {
 
 function attachComposioToAllAgents(store: Store, slug?: string): void {
   const mcpIds = ["mcp_composio"];
+  if (slug === "higgsfield" || store.composioToolkits.some((t) => t.slug === "higgsfield" && t.connected && t.enabled)) {
+    mcpIds.push("mcp_higgsfield");
+  }
   if (slug === "adobe-photoshop" || store.composioToolkits.some((t) => t.slug === "adobe-photoshop" && t.connected && t.enabled)) {
     mcpIds.push("mcp_photoshop");
   }

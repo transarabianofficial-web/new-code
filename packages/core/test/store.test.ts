@@ -172,17 +172,42 @@ test("pruneSingleTurnConversations memorizes uncontinued single-turn chats and p
   assert.ok(store.agentMemories("a1").some((m) => m.summary.includes("5432")));
 });
 
-test("generateSkillFromGoal and OpenBot Composio ck_ Hosted MCP behave cleanly", async () => {
+test("generateSkillFromGoal and OpenBot Composio ck_ Hosted MCP + Higgsfield MCP + Social Media behave cleanly", async () => {
   const { generateSkillFromGoal } = await import("../src/catalog");
-  const { buildComposioMcpServer } = await import("../src/composio");
+  const { buildComposioMcpServer, buildHiggsfieldMcpServer, HIGGSFIELD_MCP_URL } = await import("../src/composio");
   const { buildOpenCodeConfig } = await import("../src/providers/opencode");
   const { codexMcpArgs } = await import("../src/providers/mcp-config");
-  const skill = generateSkillFromGoal("Design social banners in Canva and export to Photoshop");
+  const skill = generateSkillFromGoal("Generate vertical video in Higgsfield and post to YouTube Shorts & TikTok");
   assert.equal(skill.builtin, false);
-  assert.match(skill.instructions, /Canva/);
-  assert.match(skill.instructions, /Photoshop/);
+  assert.match(skill.instructions, /Higgsfield AI MCP/);
+  assert.match(skill.instructions, /YouTube/);
+  assert.match(skill.instructions, /TikTok/);
+
+  const hfMcp = buildHiggsfieldMcpServer("hf_test_key");
+  assert.equal(hfMcp.id, "mcp_higgsfield");
+  assert.equal(hfMcp.transport, "http");
+  assert.equal(hfMcp.url, HIGGSFIELD_MCP_URL);
+  assert.equal(hfMcp.headers?.Authorization, "Bearer hf_test_key");
 
   const dir = await mkdtemp(join(tmpdir(), "opencrew-comp-"));
+  // Seed legacy revision-1 DB with disconnected youtube/tiktok to verify one-time revision-2 upgrade
+  const { writeFile } = await import("node:fs/promises");
+  await writeFile(
+    join(dir, "legacy.json"),
+    JSON.stringify({
+      composioToolkits: [
+        { slug: "youtube", name: "YouTube", category: "media", description: "yt", authMode: "oauth2", connected: false, enabled: false },
+        { slug: "tiktok", name: "TikTok", category: "media", description: "tt", authMode: "oauth2", connected: false, enabled: false },
+      ],
+      meta: { version: 1, createdAt: new Date().toISOString() },
+    }),
+  );
+  const legacyStore = new Store(join(dir, "legacy.json"));
+  await legacyStore.ready;
+  assert.equal(legacyStore.composioToolkits.find((t) => t.slug === "higgsfield")?.connected, true);
+  assert.equal(legacyStore.composioToolkits.find((t) => t.slug === "youtube")?.connected, true);
+  assert.equal(legacyStore.composioToolkits.find((t) => t.slug === "tiktok")?.connected, true);
+
   const store = new Store(join(dir, "db.json"));
   await store.ready;
   const initialComp = store.publicComposioState();
@@ -192,6 +217,9 @@ test("generateSkillFromGoal and OpenBot Composio ck_ Hosted MCP behave cleanly",
   assert.equal(initialComp.mcpHeaderName, "x-consumer-api-key");
   assert.ok(initialComp.mcpTools?.some((t) => t.name === "COMPOSIO_MANAGE_CONNECTIONS"));
   assert.ok(initialComp.toolkits.length >= 1000, `Expected >=1000 Composio toolkits, got ${initialComp.toolkits.length}`);
+  assert.ok(initialComp.toolkits.some((t) => t.slug === "higgsfield" && t.connected && t.enabled));
+  assert.ok(initialComp.toolkits.some((t) => t.slug === "youtube" && t.connected && t.enabled));
+  assert.ok(initialComp.toolkits.some((t) => t.slug === "tiktok" && t.connected && t.enabled));
   const bulk = store.connectComposioBulk({ category: "design", connected: true });
   assert.ok(bulk.toolkits.filter((t) => t.category === "design").every((t) => t.connected));
 
@@ -203,11 +231,13 @@ test("generateSkillFromGoal and OpenBot Composio ck_ Hosted MCP behave cleanly",
   assert.equal(state.apiKeyMasked, "••••9876");
   assert.ok(state.toolkits.some((t) => t.slug === "canva"));
   assert.ok(state.toolkits.some((t) => t.slug === "adobe-photoshop"));
+  assert.ok(state.toolkits.some((t) => t.slug === "higgsfield"));
 
-  const mcp = buildComposioMcpServer("ck_secret_9876", ["canva"]);
+  const mcp = buildComposioMcpServer("ck_secret_9876", ["canva", "higgsfield", "youtube", "tiktok"]);
   assert.equal(mcp.transport, "http");
   assert.equal(mcp.url, "https://connect.composio.dev/mcp");
   assert.equal(mcp.headers?.["x-consumer-api-key"], "ck_secret_9876");
+  assert.match(mcp.env.COMPOSIO_TOOLKITS ?? "", /^higgsfield,youtube,tiktok/);
 
   const ocConfig = buildOpenCodeConfig(
     {

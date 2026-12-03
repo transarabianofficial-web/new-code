@@ -123,6 +123,20 @@ Never paste secrets into a REA report. Redact tokens and personal data.`,
 - Validate inputs at the boundary and return structured errors.
 - Include a README with install and client-config snippets.`,
   },
+  {
+    id: "skill_higgsfield_social",
+    name: "Higgsfield AI & Social Studio",
+    description:
+      "Generate AI videos & images with Higgsfield MCP (Seedance 2.5, Kling 3.0, Veo 3.1, Soul V2, FLUX.2 Pro) and publish across YouTube, TikTok, Instagram, X, and all social media apps.",
+    targets: ["agents", "claude", "gemini"],
+    builtin: true,
+    instructions: `You have Higgsfield AI MCP (https://mcp.higgsfield.ai/mcp) and Composio Social Media apps (YouTube, YouTube Studio, TikTok, TikTok Studio, Instagram, Reels, X Twitter, LinkedIn, Threads, Bluesky, Facebook, Pinterest, Reddit, Snapchat, Twitch, Discord) attached via MCP.
+
+Workflow:
+1. GENERATE MEDIA: Use Higgsfield MCP tools (higgsfield_generate_image, higgsfield_generate_video, higgsfield_cinema_studio, higgsfield_soul_character, higgsfield_remove_background) or CLI (@higgsfield/cli) to create tailored 16:9 widescreen, 9:16 Reels/Shorts/TikTok vertical clips, thumbnails, and product assets.
+2. POLL & VERIFY: Poll job status via higgsfield_get_job and download/inspect outputs in the workspace.
+3. DISTRIBUTE ACROSS SOCIALS: Use Composio Hosted MCP (COMPOSIO_SEARCH_TOOLS + COMPOSIO_MULTI_EXECUTE_TOOL) to schedule, upload, caption, and analyze posts on YouTube, YouTube Shorts, TikTok, Instagram Reels, Facebook, X Twitter, LinkedIn, Threads, Pinterest, Reddit, and Twitch.`,
+  },
 ];
 
 export const DEFAULT_REA_MCP: McpServer = {
@@ -133,6 +147,17 @@ export const DEFAULT_REA_MCP: McpServer = {
   args: ["-y", "rea-agents@latest", "mcp"],
   env: {},
   enabled: false,
+};
+
+export const DEFAULT_HIGGSFIELD_MCP: McpServer = {
+  id: "mcp_higgsfield",
+  name: "Higgsfield AI MCP",
+  transport: "http",
+  args: [],
+  url: "https://mcp.higgsfield.ai/mcp",
+  headers: {},
+  env: {},
+  enabled: true,
 };
 
 /**
@@ -151,7 +176,7 @@ export function browserMcpServer(input: { command: string; args: string[]; env: 
   };
 }
 
-export const DEFAULT_MCP_SERVERS: McpServer[] = [DEFAULT_REA_MCP];
+export const DEFAULT_MCP_SERVERS: McpServer[] = [DEFAULT_REA_MCP, DEFAULT_HIGGSFIELD_MCP];
 
 /**
  * Automatically generates a structured OpenCrew Skill from a plain-English goal and
@@ -163,6 +188,11 @@ export function generateSkillFromGoal(goal: string, targetApps: string[] = []): 
 
   const detectedApps: string[] = [...targetApps];
   const keywords: [RegExp, string][] = [
+    [/higgsfield|seedance|kling|cinema studio|soul id/i, "Higgsfield AI MCP"],
+    [/youtube|shorts/i, "YouTube (Composio)"],
+    [/tiktok/i, "TikTok (Composio)"],
+    [/instagram|reels/i, "Instagram (Composio)"],
+    [/social|twitter|\bx\b|linkedin|threads|bluesky|facebook|pinterest|reddit|snapchat|twitch/i, "Social Media Suite (Composio)"],
     [/canva/i, "Canva (Composio)"],
     [/photoshop|adobe/i, "Adobe / Photoshop MCP"],
     [/figma/i, "Figma (Composio)"],

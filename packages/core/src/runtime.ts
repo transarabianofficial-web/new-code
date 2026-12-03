@@ -221,8 +221,13 @@ export class AgentRuntime {
       acpArgs: input.acpArgs,
       env: input.env ?? {},
       fallback: input.fallback ?? null,
-      skills: input.skills ?? ["skill_code_review", "skill_browser"],
-      mcpServers: input.mcpServers ?? ["mcp_browser"],
+      skills: input.skills ?? ["skill_code_review", "skill_browser", "skill_higgsfield_social"],
+      mcpServers:
+        input.mcpServers ??
+        [
+          "mcp_browser",
+          ...["mcp_composio", "mcp_higgsfield", "mcp_photoshop"].filter((mcpId) => this.store.mcpServer(mcpId)?.enabled),
+        ],
       autoApprove: input.autoApprove ?? true,
       status: "idle",
       pinned: input.pinned ?? false,

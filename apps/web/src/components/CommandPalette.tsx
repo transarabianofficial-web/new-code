@@ -78,7 +78,7 @@ export function CommandPaletteModal({
     const entries: { id: string; group: string; label: string; sub?: string; icon: React.ReactNode; run: () => void }[] = [
       { id: "nav-workflows", group: "Views", label: "Workflows", sub: "Templates, canvas & schedules", icon: <Section3DIcon name="workflows" size="xs" />, run: () => store.setView({ kind: "workflows" }) },
       { id: "nav-threads", group: "Views", label: "Threads", sub: "Triage & quick dispatch", icon: <Section3DIcon name="threads" size="xs" />, run: () => store.setView({ kind: "threads" }) },
-      { id: "nav-composio", group: "Views", label: "Composio Apps", sub: "1,146+ connected apps & MCP", icon: <Section3DIcon name="composio" size="xs" />, run: () => store.setView({ kind: "composio" }) },
+      { id: "nav-composio", group: "Views", label: "Composio Apps", sub: "1,176+ apps, Higgsfield MCP, YouTube, TikTok & Social", icon: <Section3DIcon name="composio" size="xs" />, run: () => store.setView({ kind: "composio" }) },
       { id: "nav-usage", group: "Views", label: "Usage", sub: "Cost & token analytics", icon: <Section3DIcon name="usage" size="xs" />, run: () => store.setView({ kind: "usage" }) },
       { id: "nav-library", group: "Views", label: "Library", sub: "Workspace files & attachments", icon: <Section3DIcon name="library" size="xs" />, run: () => store.setView({ kind: "library" }) },
       { id: "nav-browser", group: "Views", label: "Virtual Browser", sub: "Live Chromium & Computer Use", icon: <Section3DIcon name="browser" size="xs" />, run: () => store.setView({ kind: "browser" }) },

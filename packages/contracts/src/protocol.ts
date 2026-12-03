@@ -101,7 +101,7 @@ export type ClientRequest =
   | { type: "composio.setApiKey"; apiKey: string }
   | { type: "composio.connect"; slug: string }
   | { type: "composio.submitAuth"; slug: string; fields: Record<string, string> }
-  | { type: "composio.connectAll"; category?: "design" | "productivity" | "code" | "communication" | "commerce" | "media" }
+  | { type: "composio.connectAll"; category?: "design" | "productivity" | "code" | "communication" | "commerce" | "media" | "social" }
   | { type: "composio.disconnect"; slug: string }
   | { type: "composio.toggle"; slug: string; enabled: boolean }
   | { type: "composio.attachToAgents"; slug?: string }

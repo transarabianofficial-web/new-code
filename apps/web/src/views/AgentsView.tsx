@@ -10,6 +10,7 @@ import {
   Play,
   Plug,
   Plus,
+  Sparkles,
   Square,
   Trash2,
   Wand2,
@@ -246,6 +247,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
   };
 
   const browserAttached = agent.mcpServers.includes("mcp_browser");
+  const higgsfieldAttached = agent.mcpServers.includes("mcp_higgsfield");
   const connectedApps = store.composio.toolkits.filter((t) => t.connected && t.enabled);
 
   return (
@@ -292,11 +294,12 @@ function AgentDetail({ agent }: { agent: Agent }) {
             <Badge tone="purple">{agent.provider}</Badge>
             <Badge>{agent.model}</Badge>
             {browserAttached && <Badge tone="green"><Globe size={10} /> Virtual Browser</Badge>}
+            {higgsfieldAttached && <Badge tone="yellow"><Sparkles size={10} /> Higgsfield MCP</Badge>}
             {connectedApps.length > 0 && <Badge tone="blue"><Plug size={10} /> {connectedApps.length} Composio</Badge>}
           </div>
           {connectedApps.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 mt-2">
-              {connectedApps.slice(0, 8).map((app) => (
+              {connectedApps.slice(0, 10).map((app) => (
                 <button
                   key={app.slug}
                   onClick={() => store.setView({ kind: "composio" })}
@@ -306,12 +309,12 @@ function AgentDetail({ agent }: { agent: Agent }) {
                   <span>{app.name}</span>
                 </button>
               ))}
-              {connectedApps.length > 8 && (
+              {connectedApps.length > 10 && (
                 <button
                   onClick={() => store.setView({ kind: "composio" })}
                   className="text-[11px] text-[var(--color-accent-soft)] hover:underline px-1"
                 >
-                  +{connectedApps.length - 8} more
+                  +{connectedApps.length - 10} more
                 </button>
               )}
             </div>
