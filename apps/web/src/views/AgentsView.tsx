@@ -20,6 +20,7 @@ import type { Agent, ProviderId, Skill } from "@opencrew/contracts";
 import { PROVIDERS, defaultModelForProvider, modelsForProvider } from "@opencrew/contracts";
 import { AgentStage3D, Avatar, AvatarPicker, Badge, Button, Card, EmptyState, Input, Modal, Select, StatusDot, Textarea, Toggle } from "../components/ui";
 import { Section3DIcon } from "../components/Bevel3DIcons";
+import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
 import { useGsapStagger } from "../components/MotionStudio";
 import { useAgentTasks, useStore } from "../lib/store";
 import { cx, timeAgo } from "../lib/format";
@@ -293,6 +294,28 @@ function AgentDetail({ agent }: { agent: Agent }) {
             {browserAttached && <Badge tone="green"><Globe size={10} /> Virtual Browser</Badge>}
             {connectedApps.length > 0 && <Badge tone="blue"><Plug size={10} /> {connectedApps.length} Composio</Badge>}
           </div>
+          {connectedApps.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 mt-2">
+              {connectedApps.slice(0, 8).map((app) => (
+                <button
+                  key={app.slug}
+                  onClick={() => store.setView({ kind: "composio" })}
+                  className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-lg bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] border border-[var(--line-subtle)] text-[11px] text-ink-200"
+                >
+                  <ComposioBrandLogo slug={app.slug} name={app.name} category={app.category} size={16} className="rounded-md" />
+                  <span>{app.name}</span>
+                </button>
+              ))}
+              {connectedApps.length > 8 && (
+                <button
+                  onClick={() => store.setView({ kind: "composio" })}
+                  className="text-[11px] text-[var(--color-accent-soft)] hover:underline px-1"
+                >
+                  +{connectedApps.length - 8} more
+                </button>
+              )}
+            </div>
+          )}
         </div>
         <div className="flex gap-2">
           <Button

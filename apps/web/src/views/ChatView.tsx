@@ -43,6 +43,7 @@ import {
 } from "lucide-react";
 import type { Agent, AgentStep, Attachment, Message, ProviderId, Skill, WorkspaceFile } from "@opencrew/contracts";
 import { PROVIDERS, modelsForProvider } from "@opencrew/contracts";
+import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
 import { AgentStage3D, Avatar, Badge, Button, EmptyState, IconButton, Input, Modal, Textarea, StatusDot } from "../components/ui";
 import { MotionFade, MotionPopover, VoiceOrbCanvas, triggerAnimePop } from "../components/MotionStudio";
 import { Markdown } from "../lib/markdown";
@@ -1090,6 +1091,34 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
               </span>
             </div>
           </div>
+
+          {store.composio.toolkits.some((t) => t.connected && t.enabled) && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">
+                  Composio apps ({store.composio.toolkits.filter((t) => t.connected && t.enabled).length})
+                </span>
+                <button onClick={() => store.setView({ kind: "composio" })} className="text-[11px] text-[var(--color-accent-soft)] hover:underline">
+                  Manage
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {store.composio.toolkits
+                  .filter((t) => t.connected && t.enabled)
+                  .slice(0, 10)
+                  .map((app) => (
+                    <button
+                      key={app.slug}
+                      onClick={() => store.setView({ kind: "composio" })}
+                      className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-lg bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] border border-[var(--line-subtle)] text-[11px] text-ink-200"
+                    >
+                      <ComposioBrandLogo slug={app.slug} name={app.name} category={app.category} size={16} className="rounded-md" />
+                      <span className="truncate max-w-[100px]">{app.name}</span>
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">

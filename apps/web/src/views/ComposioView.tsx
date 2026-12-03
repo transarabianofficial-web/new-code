@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { ComposioAuthField, ComposioToolkit } from "@opencrew/contracts";
 import { Badge, Button, Card, Input, Modal, SectionHeader } from "../components/ui";
+import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
 import { triggerAnimePop, useGsapStagger } from "../components/MotionStudio";
 import { useStore } from "../lib/store";
 import { cx } from "../lib/format";
@@ -28,37 +29,32 @@ const CATEGORIES: { id: "all" | ComposioToolkit["category"]; label: string }[] =
   { id: "media", label: "Media" },
 ];
 
-const BRAND_COLORS: Record<string, string> = {
-  canva: "#00c4cc",
-  "adobe-photoshop": "#31a8ff",
-  "adobe-acrobat": "#ef4444",
-  figma: "#a855f7",
-  gmail: "#ea4335",
-  googledrive: "#22c55e",
-  googlesheets: "#10b981",
-  googlecalendar: "#3b82f6",
-  slack: "#e11d48",
-  notion: "#64748b",
-  github: "#6366f1",
-  linear: "#5e6ad2",
-  jira: "#2563eb",
-  discord: "#5865f2",
-  hubspot: "#f97316",
-  shopify: "#84cc16",
-  stripe: "#635bff",
-  airtable: "#f59e0b",
-  dropbox: "#0061ff",
-  zoom: "#0ea5e9",
-};
-
-const FALLBACK_SWATCHES = ["#6366f1", "#0ea5e9", "#10b981", "#ec4899", "#f97316", "#8b5cf6", "#14b8a6", "#e11d48"];
-
-function swatchFor(slug: string): string {
-  if (BRAND_COLORS[slug]) return BRAND_COLORS[slug]!;
-  let hash = 0;
-  for (let i = 0; i < slug.length; i += 1) hash = (hash * 31 + slug.charCodeAt(i)) >>> 0;
-  return FALLBACK_SWATCHES[hash % FALLBACK_SWATCHES.length]!;
-}
+const FEATURED_BRAND_SLUGS = [
+  "canva",
+  "adobe-photoshop",
+  "adobe-acrobat",
+  "figma",
+  "gmail",
+  "googledrive",
+  "googlesheets",
+  "googlecalendar",
+  "slack",
+  "notion",
+  "github",
+  "linear",
+  "jira",
+  "discord",
+  "hubspot",
+  "shopify",
+  "stripe",
+  "airtable",
+  "dropbox",
+  "zoom",
+  "salesforce",
+  "openai-api",
+  "anthropic-api",
+  "youtube",
+];
 
 export function ComposioView() {
   const store = useStore();
@@ -77,6 +73,10 @@ export function ComposioView() {
   const toolkits = store.composio.toolkits;
   const totalCount = store.composio.totalCatalogCount ?? toolkits.length;
   const connectedCount = useMemo(() => toolkits.filter((t) => t.connected).length, [toolkits]);
+  const featuredBrands = useMemo(() => {
+    const bySlug = new Map(toolkits.map((t) => [t.slug, t]));
+    return FEATURED_BRAND_SLUGS.map((s) => bySlug.get(s)).filter((t): t is ComposioToolkit => Boolean(t));
+  }, [toolkits]);
   const mcpTools = store.composio.mcpTools ?? [];
   const mcpUrl = store.composio.mcpUrl ?? "https://connect.composio.dev/mcp";
   const mcpHeader = store.composio.mcpHeaderName ?? "x-consumer-api-key";
@@ -312,6 +312,51 @@ export function ComposioView() {
           )}
         </Card>
 
+        {featuredBrands.length > 0 && (
+          <Card className="p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">
+                Featured Composio Brands &amp; Logos
+              </span>
+              {query && (
+                <button
+                  onClick={() => setQuery("")}
+                  className="text-[11px] text-[var(--color-accent-soft)] hover:underline"
+                >
+                  Clear brand filter
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {featuredBrands.map((brand) => {
+                const selectedBrand = query.trim().toLowerCase() === brand.name.toLowerCase();
+                return (
+                  <button
+                    key={brand.slug}
+                    onClick={() => {
+                      setCategory("all");
+                      setOnlyConnected(false);
+                      setQuery(selectedBrand ? "" : brand.name);
+                      setVisibleLimit(60);
+                    }}
+                    className={cx(
+                      "inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-xl text-xs font-medium transition-all",
+                      selectedBrand
+                        ? "bevel-pill border-[var(--color-accent)]/60 text-ink-100 font-semibold"
+                        : "bevel-btn text-ink-200 hover:text-ink-100",
+                    )}
+                    title={`${brand.name} (${brand.connected ? "Connected" : brand.authMode})`}
+                  >
+                    <ComposioBrandLogo slug={brand.slug} name={brand.name} category={brand.category} size={22} className="rounded-lg" />
+                    <span className="truncate max-w-[140px]">{brand.name}</span>
+                    {brand.connected && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          </Card>
+        )}
+
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative flex-1 min-w-[240px] max-w-sm">
             <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
@@ -359,27 +404,21 @@ export function ComposioView() {
 
         <div ref={gridRef} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 pb-4">
           {visibleApps.map((tk) => {
-            const accent = swatchFor(tk.slug);
             const busy = busySlug === tk.slug;
             return (
               <Card key={tk.slug} className="p-4 flex flex-col gap-3 transition-transform hover:-translate-y-0.5" data-gsap-card="1">
                 <div className="flex items-start gap-3">
-                  <div
-                    className="h-10 w-10 rounded-xl bevel-tile flex items-center justify-center text-white font-bold text-sm shrink-0"
-                    style={{ background: `linear-gradient(155deg, ${accent}, color-mix(in oklab, ${accent} 55%, #0f172a))` }}
-                  >
-                    {tk.name.slice(0, 2).toUpperCase()}
-                  </div>
+                  <ComposioBrandLogo slug={tk.slug} name={tk.name} category={tk.category} size={42} />
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-sm font-semibold text-ink-100 truncate">{tk.name}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-ink-100 truncate" title={tk.name}>{tk.name}</span>
+                      <Badge tone={tk.connected ? "green" : "neutral"}>{tk.connected ? "connected" : "ready"}</Badge>
+                    </div>
+                    <div className="flex items-center gap-1.5 mt-0.5 text-[11px] text-ink-500 capitalize">
+                      <span>{tk.category} · {tk.authMode}</span>
                       {tk.badge && <Badge tone="purple">{tk.badge}</Badge>}
                     </div>
-                    <div className="text-[11px] text-ink-500 capitalize">
-                      {tk.category} · {tk.authMode}
-                    </div>
                   </div>
-                  <Badge tone={tk.connected ? "green" : "neutral"}>{tk.connected ? "connected" : "ready"}</Badge>
                 </div>
 
                 <p className="text-xs text-ink-400 leading-relaxed flex-1">{tk.description}</p>
@@ -451,9 +490,18 @@ export function ComposioView() {
       >
         {authModal && (
           <div className="space-y-4">
-            <p className="text-xs text-ink-400">
-              Credentials are validated and routed via <code className="font-mono">COMPOSIO_MANAGE_CONNECTIONS</code> with your Connect Key (<code className="font-mono">ck_</code>).
-            </p>
+            <div className="flex items-center gap-3">
+              <ComposioBrandLogo
+                slug={authModal.toolkit.slug}
+                name={authModal.toolkit.name}
+                category={authModal.toolkit.category}
+                size={36}
+              />
+              <p className="text-xs text-ink-400">
+                Credentials for <strong className="text-ink-200">{authModal.toolkit.name}</strong> are validated and routed via{" "}
+                <code className="font-mono">COMPOSIO_MANAGE_CONNECTIONS</code> with your Connect Key (<code className="font-mono">ck_</code>).
+              </p>
+            </div>
             {authModal.fields.map((field) => (
               <div key={field.name} className="space-y-1.5">
                 <label className="text-xs font-medium text-ink-200 flex items-center gap-1.5">
@@ -497,9 +545,18 @@ export function ComposioView() {
       >
         {oauthModal && (
           <div className="space-y-4">
-            <p className="text-xs text-ink-400">
-              Composio Managed OAuth redirect link returned by <code className="font-mono">COMPOSIO_MANAGE_CONNECTIONS</code>.
-            </p>
+            <div className="flex items-center gap-3">
+              <ComposioBrandLogo
+                slug={oauthModal.toolkit.slug}
+                name={oauthModal.toolkit.name}
+                category={oauthModal.toolkit.category}
+                size={36}
+              />
+              <p className="text-xs text-ink-400">
+                <strong className="text-ink-200">{oauthModal.toolkit.name}</strong> Managed OAuth redirect link returned by{" "}
+                <code className="font-mono">COMPOSIO_MANAGE_CONNECTIONS</code>.
+              </p>
+            </div>
             <div className="p-3 rounded-xl bevel-inset text-xs font-mono text-ink-300 break-all">
               {oauthModal.redirectUrl}
             </div>
