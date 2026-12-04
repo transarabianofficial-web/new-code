@@ -136,6 +136,9 @@ interface RoleCatalogPayload {
   accountingRoles?: RoleCatalogEntry[];
   accountingGithubRepos?: SkillKnowledgeSite[];
   accountingPlatforms?: SkillKnowledgeSite[];
+  designRoles?: RoleCatalogEntry[];
+  designGithubRepos?: SkillKnowledgeSite[];
+  designGuidebooks?: SkillKnowledgeSite[];
 }
 
 export function TeamsView() {
@@ -1725,6 +1728,7 @@ export function TeamsView() {
                             ...(roleCatalog?.roles ?? []),
                             ...(roleCatalog?.dataRoles ?? []),
                             ...(roleCatalog?.accountingRoles ?? []),
+                            ...(roleCatalog?.designRoles ?? []),
                           ];
                           const def = allRoleDefs.find((r) => r.skillId === sk.id);
                           const ownerAgent = def ? store.agents.find((a) => a.id === def.agentId) : undefined;
@@ -1905,7 +1909,7 @@ export function TeamsView() {
                   </div>
                 </div>
 
-                {/* Shared Domain Knowledge Platforms (Data/Excel vs Accounting/Finance vs Engineering) */}
+                {/* Shared Domain Knowledge Platforms (Data/Excel vs Accounting/Finance vs Design/Creative vs Engineering) */}
                 {roleCatalog && (
                   <Card className="p-4 space-y-3">
                     <div className="text-sm font-semibold text-ink-100">
@@ -1913,7 +1917,9 @@ export function TeamsView() {
                         ? "Universal Excel & Automation Reference Sites (Shared Across Data Agents)"
                         : selectedTeam?.domain === "accounting"
                           ? "Accounting & Finance Knowledge Platforms & GitHub Skill Libraries"
-                          : "Shared Engineering Knowledge Platforms & GitHub Skill Sources"}
+                          : selectedTeam?.domain === "graphic-design"
+                            ? "Universal Creative Software, MCPs & Official Guidebooks"
+                            : "Shared Engineering Knowledge Platforms & GitHub Skill Sources"}
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
                       {(selectedTeam?.domain === "data-analysis"
@@ -1923,7 +1929,12 @@ export function TeamsView() {
                               ...(roleCatalog.accountingGithubRepos ?? []),
                               ...(roleCatalog.accountingPlatforms ?? []),
                             ]
-                          : [...roleCatalog.githubRepos, ...roleCatalog.sharedPlatforms]
+                          : selectedTeam?.domain === "graphic-design"
+                            ? [
+                                ...(roleCatalog.designGithubRepos ?? []),
+                                ...(roleCatalog.designGuidebooks ?? []),
+                              ]
+                            : [...roleCatalog.githubRepos, ...roleCatalog.sharedPlatforms]
                       ).map((src) => {
                         const targetUrl = src.rawMarkdownUrl || src.llmsTxtUrl || src.url;
                         const busy = fetchingSiteUrl === targetUrl || fetchingSiteUrl === src.url;

@@ -33,6 +33,7 @@ import {
   CLI_INSTALL_SPECS,
   closeAllOpenCodeAcpConnections,
   DATA_ROLE_DEFINITIONS,
+  DESIGN_ROLE_DEFINITIONS,
   ENGINEERING_GITHUB_SKILL_SOURCES,
   ENGINEERING_ROLE_DEFINITIONS,
   filterOnlineCatalog,
@@ -50,6 +51,8 @@ import {
   serializeSkillExport,
   SHARED_ACCOUNTING_GITHUB_SOURCES,
   SHARED_ACCOUNTING_KNOWLEDGE_PLATFORMS,
+  SHARED_DESIGN_ECOSYSTEM_SOURCES,
+  SHARED_DESIGN_GUIDEBOOKS,
   SHARED_EXCEL_AND_AUTOMATION_SITES,
   SHARED_LEARNING_PLATFORMS,
   type SkillExportFormat,
@@ -1013,6 +1016,9 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
         accountingRoles: ACCOUNTING_ROLE_DEFINITIONS,
         accountingGithubRepos: SHARED_ACCOUNTING_GITHUB_SOURCES,
         accountingPlatforms: SHARED_ACCOUNTING_KNOWLEDGE_PLATFORMS,
+        designRoles: DESIGN_ROLE_DEFINITIONS,
+        designGithubRepos: SHARED_DESIGN_ECOSYSTEM_SOURCES,
+        designGuidebooks: SHARED_DESIGN_GUIDEBOOKS,
       };
     default:
       return { ok: false, error: "Unknown request" };
