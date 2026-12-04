@@ -172,7 +172,7 @@ test("pruneSingleTurnConversations memorizes uncontinued single-turn chats and p
   assert.ok(store.agentMemories("a1").some((m) => m.summary.includes("5432")));
 });
 
-test("generateSkillFromGoal and OpenBot Composio ck_ Hosted MCP + Higgsfield MCP + Social Media behave cleanly", async () => {
+test("generateSkillFromGoal and OpenCrew Composio ck_ Hosted MCP + Higgsfield MCP + Social Media behave cleanly", async () => {
   const { generateSkillFromGoal } = await import("../src/catalog");
   const { buildComposioMcpServer, buildHiggsfieldMcpServer, HIGGSFIELD_MCP_URL } = await import("../src/composio");
   const { buildOpenCodeConfig } = await import("../src/providers/opencode");
@@ -223,7 +223,7 @@ test("generateSkillFromGoal and OpenBot Composio ck_ Hosted MCP + Higgsfield MCP
   const bulk = store.connectComposioBulk({ category: "design", connected: true });
   assert.ok(bulk.toolkits.filter((t) => t.category === "design").every((t) => t.connected));
 
-  // Platform/developer keys (ak_) must be explicitly rejected in OpenBot BYOK mode
+  // Platform/developer keys (ak_) must be explicitly rejected in OpenCrew BYOK mode
   assert.throws(() => store.setComposioApiKey("ak_secret_9876"), /ck_/);
 
   const state = store.setComposioApiKey("ck_secret_9876");

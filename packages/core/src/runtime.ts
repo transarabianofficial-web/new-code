@@ -64,7 +64,7 @@ export class AgentRuntime {
       await this.ensureWorkspace(agent).catch(() => undefined);
     }
     // A previous process may have died mid-turn. Re-queue its work instead of leaving
-    // agents stuck in "working" forever (OpenBot's "hosted server restarts by itself"
+    // agents stuck in "working" forever (OpenCrew's "hosted server restarts by itself"
     // fix is the same idea).
     for (const task of this.store.tasks) {
       if (task.status === "running" || task.status === "queued") {
@@ -198,6 +198,30 @@ export class AgentRuntime {
         lines.push(`- **${mem.topic}**: ${mem.summary}`);
       }
       lines.push("");
+    }
+    const teams = this.store.teams.filter((t) => t.members.some((m) => m.agentId === agent.id));
+    if (teams.length > 0) {
+      lines.push("## Agent Teams & AI Engineering Principles", "");
+      for (const team of teams) {
+        const self = team.members.find((m) => m.agentId === agent.id)!;
+        const roster = team.members
+          .map((m) => {
+            const mate = this.store.agent(m.agentId);
+            return `${mate?.name ?? m.agentId} (${m.teamRole}: ${m.responsibility})`;
+          })
+          .join("; ");
+        lines.push(
+          `### Team: ${team.name} [${self.teamRole.toUpperCase()}]`,
+          `Responsibility: ${self.responsibility}`,
+          `Teammates: ${roster}`,
+          `Loop Mode: ${team.principles.loopMode} (max ${team.principles.maxRounds} rounds, pass gate >= ${team.principles.qualityThreshold}/100)`,
+          `Context Strategy: ${team.principles.contextStrategy}`,
+          ...(self.connectors.length > 0 ? [`Integrated Connectors: ${self.connectors.join(", ")}`] : []),
+          "Harness Guardrails:",
+          ...team.principles.harnessRules.map((rule) => `- ${rule}`),
+          "",
+        );
+      }
     }
     return lines.filter((line) => line !== undefined).join("\n");
   }
@@ -370,7 +394,28 @@ export class AgentRuntime {
     this.store.upsertMessage(message);
     this.store.resetUnread(conversation.id);
 
-    for (const agentId of conversation.agentIds) {
+    const team = this.store.teams.find((t) => t.conversationId === conversation.id);
+    let targetAgentIds = conversation.agentIds;
+    if (team) {
+      const textLower = input.text.toLowerCase();
+      if (!/@(all|everyone|team)\b/.test(textLower)) {
+        const mentioned = conversation.agentIds.filter((aid) => {
+          const ag = this.store.agent(aid);
+          if (!ag) return false;
+          return textLower.includes(`@${ag.name.toLowerCase()}`);
+        });
+        if (mentioned.length > 0) {
+          targetAgentIds = mentioned;
+        } else {
+          const lead = team.members.find((m) => m.teamRole === "orchestrator") ?? team.members[0];
+          if (lead && conversation.agentIds.includes(lead.agentId)) {
+            targetAgentIds = [lead.agentId];
+          }
+        }
+      }
+    }
+
+    for (const agentId of targetAgentIds) {
       const agent = this.store.agent(agentId);
       if (!agent) continue;
       const busy = this.#active.has(agentId);
@@ -387,6 +432,81 @@ export class AgentRuntime {
       });
     }
     return message;
+  }
+
+  async enqueueTaskAndWait(input: {
+    agentId: string;
+    conversationId: string;
+    title: string;
+    prompt: string;
+    priority?: number;
+    messageId?: string;
+    timeoutMs?: number;
+  }): Promise<{ task: AgentTask; replyText: string; replyMessage?: Message; error?: string }> {
+    let settled = false;
+    let unsubscribe = () => {};
+    const taskPromise = new Promise<AgentTask>((resolve) => {
+      let targetTaskId = "";
+      const finish = (task: AgentTask) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsubscribe();
+        resolve(task);
+      };
+      const timer = setTimeout(() => {
+        const cur = targetTaskId ? this.store.task(targetTaskId) : undefined;
+        if (cur) {
+          cur.status = "failed";
+          cur.error = "Team step timed out";
+          cur.finishedAt = now();
+          this.store.upsertTask(cur);
+          finish(cur);
+        } else if (!settled) {
+          settled = true;
+          unsubscribe();
+          resolve({
+            id: id("task"),
+            agentId: input.agentId,
+            conversationId: input.conversationId,
+            title: input.title,
+            prompt: input.prompt,
+            status: "failed",
+            priority: input.priority ?? 0,
+            createdAt: now(),
+            finishedAt: now(),
+            error: "Team step timed out",
+            continuations: 0,
+            noProgressTurns: 0,
+          });
+        }
+      }, input.timeoutMs ?? 240_000);
+
+      unsubscribe = this.store.bus.subscribe((event) => {
+        if (event.type !== "task.upsert") return;
+        if (!targetTaskId || event.task.id !== targetTaskId) return;
+        if (event.task.status === "done" || event.task.status === "failed" || event.task.status === "cancelled") {
+          finish(event.task);
+        }
+      });
+
+      void this.enqueueTask(input).then((queued) => {
+        targetTaskId = queued.id;
+        const latest = this.store.task(queued.id);
+        if (latest && (latest.status === "done" || latest.status === "failed" || latest.status === "cancelled")) {
+          finish(latest);
+        }
+      });
+    });
+
+    const finalTask = await taskPromise;
+    const replyMessage = finalTask.resultMessageId ? this.store.message(finalTask.resultMessageId) : undefined;
+    return {
+      task: finalTask,
+      replyText: replyMessage?.text ?? "",
+      replyMessage,
+      error: finalTask.error,
+    };
   }
 
   async enqueueTask(input: {

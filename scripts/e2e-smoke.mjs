@@ -312,10 +312,48 @@ for (const name of ["atlas", "scout", "gem", "forge", "nova", "cipher"]) {
   const r = await fetch(`${baseHttpUrl}/avatars/${name}.png`);
   check(`Uploaded agent avatar ${name}.png served`, r.status === 200 && (r.headers.get("content-type") ?? "").startsWith("image/"));
 }
-for (const sec of ["chat", "agents", "workflows", "threads", "composio", "schedule", "usage", "library", "providers", "browser", "tasks", "rea", "skills", "help", "settings", "more", "credits"]) {
+for (const sec of ["chat", "agents", "teams", "workflows", "threads", "composio", "schedule", "usage", "library", "providers", "browser", "tasks", "rea", "skills", "help", "settings", "more", "credits"]) {
   const r = await fetch(`${baseHttpUrl}/icons/3d/${sec}.png`);
   check(`3dicons.co section icon ${sec}.png served`, r.status === 200 && (r.headers.get("content-type") ?? "").startsWith("image/"));
 }
+
+// Agent Teams & AI Quality Loop E2E
+const snapTeams = await req({ type: "snapshot" });
+check("4 prebuilt domain teams provisioned on startup", ["software-engineering", "data-analysis", "accounting", "graphic-design"].every((d) => snapTeams.teams.some((t) => t.domain === d)));
+check("teams view pinned in left rail by default", snapTeams.settings.pinnedNavItems.includes("teams"));
+check("AI principle skills & MCP presets seeded", snapTeams.skills.some((s) => s.id === "skill_ai_context") && snapTeams.mcpServers.some((m) => m.id === "mcp_github") && snapTeams.mcpServers.some((m) => m.id === "mcp_gitlab"));
+
+const onlineCat = await req({ type: "online.catalog", category: "engineering" });
+check("online.catalog lists curated engineering repos & GitLab/GitHub MCP", onlineCat.resources.some((r) => r.id === "res_mcp_gitlab"));
+
+const customTeam = await req({ type: "team.create", input: { name: "E2E QA Pod", domain: "custom", agentIds: [agent.id] } });
+check("team.create builds team & channel", Boolean(customTeam.id) && customTeam.members.length === 1);
+await req({ type: "team.addMember", teamId: customTeam.id, agentId: gem.id, teamRole: "validator", responsibility: "Independent test validation" });
+const afterMemberSnap = await req({ type: "snapshot" });
+const updatedCustomTeam = afterMemberSnap.teams.find((t) => t.id === customTeam.id);
+check("team.addMember adds existing agent to team & channel", updatedCustomTeam?.members.length === 2);
+
+const installedRes = await req({ type: "team.installResource", teamId: customTeam.id, resourceId: "res_mcp_duckdb" });
+check("team.installResource enables & equips MCP server", installedRes.enabledMcpId === "mcp_duckdb");
+
+const importedOnline = await req({
+  type: "skill.importFromUrl",
+  url: "https://github.com/obra/superpowers/blob/main/skills/test-driven-development/SKILL.md",
+  teamId: customTeam.id,
+});
+check("skill.importFromUrl imports live GitHub SKILL.md to team", importedOnline.skills.length === 1);
+
+const launchedTeamRun = await req({ type: "team.run", teamId: customTeam.id, goal: "Validate login endpoint & pass quality gate", maxRounds: 2 });
+check("team.run starts iterative quality loop", launchedTeamRun.status === "running");
+let finalTeamRun = launchedTeamRun;
+for (let i = 0; i < 40; i += 1) {
+  await new Promise((r) => setTimeout(r, 250));
+  const curSnap = await req({ type: "snapshot" });
+  finalTeamRun = curSnap.teamRuns.find((r) => r.id === launchedTeamRun.id) ?? finalTeamRun;
+  if (finalTeamRun.status !== "running") break;
+}
+check("team.run completed orchestrate -> create -> validate -> quality-gate loop", finalTeamRun.status === "passed" || finalTeamRun.status === "needs-attention", `${finalTeamRun.status} (${finalTeamRun.entries.length} entries)`);
+check("team.run executed both Orchestrator and Validator phases", finalTeamRun.entries.some((e) => e.phase === "orchestrate") && finalTeamRun.entries.some((e) => e.phase === "validate"));
 
 const memEntry = await req({ type: "memory.upsert", entry: { agentId: agent.id, topic: "Brand Colors", summary: "Always use cosmic indigo and mint", pinned: true } });
 check("agent memory persisted", Boolean(memEntry.id));

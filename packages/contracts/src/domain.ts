@@ -228,7 +228,7 @@ export interface AgentTask {
   messageId?: Id;
   resultMessageId?: Id;
   error?: string;
-  /** Number of automatic continuations used (OpenBot caps at 30). */
+  /** Number of automatic continuations used (OpenCrew caps at 30). */
   continuations: number;
   /** Turns since the last observable progress. */
   noProgressTurns: number;
@@ -336,6 +336,7 @@ export interface McpServer {
   headers?: Record<string, string>;
   env: Record<string, string>;
   enabled: boolean;
+  description?: string;
 }
 
 export interface ProviderAccount {
@@ -360,8 +361,7 @@ export interface ProviderAccount {
 }
 
 /**
- * Local UI + privacy preferences. These mirror the on-device settings described in the
- * OpenBot brief and are stored per install, never sent to a server.
+ * Local UI + privacy preferences for OpenCrew, stored per install and never sent to a server.
  */
 export interface AppSettings {
   sendShortcut: "enter" | "mod-enter";
@@ -374,7 +374,7 @@ export interface AppSettings {
   loadRemoteContent: boolean;
   blurEffects: boolean;
   theme: "system" | "light" | "dark";
-  /** Appearance customization matching OpenBot Settings > Appearance. */
+  /** Appearance customization for OpenCrew Settings > Appearance. */
   logoColor: string;
   chatColor: string;
   bubbleStyle: "solid" | "gradient" | "tinted";
@@ -493,7 +493,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoDownloadUpdates: true,
   autoInstallUpdates: false,
   allowMemberUpdates: true,
-  pinnedNavItems: ["workflows", "threads", "skills", "usage", "library", "browser"],
+  pinnedNavItems: ["teams", "workflows", "threads", "skills", "usage", "library", "browser"],
   accountPoolStrategy: "fill-first",
   maxAccountCount: 100,
   autoContinue: true,
@@ -694,6 +694,15 @@ export function defaultSpecializedTasksForRole(role: string, skills: string[] = 
   if (/full[- ]?stack|backend|engineer|architect/.test(lower)) {
     tasks.push("End-to-end feature delivery", "API & database architecture", "Integration test suites");
   }
+  if (/data|sql|duckdb|bi|analytics|etl/.test(lower)) {
+    tasks.push("DuckDB / SQL exploratory profiling", "Schema & join integrity audits", "Reproducible charts & insight briefs");
+  }
+  if (/account|finance|ledger|bookkeep|controller|cfo|reconcil|tax/.test(lower)) {
+    tasks.push("Double-entry ledger & journal authoring", "Trial balance & bank reconciliation", "P&L / Balance Sheet close gates");
+  }
+  if (/graphic|brand|creative|visual|figma|canva|blender|illustrator|3d/.test(lower)) {
+    tasks.push("Brand token & multi-format vector design", "WCAG contrast & anti-slop visual critique", "Figma, Canva & Blender 3D asset QA");
+  }
   if (/qa|test|browser|automat/.test(lower) || skills.includes("skill_browser")) {
     tasks.push("Live browser verification & DOM QA");
   }
@@ -701,4 +710,112 @@ export function defaultSpecializedTasksForRole(role: string, skills: string[] = 
     tasks.push("Feature implementation & fixes", "Code review & test verification", "Research & technical briefs");
   }
   return Array.from(new Set(tasks)).slice(0, 5);
+}
+
+// ---------------------------------------------------------------------------
+// Agent Teams & AI Engineering Harness Models
+// ---------------------------------------------------------------------------
+
+export type TeamDomain =
+  | "software-engineering"
+  | "data-analysis"
+  | "accounting"
+  | "graphic-design"
+  | "custom";
+
+export type TeamMemberRole = "orchestrator" | "builder" | "validator" | "reviewer" | "specialist";
+
+export type TeamRunPhase =
+  | "context"
+  | "orchestrate"
+  | "create"
+  | "trial-error"
+  | "validate"
+  | "recheck"
+  | "quality-gate"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface TeamAiPrinciples {
+  contextStrategy: string;
+  loopMode: "create-trial-validate-recheck" | "evaluator-optimizer" | "orchestrator-workers";
+  harnessRules: string[];
+  orchestratorPolicy: string;
+  maxRounds: number;
+  qualityThreshold: number;
+}
+
+export interface TeamOnlineResource {
+  readonly id: Id;
+  title: string;
+  kind: "skill-repo" | "mcp-server" | "connector" | "gitlab-tool" | "github-tool";
+  sourceUrl: string;
+  license?: string;
+  description: string;
+  category: "engineering" | "data" | "accounting" | "design" | "ai-principles";
+  mcpId?: string;
+  composioSlug?: string;
+  skillId?: string;
+  installCommand?: string;
+  tags?: string[];
+}
+
+export interface TeamMember {
+  agentId: Id;
+  teamRole: TeamMemberRole;
+  responsibility: string;
+  connectors: string[];
+  focusSkillIds: string[];
+}
+
+export interface AgentTeam {
+  readonly id: Id;
+  name: string;
+  slug: string;
+  domain: TeamDomain;
+  description: string;
+  icon: string;
+  color: string;
+  builtin: boolean;
+  conversationId: Id;
+  members: TeamMember[];
+  principles: TeamAiPrinciples;
+  resources: TeamOnlineResource[];
+  qualityChecklist: string[];
+  createdAt: string;
+  updatedAt: string;
+  lastRunAt?: string;
+}
+
+export interface TeamRunEntry {
+  readonly id: Id;
+  round: number;
+  phase: TeamRunPhase;
+  agentId: Id;
+  agentName: string;
+  teamRole: TeamMemberRole;
+  summary: string;
+  output?: string;
+  verdict?: "pass" | "needs-fix" | "warn";
+  score?: number;
+  issues?: string[];
+  at: string;
+}
+
+export interface TeamRun {
+  readonly id: Id;
+  teamId: Id;
+  conversationId: Id;
+  goal: string;
+  status: "running" | "passed" | "needs-attention" | "failed" | "cancelled";
+  currentRound: number;
+  maxRounds: number;
+  currentPhase: TeamRunPhase;
+  qualityScore?: number;
+  lessonsLearned: string[];
+  entries: TeamRunEntry[];
+  finalReport?: string;
+  startedAt: string;
+  finishedAt?: string;
 }

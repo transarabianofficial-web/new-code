@@ -30,8 +30,10 @@ import {
   buildUsageReport,
   CLI_INSTALL_SPECS,
   closeAllOpenCodeAcpConnections,
+  filterOnlineCatalog,
   findInstalledCli,
   generateSkillFromGoal,
+  importSkillsFromUrl,
   listComposioMcpTools,
   listLibraryFiles,
   manageComposioConnection,
@@ -44,6 +46,7 @@ import {
   type SkillExportFormat,
   Store,
   syncComposioRemoteAccounts,
+  TeamOrchestrator,
   WorkflowEngine,
   dataPaths,
   modelsForProvider,
@@ -60,6 +63,7 @@ export interface OpenCrewServer {
   store: Store;
   runtime: AgentRuntime;
   workflows: WorkflowEngine;
+  teams: TeamOrchestrator;
   accounts: AccountPool;
   rea: ReaIntegration;
   browser: BrowserService;
@@ -73,6 +77,7 @@ export async function startServer(options: { port?: number; host?: string; stati
   const runtime = new AgentRuntime(store);
   await runtime.init();
   const workflows = new WorkflowEngine(store, runtime);
+  const teams = new TeamOrchestrator(store, runtime);
   const accounts = new AccountPool(store);
   const rea = new ReaIntegration(store, runtime);
   const browser = browserService();
@@ -116,6 +121,11 @@ export async function startServer(options: { port?: number; host?: string; stati
   }
   browser.setSink({ emit: (event) => store.bus.emit(event) });
   if (store.workflows.length === 0) seedWorkflows(store);
+  if (!store.teamsProvisioned || store.teams.length === 0) {
+    await teams.ensurePrebuiltTeams();
+  } else {
+    await teams.ensureBuiltinSkillFiles();
+  }
 
   let cachedProviders = await providerStatuses().catch(() => []);
   const getProviders = async (refresh = false) => {
@@ -161,7 +171,7 @@ export async function startServer(options: { port?: number; host?: string; stati
           data: undefined,
         };
         try {
-          response.data = await dispatch(envelope.request, { store, runtime, workflows, accounts, rea, browser, startedAt, getProviders });
+          response.data = await dispatch(envelope.request, { store, runtime, workflows, teams, accounts, rea, browser, startedAt, getProviders });
         } catch (error) {
           response.ok = false;
           response.error = error instanceof Error ? error.message : String(error);
@@ -193,6 +203,7 @@ export async function startServer(options: { port?: number; host?: string; stati
     store,
     runtime,
     workflows,
+    teams,
     accounts,
     rea,
     browser,
@@ -215,6 +226,7 @@ interface Deps {
   store: Store;
   runtime: AgentRuntime;
   workflows: WorkflowEngine;
+  teams: TeamOrchestrator;
   accounts: AccountPool;
   rea: ReaIntegration;
   browser: BrowserService;
@@ -223,7 +235,7 @@ interface Deps {
 }
 
 export async function dispatch(request: ClientRequest, deps: Deps): Promise<unknown> {
-  const { store, runtime, workflows, accounts, rea, browser, startedAt, getProviders } = deps;
+  const { store, runtime, workflows, teams, accounts, rea, browser, startedAt, getProviders } = deps;
   switch (request.type) {
     case "hello":
       return { version: VERSION, serverTime: now() };
@@ -871,6 +883,73 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       store.bus.emit({ type: "providers.status", providers });
       return { ok: true, ...res };
     }
+    case "team.create":
+      return teams.createTeam(request.input);
+    case "team.update":
+      return teams.updateTeam(request.id, request.patch);
+    case "team.delete":
+      teams.deleteTeam(request.id);
+      return { ok: true };
+    case "team.addMember":
+      return teams.addMember({
+        teamId: request.teamId,
+        agentId: request.agentId,
+        teamRole: request.teamRole,
+        responsibility: request.responsibility,
+        connectors: request.connectors,
+        focusSkillIds: request.focusSkillIds,
+      });
+    case "team.removeMember":
+      return teams.removeMember(request.teamId, request.agentId);
+    case "team.run":
+      return teams.startRun(request.teamId, request.goal, { maxRounds: request.maxRounds });
+    case "team.cancelRun": {
+      const cancelled = teams.cancelRun(request.runId);
+      if (!cancelled) throw new Error("Team run not found");
+      return cancelled;
+    }
+    case "team.seedBuiltins":
+      return { teams: await teams.ensurePrebuiltTeams({ resetExisting: request.resetExisting }) };
+    case "team.installResource":
+      return teams.installResource({
+        teamId: request.teamId,
+        resourceId: request.resourceId,
+        agentIds: request.agentIds,
+      });
+    case "skill.importFromUrl": {
+      const imported = await importSkillsFromUrl({
+        url: request.url,
+        category: request.category,
+      });
+      const savedSkills: Skill[] = [];
+      const team = request.teamId ? store.team(request.teamId) : undefined;
+      const targetAgentIds = new Set<string>(
+        request.agentIds && request.agentIds.length > 0
+          ? request.agentIds
+          : team
+            ? team.members.map((m) => m.agentId)
+            : [],
+      );
+      for (const sk of imported.skills) {
+        const saved = store.upsertSkill(sk);
+        savedSkills.push(saved);
+        for (const aid of targetAgentIds) {
+          const ag = store.agent(aid);
+          if (ag && !ag.skills.includes(saved.id)) {
+            ag.skills = [...ag.skills, saved.id];
+            ag.updatedAt = now();
+            store.upsertAgent(ag);
+          }
+        }
+      }
+      for (const aid of targetAgentIds) {
+        const ag = store.agent(aid);
+        if (ag) await runtime.ensureWorkspace(ag);
+      }
+      return { skills: savedSkills, sourceUrl: imported.sourceUrl };
+    }
+    case "online.catalog":
+      return { resources: filterOnlineCatalog(request.query, request.category) };
     default:
       return { ok: false, error: "Unknown request" };
   }

@@ -84,6 +84,7 @@ import scheduleIcon from "../assets/icons3d/schedule.png";
 import settingsIcon from "../assets/icons3d/settings.png";
 import skillsIcon from "../assets/icons3d/skills.png";
 import tasksIcon from "../assets/icons3d/tasks.png";
+import teamsIcon from "../assets/icons3d/teams.png";
 import threadsIcon from "../assets/icons3d/threads.png";
 import usageIcon from "../assets/icons3d/usage.png";
 import workflowsIcon from "../assets/icons3d/workflows.png";
@@ -91,6 +92,7 @@ import workflowsIcon from "../assets/icons3d/workflows.png";
 export type SectionIconId =
   | "chat"
   | "agents"
+  | "teams"
   | "workflows"
   | "threads"
   | "composio"
@@ -110,6 +112,7 @@ export type SectionIconId =
 const ICON_URLS: Record<SectionIconId, string> = {
   chat: chatIcon,
   agents: agentsIcon,
+  teams: teamsIcon,
   workflows: workflowsIcon,
   threads: threadsIcon,
   composio: composioIcon,
@@ -134,6 +137,7 @@ interface ThemeGlow {
 const GLOWS: Record<SectionIconId, ThemeGlow> = {
   chat: { glow: "rgba(99,102,241,0.48)" },
   agents: { glow: "rgba(56,189,248,0.48)" },
+  teams: { glow: "rgba(139,92,246,0.52)" },
   workflows: { glow: "rgba(139,92,246,0.48)" },
   threads: { glow: "rgba(99,102,241,0.48)" },
   composio: { glow: "rgba(124,58,237,0.48)" },
@@ -287,7 +291,12 @@ export type SubIconId =
   | "browser-tabs"
   | "workspace"
   | "triggers"
-  | "brand";
+  | "brand"
+  | "teams"
+  | "loop"
+  | "harness"
+  | "principles"
+  | "online";
 
 interface SubIconSpec {
   Icon: LucideIcon;
@@ -377,6 +386,11 @@ const SUB_ICON_SPECS: Record<SubIconId, SubIconSpec> = {
   workspace: { Icon: FolderOpen, from: "#f59e0b", to: "#b45309", glow: "rgba(245,158,11,0.4)" },
   triggers: { Icon: Zap, from: "#f97316", to: "#ca8a04", glow: "rgba(249,115,22,0.42)" },
   brand: { Icon: Sparkles, from: "#8b5cf6", to: "#db2777", glow: "rgba(139,92,246,0.42)" },
+  teams: { Icon: Users, from: "#6366f1", to: "#a855f7", glow: "rgba(99,102,241,0.45)" },
+  loop: { Icon: Repeat, from: "#10b981", to: "#0284c7", glow: "rgba(16,185,129,0.45)" },
+  harness: { Icon: ShieldCheck, from: "#38bdf8", to: "#2563eb", glow: "rgba(56,189,248,0.45)" },
+  principles: { Icon: Brain, from: "#ec4899", to: "#7c3aed", glow: "rgba(236,72,153,0.45)" },
+  online: { Icon: Globe, from: "#14b8a6", to: "#0369a1", glow: "rgba(20,184,166,0.45)" },
 };
 
 const SUB_ICON_SIZES = {

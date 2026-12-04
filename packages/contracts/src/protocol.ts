@@ -5,6 +5,7 @@ import type {
   Agent,
   AgentMemoryEntry,
   AgentTask,
+  AgentTeam,
   AppSettings,
   Attachment,
   ComposioState,
@@ -15,6 +16,11 @@ import type {
   ProviderAccount,
   ServerConnection,
   Skill,
+  TeamAiPrinciples,
+  TeamDomain,
+  TeamMemberRole,
+  TeamOnlineResource,
+  TeamRun,
   UserProfile,
   Workflow,
   WorkflowRun,
@@ -118,7 +124,44 @@ export type ClientRequest =
   | { type: "composio.toggle"; slug: string; enabled: boolean }
   | { type: "composio.attachToAgents"; slug?: string }
   | { type: "rea.analyze"; agentId: string; target: string; question: string }
-  | { type: "keep-working"; messageId: string };
+  | { type: "keep-working"; messageId: string }
+  | {
+      type: "team.create";
+      input: {
+        name: string;
+        domain?: TeamDomain;
+        description?: string;
+        icon?: string;
+        color?: string;
+        agentIds?: string[];
+        principles?: Partial<TeamAiPrinciples>;
+        qualityChecklist?: string[];
+      };
+    }
+  | { type: "team.update"; id: string; patch: Partial<AgentTeam> }
+  | { type: "team.delete"; id: string }
+  | {
+      type: "team.addMember";
+      teamId: string;
+      agentId: string;
+      teamRole?: TeamMemberRole;
+      responsibility?: string;
+      connectors?: string[];
+      focusSkillIds?: string[];
+    }
+  | { type: "team.removeMember"; teamId: string; agentId: string }
+  | { type: "team.run"; teamId: string; goal: string; maxRounds?: number }
+  | { type: "team.cancelRun"; runId: string }
+  | { type: "team.seedBuiltins"; resetExisting?: boolean }
+  | { type: "team.installResource"; teamId: string; resourceId: string; agentIds?: string[] }
+  | {
+      type: "skill.importFromUrl";
+      url: string;
+      teamId?: string;
+      agentIds?: string[];
+      category?: Skill["category"];
+    }
+  | { type: "online.catalog"; query?: string; category?: TeamOnlineResource["category"] | "all" };
 
 export interface Snapshot {
   agents: Agent[];
@@ -127,6 +170,8 @@ export interface Snapshot {
   tasks: AgentTask[];
   workflows: Workflow[];
   workflowRuns: WorkflowRun[];
+  teams: AgentTeam[];
+  teamRuns: TeamRun[];
   members: Member[];
   skills: Skill[];
   mcpServers: McpServer[];
@@ -166,6 +211,9 @@ export type ServerEvent =
   | { type: "workflow.upsert"; workflow: Workflow }
   | { type: "workflow.remove"; id: string }
   | { type: "workflowRun.upsert"; run: WorkflowRun }
+  | { type: "team.upsert"; team: AgentTeam }
+  | { type: "team.remove"; id: string }
+  | { type: "teamRun.upsert"; run: TeamRun }
   | { type: "settings.updated"; settings: AppSettings }
   | { type: "profile.updated"; profile: UserProfile }
   | { type: "servers.updated"; servers: ServerConnection[] }

@@ -1,0 +1,1369 @@
+import React, { useEffect, useMemo, useState } from "react";
+import type {
+  AgentTeam,
+  TeamDomain,
+  TeamMemberRole,
+  TeamOnlineResource,
+  TeamRun,
+  TeamRunPhase,
+} from "@opencrew/contracts";
+import { useStore } from "../lib/store";
+import { cx, timeAgo } from "../lib/format";
+import {
+  AGENT_AVATARS,
+  Avatar,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  Modal,
+  SectionHeader,
+  Select,
+  Spinner,
+  Textarea,
+} from "../components/ui";
+import { SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
+import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
+
+const DOMAIN_META: Record<
+  TeamDomain,
+  { label: string; icon: SubIconId; badge: "blue" | "purple" | "green" | "yellow" | "neutral"; sampleGoals: string[] }
+> = {
+  "software-engineering": {
+    label: "Software Engineering",
+    icon: "engineering",
+    badge: "blue",
+    sampleGoals: [
+      "Audit auth middleware, add failing regression test, implement fix, and verify typecheck + tests pass.",
+      "Refactor API error handler, run Playwright DOM check, and prepare GitHub/GitLab PR review notes.",
+    ],
+  },
+  "data-analysis": {
+    label: "Data Analysis",
+    icon: "insights",
+    badge: "purple",
+    sampleGoals: [
+      "Profile CSV/Parquet schemas in DuckDB, detect null & join-fanout anomalies, and tie out KPI totals.",
+      "Analyze cohort retention & revenue variance across PostgreSQL tables and verify executive summary figures.",
+    ],
+  },
+  accounting: {
+    label: "Accounting & Finance",
+    icon: "spreadsheet",
+    badge: "green",
+    sampleGoals: [
+      "Draft double-entry Beancount journal entries for month-end accruals and verify Assets = Liabilities + Equity.",
+      "Reconcile Stripe payouts and vendor invoices against Xero/QuickBooks ledger and pass CFO close gate.",
+    ],
+  },
+  "graphic-design": {
+    label: "Graphic Design & Brand",
+    icon: "design",
+    badge: "yellow",
+    sampleGoals: [
+      "Create DESIGN.md brand tokens + launch poster SVG and pass P0-P3 Impeccable contrast & layout critique.",
+      "Produce social campaign visual specs for Figma/Canva/Higgsfield and verify desktop/mobile aspect ratios.",
+    ],
+  },
+  custom: {
+    label: "Custom Team",
+    icon: "teams",
+    badge: "neutral",
+    sampleGoals: [
+      "Decompose the task, run trial execution, validate independently, and close the quality gate.",
+    ],
+  },
+};
+
+const ROLE_META: Record<TeamMemberRole, { label: string; tone: "blue" | "purple" | "green" | "yellow" | "neutral" }> = {
+  orchestrator: { label: "Orchestrator", tone: "blue" },
+  builder: { label: "Builder", tone: "purple" },
+  validator: { label: "Validator", tone: "yellow" },
+  reviewer: { label: "Quality Gate", tone: "green" },
+  specialist: { label: "Specialist", tone: "neutral" },
+};
+
+const PIPELINE_STAGES: { id: TeamRunPhase; label: string }[] = [
+  { id: "context", label: "Context" },
+  { id: "orchestrate", label: "Orchestrate" },
+  { id: "create", label: "Create" },
+  { id: "trial-error", label: "Trial & Error" },
+  { id: "validate", label: "Validate" },
+  { id: "recheck", label: "Recheck" },
+  { id: "quality-gate", label: "Quality Gate" },
+];
+
+export function TeamsView() {
+  const store = useStore();
+  const [selectedTeamId, setSelectedTeamId] = useState<string>("");
+  const [tab, setTab] = useState<"loop" | "members" | "principles" | "online">("loop");
+
+  // Quality loop & chat composer state
+  const [goalInput, setGoalInput] = useState("");
+  const [maxRounds, setMaxRounds] = useState(3);
+  const [chatInput, setChatInput] = useState("");
+  const [launchingLoop, setLaunchingLoop] = useState(false);
+
+  // Add/Create member state
+  const [addExistingId, setAddExistingId] = useState("");
+  const [addRole, setAddRole] = useState<TeamMemberRole>("specialist");
+  const [addResp, setAddResp] = useState("");
+  const [newSpecOpen, setNewSpecOpen] = useState(false);
+  const [specName, setSpecName] = useState("");
+  const [specRole, setSpecRole] = useState("");
+  const [specTeamRole, setSpecTeamRole] = useState<TeamMemberRole>("specialist");
+  const [specAvatar, setSpecAvatar] = useState(AGENT_AVATARS[0]!.path);
+
+  // Create custom team modal
+  const [newTeamOpen, setNewTeamOpen] = useState(false);
+  const [newTeamName, setNewTeamName] = useState("");
+  const [newTeamDomain, setNewTeamDomain] = useState<TeamDomain>("custom");
+  const [newTeamDesc, setNewTeamDesc] = useState("");
+  const [newTeamAgents, setNewTeamAgents] = useState<string[]>([]);
+
+  // Principles editor draft
+  const [contextDraft, setContextDraft] = useState("");
+  const [loopModeDraft, setLoopModeDraft] = useState<AgentTeam["principles"]["loopMode"]>("create-trial-validate-recheck");
+  const [orchDraft, setOrchDraft] = useState("");
+  const [thresholdDraft, setThresholdDraft] = useState(85);
+  const [roundsDraft, setRoundsDraft] = useState(3);
+  const [rulesDraft, setRulesDraft] = useState<string[]>([]);
+  const [checklistDraft, setChecklistDraft] = useState<string[]>([]);
+  const [newRuleInput, setNewRuleInput] = useState("");
+  const [newChecklistInput, setNewChecklistInput] = useState("");
+  const [savingPrinciples, setSavingPrinciples] = useState(false);
+
+  // Online Skills & MCP catalog state
+  const [onlineCatalog, setOnlineCatalog] = useState<TeamOnlineResource[]>([]);
+  const [onlineFilter, setOnlineFilter] = useState<TeamOnlineResource["category"] | "all">("all");
+  const [onlineQuery, setOnlineQuery] = useState("");
+  const [importUrl, setImportUrl] = useState("");
+  const [importingUrl, setImportingUrl] = useState(false);
+  const [installingId, setInstallingId] = useState<string | null>(null);
+
+  const selectedTeam = useMemo(
+    () => store.teams.find((t) => t.id === selectedTeamId) ?? store.teams[0] ?? null,
+    [store.teams, selectedTeamId],
+  );
+
+  useEffect(() => {
+    if (store.view.kind === "teams" && store.view.teamId) {
+      setSelectedTeamId(store.view.teamId);
+    }
+  }, [store.view]);
+
+  useEffect(() => {
+    if (!selectedTeam && store.teams.length > 0) {
+      setSelectedTeamId(store.teams[0]!.id);
+    }
+  }, [selectedTeam, store.teams]);
+
+  useEffect(() => {
+    if (!selectedTeam) return;
+    setContextDraft(selectedTeam.principles.contextStrategy);
+    setLoopModeDraft(selectedTeam.principles.loopMode);
+    setOrchDraft(selectedTeam.principles.orchestratorPolicy);
+    setThresholdDraft(selectedTeam.principles.qualityThreshold);
+    setRoundsDraft(selectedTeam.principles.maxRounds);
+    setMaxRounds(selectedTeam.principles.maxRounds);
+    setRulesDraft(selectedTeam.principles.harnessRules);
+    setChecklistDraft(selectedTeam.qualityChecklist);
+  }, [selectedTeam?.id, selectedTeam?.updatedAt]);
+
+  useEffect(() => {
+    if (!store.connected) return;
+    void store
+      .request<{ resources: TeamOnlineResource[] }>({
+        type: "online.catalog",
+        query: onlineQuery,
+        category: onlineFilter,
+      })
+      .then((res) => setOnlineCatalog(res.resources ?? []))
+      .catch(() => undefined);
+  }, [store.connected, onlineQuery, onlineFilter]);
+
+  const teamRuns = useMemo(() => {
+    if (!selectedTeam) return [] as TeamRun[];
+    return [...store.teamRuns]
+      .filter((r) => r.teamId === selectedTeam.id)
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  }, [store.teamRuns, selectedTeam]);
+
+  const activeRun = teamRuns[0] ?? null;
+
+  const channelMessages = useMemo(() => {
+    if (!selectedTeam) return [];
+    return store.messages
+      .filter((m) => m.conversationId === selectedTeam.conversationId)
+      .slice(-60);
+  }, [store.messages, selectedTeam]);
+
+  const availableNonMembers = useMemo(() => {
+    if (!selectedTeam) return [];
+    const inTeam = new Set(selectedTeam.members.map((m) => m.agentId));
+    return store.agents.filter((a) => !inTeam.has(a.id));
+  }, [store.agents, selectedTeam]);
+
+  useEffect(() => {
+    if (availableNonMembers.length > 0 && !availableNonMembers.some((a) => a.id === addExistingId)) {
+      setAddExistingId(availableNonMembers[0]!.id);
+    }
+  }, [availableNonMembers, addExistingId]);
+
+  const handleLaunchLoop = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!selectedTeam || !goalInput.trim()) return;
+    setLaunchingLoop(true);
+    try {
+      await store.request({
+        type: "team.run",
+        teamId: selectedTeam.id,
+        goal: goalInput.trim(),
+        maxRounds,
+      });
+      setGoalInput("");
+      store.pushToast("success", `Launched quality loop on ${selectedTeam.name}`);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to start team run");
+    } finally {
+      setLaunchingLoop(false);
+    }
+  };
+
+  const handleSendTeamChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTeam || !chatInput.trim()) return;
+    try {
+      await store.request({
+        type: "message.send",
+        conversationId: selectedTeam.conversationId,
+        text: chatInput.trim(),
+      });
+      setChatInput("");
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to send message");
+    }
+  };
+
+  const handleAddMember = async () => {
+    if (!selectedTeam || !addExistingId) return;
+    try {
+      await store.request({
+        type: "team.addMember",
+        teamId: selectedTeam.id,
+        agentId: addExistingId,
+        teamRole: addRole,
+        responsibility: addResp.trim() || undefined,
+      });
+      setAddResp("");
+      store.pushToast("success", "Added agent to team");
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to add member");
+    }
+  };
+
+  const handleCreateSpecialist = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTeam || !specName.trim()) return;
+    try {
+      const created = await store.request<{ id: string }>({
+        type: "agent.create",
+        input: {
+          name: specName.trim(),
+          role: specRole.trim() || `${selectedTeam.name} Specialist`,
+          avatar: specAvatar,
+          provider: store.settings.defaultProvider,
+          model: store.settings.defaultModel,
+          providerMode: "any",
+        },
+      });
+      await store.request({
+        type: "team.addMember",
+        teamId: selectedTeam.id,
+        agentId: created.id,
+        teamRole: specTeamRole,
+        responsibility: specRole.trim() || `${specTeamRole} in ${selectedTeam.name}`,
+      });
+      setSpecName("");
+      setSpecRole("");
+      setNewSpecOpen(false);
+      store.pushToast("success", "Created specialist and added to team");
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to create specialist");
+    }
+  };
+
+  const handleCreateTeam = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTeamName.trim()) return;
+    try {
+      const created = await store.request<AgentTeam>({
+        type: "team.create",
+        input: {
+          name: newTeamName.trim(),
+          domain: newTeamDomain,
+          description: newTeamDesc.trim() || undefined,
+          agentIds: newTeamAgents,
+        },
+      });
+      setSelectedTeamId(created.id);
+      setNewTeamName("");
+      setNewTeamDesc("");
+      setNewTeamAgents([]);
+      setNewTeamOpen(false);
+      store.pushToast("success", `Created team "${created.name}"`);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to create team");
+    }
+  };
+
+  const handleSavePrinciples = async () => {
+    if (!selectedTeam) return;
+    setSavingPrinciples(true);
+    try {
+      await store.request({
+        type: "team.update",
+        id: selectedTeam.id,
+        patch: {
+          principles: {
+            contextStrategy: contextDraft.trim(),
+            loopMode: loopModeDraft,
+            orchestratorPolicy: orchDraft.trim(),
+            harnessRules: rulesDraft,
+            maxRounds: roundsDraft,
+            qualityThreshold: thresholdDraft,
+          },
+          qualityChecklist: checklistDraft,
+        },
+      });
+      store.pushToast("success", "Saved AI principles & synced to all team member workspaces");
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to update principles");
+    } finally {
+      setSavingPrinciples(false);
+    }
+  };
+
+  const handleImportUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTeam || !importUrl.trim()) return;
+    setImportingUrl(true);
+    try {
+      const res = await store.request<{ skills: { name: string }[] }>({
+        type: "skill.importFromUrl",
+        url: importUrl.trim(),
+        teamId: selectedTeam.id,
+      });
+      setImportUrl("");
+      store.pushToast(
+        "success",
+        `Imported ${res.skills.length} SKILL.md bundle(s) and equipped ${selectedTeam.name}`,
+      );
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "GitHub/GitLab skill import failed");
+    } finally {
+      setImportingUrl(false);
+    }
+  };
+
+  const handleInstallResource = async (res: TeamOnlineResource) => {
+    if (!selectedTeam) return;
+    setInstallingId(res.id);
+    try {
+      await store.request({
+        type: "team.installResource",
+        teamId: selectedTeam.id,
+        resourceId: res.id,
+      });
+      store.pushToast("success", `Attached "${res.title}" to ${selectedTeam.name}`);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to install resource");
+    } finally {
+      setInstallingId(null);
+    }
+  };
+
+  return (
+    <div className="h-full flex flex-col lg:flex-row min-h-0 overflow-hidden">
+      {/* Left Teams Directory */}
+      <aside className="lg:w-[255px] xl:w-[280px] shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--line-subtle)] flex flex-col min-h-0 bg-[var(--panel-surface)]/45">
+        <div className="p-3.5 border-b border-[var(--line-subtle)] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <SubSectionIcon name="teams" size="sm" active />
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-ink-100 truncate">Agent Teams</div>
+              <div className="text-[11px] text-ink-400">{store.teams.length} active crews</div>
+            </div>
+          </div>
+          <Button size="sm" variant="primary" className="shrink-0 whitespace-nowrap" onClick={() => setNewTeamOpen(true)}>
+            + Team
+          </Button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-3 space-y-2">
+          {store.teams.map((team) => {
+            const active = selectedTeam?.id === team.id;
+            const latestRun = store.teamRuns
+              .filter((r) => r.teamId === team.id)
+              .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+            const isRunning = latestRun?.status === "running";
+            const domainInfo = DOMAIN_META[team.domain] ?? DOMAIN_META.custom;
+            return (
+              <button
+                key={team.id}
+                type="button"
+                onClick={() => setSelectedTeamId(team.id)}
+                className={cx(
+                  "w-full text-left p-3 rounded-2xl transition-all border",
+                  active
+                    ? "bevel-card border-[var(--color-accent)]/60 ring-1 ring-[var(--color-accent)]/30"
+                    : "border-transparent hover:bg-[var(--chip-bg)]/60",
+                )}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <SubSectionIcon name={domainInfo.icon} size="md" active={active} />
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-ink-100 truncate">{team.name}</div>
+                      <div className="text-[11px] text-ink-400 truncate">{domainInfo.label}</div>
+                    </div>
+                  </div>
+                  {isRunning && (
+                    <Badge tone="yellow">
+                      <Spinner className="h-2.5 w-2.5" /> R{latestRun.currentRound}
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="mt-2.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center -space-x-1.5">
+                    {team.members.slice(0, 5).map((m) => {
+                      const ag = store.agents.find((a) => a.id === m.agentId);
+                      if (!ag) return null;
+                      return (
+                        <Avatar
+                          key={m.agentId}
+                          value={ag.avatar}
+                          size={24}
+                          color={ag.color}
+                          status={ag.status}
+                          interactive={false}
+                        />
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[11px] text-ink-400">
+                    <span>{team.members.length} agents</span>
+                    {latestRun?.qualityScore !== undefined && (
+                      <Badge tone={latestRun.status === "passed" ? "green" : "neutral"}>
+                        {latestRun.qualityScore}%
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="p-3 border-t border-[var(--line-subtle)] flex items-center justify-between gap-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="w-full justify-center text-xs"
+            onClick={() => void store.request({ type: "team.seedBuiltins" })}
+          >
+            Restore 4 Prebuilt Teams
+          </Button>
+        </div>
+      </aside>
+
+      {/* Main Studio Pane */}
+      <div className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden">
+        {!selectedTeam ? (
+          <EmptyState
+            icon={<SubSectionIcon name="teams" size="md" active />}
+            title="No agent team selected"
+            body="Create a custom team or restore the prebuilt Engineering, Data Analysis, Accounting, and Graphic Design crews."
+            action={
+              <Button variant="primary" onClick={() => void store.request({ type: "team.seedBuiltins" })}>
+                Provision Prebuilt Teams
+              </Button>
+            }
+          />
+        ) : (
+          <div className="flex-1 min-h-0 overflow-y-auto px-5 lg:px-7 py-5 space-y-5">
+            {/* Header */}
+            <SectionHeader
+              icon="teams"
+              title={selectedTeam.name}
+              subtitle={selectedTeam.description}
+              actions={
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone={DOMAIN_META[selectedTeam.domain]?.badge ?? "neutral"}>
+                    {DOMAIN_META[selectedTeam.domain]?.label ?? "Custom"}
+                  </Badge>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      store.setView({ kind: "chat", conversationId: selectedTeam.conversationId })
+                    }
+                  >
+                    Open in Chat
+                  </Button>
+                  {!selectedTeam.builtin && (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={() => void store.request({ type: "team.delete", id: selectedTeam.id })}
+                    >
+                      Delete Team
+                    </Button>
+                  )}
+                </div>
+              }
+            />
+
+            {/* Sub-Tabs */}
+            <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line-subtle)] pb-3">
+              {[
+                { id: "loop" as const, label: "Channel & Quality Loop", icon: "loop" as const },
+                { id: "members" as const, label: `Members (${selectedTeam.members.length})`, icon: "teammates" as const },
+                { id: "principles" as const, label: "AI Principles & Harness", icon: "principles" as const },
+                { id: "online" as const, label: "Online Skills & MCP Hub", icon: "online" as const },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={cx(
+                    "inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium transition-all",
+                    tab === item.id
+                      ? "bevel-card text-ink-100 ring-1 ring-[var(--color-accent)]/40"
+                      : "text-ink-400 hover:text-ink-100 hover:bg-[var(--chip-bg)]",
+                  )}
+                >
+                  <SubSectionIcon name={item.icon} size="xs" active={tab === item.id} />
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            {/* TAB 1: Channel & Quality Loop */}
+            {tab === "loop" && (
+              <div className="space-y-4">
+                {/* Quality Loop Goal Launcher */}
+                <Card className="p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <SubSectionIcon name="harness" size="sm" active />
+                      <div>
+                        <div className="text-sm font-semibold text-ink-100">
+                          Orchestrate → Create → Trial & Error → Validate → Recheck
+                        </div>
+                        <div className="text-[11px] text-ink-400">
+                          Independent evaluator loop ({selectedTeam.principles.loopMode} · Pass Gate ≥ {selectedTeam.principles.qualityThreshold}%)
+                        </div>
+                      </div>
+                    </div>
+                    {activeRun?.status === "running" && (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() => void store.request({ type: "team.cancelRun", runId: activeRun.id })}
+                      >
+                        Stop Loop
+                      </Button>
+                    )}
+                  </div>
+
+                  <form onSubmit={(e) => void handleLaunchLoop(e)} className="flex flex-col sm:flex-row gap-2">
+                    <Input
+                      value={goalInput}
+                      onChange={(e) => setGoalInput(e.target.value)}
+                      placeholder={`Give ${selectedTeam.name} an end-to-end objective...`}
+                      className="flex-1"
+                    />
+                    <Select
+                      aria-label="Max rounds"
+                      value={maxRounds}
+                      onChange={(e) => setMaxRounds(Number(e.target.value))}
+                      className="sm:w-32"
+                    >
+                      <option value={2}>2 rounds</option>
+                      <option value={3}>3 rounds</option>
+                      <option value={4}>4 rounds</option>
+                      <option value={5}>5 rounds</option>
+                    </Select>
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      disabled={launchingLoop || !goalInput.trim() || activeRun?.status === "running"}
+                    >
+                      {launchingLoop ? <Spinner /> : "Launch Quality Loop"}
+                    </Button>
+                  </form>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-ink-400 mr-1">Try sample:</span>
+                    {(DOMAIN_META[selectedTeam.domain]?.sampleGoals ?? []).map((sample) => (
+                      <button
+                        key={sample}
+                        type="button"
+                        onClick={() => setGoalInput(sample)}
+                        className="text-[11px] px-2.5 py-1 rounded-full bg-[var(--chip-bg)] text-ink-300 hover:text-ink-100 border border-[var(--line-subtle)] truncate max-w-full sm:max-w-md"
+                      >
+                        {sample}
+                      </button>
+                    ))}
+                  </div>
+                </Card>
+
+                {/* Active / Latest Loop Status */}
+                {activeRun && (
+                  <Card className="p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-ink-100 truncate">
+                          Latest Loop: {activeRun.goal}
+                        </div>
+                        <div className="text-[11px] text-ink-400 mt-0.5">
+                          Round {activeRun.currentRound} of {activeRun.maxRounds} · Phase: {activeRun.currentPhase}
+                          {activeRun.finalReport ? ` · ${activeRun.finalReport}` : ""}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {activeRun.qualityScore !== undefined && (
+                          <Badge tone={activeRun.qualityScore >= selectedTeam.principles.qualityThreshold ? "green" : "yellow"}>
+                            Score {activeRun.qualityScore}/100
+                          </Badge>
+                        )}
+                        <Badge
+                          tone={
+                            activeRun.status === "passed"
+                              ? "green"
+                              : activeRun.status === "running"
+                                ? "blue"
+                                : activeRun.status === "needs-attention"
+                                  ? "yellow"
+                                  : "red"
+                          }
+                        >
+                          {activeRun.status.toUpperCase()}
+                        </Badge>
+                      </div>
+                    </div>
+
+                    {/* 7-Stage Pipeline Ribbon */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5">
+                      {PIPELINE_STAGES.map((stage) => {
+                        const hit =
+                          activeRun.currentPhase === stage.id ||
+                          activeRun.entries.some((e) => e.phase === stage.id);
+                        const activeNow = activeRun.status === "running" && activeRun.currentPhase === stage.id;
+                        return (
+                          <div
+                            key={stage.id}
+                            className={cx(
+                              "px-2 py-1.5 rounded-xl text-[11px] font-medium border text-center truncate",
+                              activeNow
+                                ? "bg-[var(--color-accent)]/20 border-[var(--color-accent)] text-ink-100"
+                                : hit
+                                  ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-300"
+                                  : "bg-[var(--chip-bg)]/40 border-[var(--line-subtle)] text-ink-500",
+                            )}
+                          >
+                            {stage.label}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {activeRun.lessonsLearned.length > 0 && (
+                      <div className="rounded-xl bg-[var(--chip-bg)]/60 border border-[var(--line-subtle)] p-2.5 space-y-1">
+                        <div className="text-[11px] font-semibold text-amber-300">Trial & Error Lessons Learned</div>
+                        {activeRun.lessonsLearned.map((lesson, idx) => (
+                          <div key={idx} className="text-xs text-ink-300">
+                            • {lesson}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {activeRun.entries.length > 0 && (
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                        {activeRun.entries.map((entry) => (
+                          <div
+                            key={entry.id}
+                            className="flex items-start justify-between gap-2 text-xs px-2.5 py-1.5 rounded-xl bg-[var(--chip-bg)]/40 border border-[var(--line-subtle)]"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-semibold text-ink-100">R{entry.round} · {entry.agentName}</span>
+                              <span className="text-ink-400"> [{entry.phase}]</span>
+                              <div className="text-ink-300 truncate">{entry.summary}</div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {entry.score !== undefined && <Badge tone="neutral">{entry.score}%</Badge>}
+                              {entry.verdict && (
+                                <Badge tone={entry.verdict === "pass" ? "green" : entry.verdict === "warn" ? "yellow" : "red"}>
+                                  {entry.verdict}
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </Card>
+                )}
+
+                {/* Team Interactive Group Channel */}
+                <Card className="p-4 flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line-subtle)] pb-2.5">
+                    <div className="text-sm font-semibold text-ink-100">Team Interaction Channel</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setChatInput((prev) => `${prev ? prev + " " : ""}@all `)}
+                        className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--chip-bg)] text-ink-200 hover:bg-[var(--color-accent)]/25"
+                      >
+                        @all
+                      </button>
+                      {selectedTeam.members.map((m) => {
+                        const ag = store.agents.find((a) => a.id === m.agentId);
+                        if (!ag) return null;
+                        return (
+                          <button
+                            key={m.agentId}
+                            type="button"
+                            onClick={() => setChatInput((prev) => `${prev ? prev + " " : ""}@${ag.name} `)}
+                            className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--chip-bg)] text-ink-300 hover:text-ink-100"
+                          >
+                            @{ag.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="max-h-[340px] min-h-[180px] overflow-y-auto space-y-2.5 pr-1">
+                    {channelMessages.length === 0 ? (
+                      <div className="text-xs text-ink-400 py-8 text-center">
+                        Send a prompt with <code className="text-ink-200">@AgentName</code>, <code className="text-ink-200">@all</code>, or launch a full Quality Loop above to watch your specialists collaborate.
+                      </div>
+                    ) : (
+                      channelMessages.map((msg) => {
+                        const ag = msg.role === "agent" ? store.agents.find((a) => a.id === msg.authorId) : undefined;
+                        const memberMeta = selectedTeam.members.find((m) => m.agentId === msg.authorId);
+                        return (
+                          <div
+                            key={msg.id}
+                            className={cx(
+                              "p-3 rounded-2xl border text-xs space-y-1.5",
+                              msg.role === "user"
+                                ? "bg-[var(--color-accent)]/12 border-[var(--color-accent)]/35 ml-8"
+                                : msg.role === "system"
+                                  ? "bg-[var(--chip-bg)]/60 border-[var(--line-subtle)]"
+                                  : "bg-[var(--panel-surface)]/80 border-[var(--line-subtle)] mr-6",
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                {ag && (
+                                  <Avatar value={ag.avatar} size={22} color={ag.color} status={ag.status} interactive={false} />
+                                )}
+                                <span className="font-semibold text-ink-100 truncate">{msg.authorName}</span>
+                                {memberMeta && (
+                                  <Badge tone={ROLE_META[memberMeta.teamRole].tone}>
+                                    {ROLE_META[memberMeta.teamRole].label}
+                                  </Badge>
+                                )}
+                              </div>
+                              <span className="text-[10px] text-ink-500 shrink-0">{timeAgo(msg.createdAt)}</span>
+                            </div>
+                            <div className="text-ink-200 whitespace-pre-wrap leading-relaxed break-words">
+                              {msg.text || "(working...)"}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  <form onSubmit={(e) => void handleSendTeamChat(e)} className="flex gap-2">
+                    <Input
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      placeholder="Message team (defaults to Orchestrator, or use @AgentName / @all)..."
+                      className="flex-1"
+                    />
+                    <Button type="submit" variant="secondary" disabled={!chatInput.trim()}>
+                      Send
+                    </Button>
+                  </form>
+                </Card>
+              </div>
+            )}
+
+            {/* TAB 2: Members & Connectors */}
+            {tab === "members" && (
+              <div className="space-y-4">
+                <Card className="p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-sm font-semibold text-ink-100">Add Existing or New Specialist Agent</div>
+                    <Button size="sm" variant="primary" className="shrink-0 whitespace-nowrap" onClick={() => setNewSpecOpen(true)}>
+                      + Create &amp; Add Specialist
+                    </Button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    <Select
+                      aria-label="Select existing agent"
+                      value={addExistingId}
+                      onChange={(e) => setAddExistingId(e.target.value)}
+                      className="w-full"
+                      disabled={availableNonMembers.length === 0}
+                    >
+                      {availableNonMembers.length === 0 ? (
+                        <option value="">All crew agents already in team</option>
+                      ) : (
+                        availableNonMembers.map((ag) => (
+                          <option key={ag.id} value={ag.id}>
+                            {ag.name} — {ag.role}
+                          </option>
+                        ))
+                      )}
+                    </Select>
+                    <Select
+                      aria-label="Team role"
+                      value={addRole}
+                      onChange={(e) => setAddRole(e.target.value as TeamMemberRole)}
+                      className="w-full"
+                    >
+                      <option value="orchestrator">Orchestrator</option>
+                      <option value="builder">Builder</option>
+                      <option value="validator">Validator</option>
+                      <option value="reviewer">Quality Gate</option>
+                      <option value="specialist">Specialist</option>
+                    </Select>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <Input
+                      value={addResp}
+                      onChange={(e) => setAddResp(e.target.value)}
+                      placeholder="Responsibility inside this team..."
+                      className="flex-1"
+                    />
+                    <Button
+                      variant="secondary"
+                      className="shrink-0 whitespace-nowrap"
+                      disabled={!addExistingId}
+                      onClick={() => void handleAddMember()}
+                    >
+                      + Add to Team
+                    </Button>
+                  </div>
+                </Card>
+
+                <div className="grid grid-cols-1 2xl:grid-cols-2 gap-3.5">
+                  {selectedTeam.members.map((member) => {
+                    const ag = store.agents.find((a) => a.id === member.agentId);
+                    if (!ag) return null;
+                    const roleInfo = ROLE_META[member.teamRole];
+                    return (
+                      <Card key={member.agentId} className="p-4 space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <Avatar value={ag.avatar} size={44} color={ag.color} status={ag.status} />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-sm font-semibold text-ink-100 truncate">{ag.name}</span>
+                                <Badge tone={roleInfo.tone}>{roleInfo.label}</Badge>
+                              </div>
+                              <div className="text-xs text-ink-400 truncate">{ag.role}</div>
+                              <div className="text-[11px] text-ink-500 truncate">
+                                {ag.provider} · {ag.model}
+                              </div>
+                            </div>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              void store.request({
+                                type: "team.removeMember",
+                                teamId: selectedTeam.id,
+                                agentId: member.agentId,
+                              })
+                            }
+                          >
+                            Remove
+                          </Button>
+                        </div>
+
+                        <p className="text-xs text-ink-300 leading-relaxed">{member.responsibility}</p>
+
+                        {/* Role switcher */}
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] text-ink-400">Team role:</span>
+                          <Select
+                            aria-label={`Role for ${ag.name}`}
+                            value={member.teamRole}
+                            onChange={(e) => {
+                              const nextRole = e.target.value as TeamMemberRole;
+                              void store.request({
+                                type: "team.addMember",
+                                teamId: selectedTeam.id,
+                                agentId: ag.id,
+                                teamRole: nextRole,
+                                responsibility: member.responsibility,
+                                connectors: member.connectors,
+                                focusSkillIds: member.focusSkillIds,
+                              });
+                            }}
+                            className="h-7 text-xs"
+                          >
+                            <option value="orchestrator">Orchestrator</option>
+                            <option value="builder">Builder</option>
+                            <option value="validator">Validator</option>
+                            <option value="reviewer">Quality Gate</option>
+                            <option value="specialist">Specialist</option>
+                          </Select>
+                        </div>
+
+                        {/* Connectors */}
+                        {member.connectors.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] text-ink-400 mr-1">Connectors:</span>
+                            {member.connectors.map((slug) => (
+                              <span
+                                key={slug}
+                                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[var(--chip-bg)] border border-[var(--line-subtle)] text-[11px] text-ink-200"
+                              >
+                                <ComposioBrandLogo slug={slug} size={15} />
+                                {slug}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Skills */}
+                        <div className="flex flex-wrap gap-1.5">
+                          {ag.skills.map((sid: string) => {
+                            const sk = store.skills.find((s) => s.id === sid);
+                            if (!sk) return null;
+                            return (
+                              <Badge key={sid} tone={sk.tags?.includes("ai-principles") ? "purple" : "neutral"}>
+                                {sk.name}
+                              </Badge>
+                            );
+                          })}
+                        </div>
+
+                        {/* MCP Servers */}
+                        {ag.mcpServers.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {ag.mcpServers.map((mid: string) => {
+                              const srv = store.mcpServers.find((m) => m.id === mid);
+                              if (!srv) return null;
+                              return (
+                                <Badge key={mid} tone={srv.enabled ? "green" : "neutral"}>
+                                  MCP: {srv.name}
+                                </Badge>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </Card>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: AI Principles & Harness */}
+            {tab === "principles" && (
+              <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4">
+                <Card className="p-4 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <SubSectionIcon name="principles" size="sm" active />
+                    <div className="text-sm font-semibold text-ink-100">Context Engineering &amp; Orchestration</div>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-ink-400 mb-1">Context Engineering Strategy (CONTEXT.md &amp; Memory)</label>
+                    <Textarea rows={3} value={contextDraft} onChange={(e) => setContextDraft(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-ink-400 mb-1">Orchestrator &amp; Evaluator Policy</label>
+                    <Textarea rows={3} value={orchDraft} onChange={(e) => setOrchDraft(e.target.value)} />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                    <div className="sm:col-span-6">
+                      <label className="block text-xs text-ink-400 mb-1">Agent Loop Mode</label>
+                      <Select
+                        value={loopModeDraft}
+                        onChange={(e) => setLoopModeDraft(e.target.value as AgentTeam["principles"]["loopMode"])}
+                        className="w-full"
+                      >
+                        <option value="create-trial-validate-recheck">Create → Trial → Validate → Recheck</option>
+                        <option value="evaluator-optimizer">Evaluator-Optimizer</option>
+                        <option value="orchestrator-workers">Orchestrator-Workers</option>
+                      </Select>
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block text-xs text-ink-400 mb-1">Max Rounds</label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={6}
+                        value={roundsDraft}
+                        onChange={(e) => setRoundsDraft(Number(e.target.value))}
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block text-xs text-ink-400 mb-1">Pass Gate (%)</label>
+                      <Input
+                        type="number"
+                        min={50}
+                        max={100}
+                        value={thresholdDraft}
+                        onChange={(e) => setThresholdDraft(Number(e.target.value))}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] text-ink-400">
+                      Syncs into member <code>AGENTS.md</code>, <code>CLAUDE.md</code> &amp; <code>GEMINI.md</code>
+                    </span>
+                    <Button variant="primary" className="shrink-0 whitespace-nowrap" disabled={savingPrinciples} onClick={() => void handleSavePrinciples()}>
+                      {savingPrinciples ? "Saving..." : "Save & Sync Workspaces"}
+                    </Button>
+                  </div>
+                </Card>
+
+                <Card className="p-4 space-y-4">
+                  <div className="space-y-2">
+                    <div className="text-sm font-semibold text-ink-100">Harness Guardrails</div>
+                    {rulesDraft.map((rule, i) => (
+                      <div key={i} className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[var(--chip-bg)]/60 text-xs text-ink-200">
+                        <span>{rule}</span>
+                        <button
+                          type="button"
+                          onClick={() => setRulesDraft((prev) => prev.filter((_, idx) => idx !== i))}
+                          className="text-ink-500 hover:text-rose-400"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                    <div className="flex gap-2">
+                      <Input
+                        value={newRuleInput}
+                        onChange={(e) => setNewRuleInput(e.target.value)}
+                        placeholder="Add deterministic harness rule..."
+                      />
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          if (!newRuleInput.trim()) return;
+                          setRulesDraft((prev) => [...prev, newRuleInput.trim()]);
+                          setNewRuleInput("");
+                        }}
+                      >
+                        Add
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 pt-2 border-t border-[var(--line-subtle)]">
+                    <div className="text-sm font-semibold text-ink-100">Quality Gate Checklist</div>
+                    {checklistDraft.map((item, i) => (
+                      <div key={i} className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[var(--chip-bg)]/60 text-xs text-ink-200">
+                        <span>✓ {item}</span>
+                        <button
+                          type="button"
+                          onClick={() => setChecklistDraft((prev) => prev.filter((_, idx) => idx !== i))}
+                          className="text-ink-500 hover:text-rose-400"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                    <div className="flex gap-2">
+                      <Input
+                        value={newChecklistInput}
+                        onChange={(e) => setNewChecklistInput(e.target.value)}
+                        placeholder="Add quality gate acceptance check..."
+                      />
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          if (!newChecklistInput.trim()) return;
+                          setChecklistDraft((prev) => [...prev, newChecklistInput.trim()]);
+                          setNewChecklistInput("");
+                        }}
+                      >
+                        Add
+                      </Button>
+                    </div>
+                  </div>
+                </Card>
+              </div>
+            )}
+
+            {/* TAB 4: Online Skills, Repos & MCP Hub */}
+            {tab === "online" && (
+              <div className="space-y-4">
+                <Card className="p-4 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <SubSectionIcon name="online" size="sm" active />
+                    <div>
+                      <div className="text-sm font-semibold text-ink-100">
+                        Live GitHub / GitLab <code className="px-1 py-0.5 rounded bg-[var(--chip-bg)] text-xs font-mono">SKILL.md</code> Importer
+                      </div>
+                      <div className="text-[11px] text-ink-400">
+                        Paste any public GitHub repo (e.g. <code>https://github.com/obra/superpowers</code>), subfolder, or <code>SKILL.md</code> URL to fetch, parse, and equip {selectedTeam.name}.
+                      </div>
+                    </div>
+                  </div>
+                  <form onSubmit={(e) => void handleImportUrl(e)} className="flex flex-col sm:flex-row gap-2">
+                    <Input
+                      value={importUrl}
+                      onChange={(e) => setImportUrl(e.target.value)}
+                      placeholder="https://github.com/anthropics/skills or .../SKILL.md"
+                      className="flex-1"
+                    />
+                    <Button type="submit" variant="primary" className="shrink-0 whitespace-nowrap" disabled={importingUrl || !importUrl.trim()}>
+                      {importingUrl ? <Spinner /> : "Import & Equip Team"}
+                    </Button>
+                  </form>
+                </Card>
+
+                {/* Catalog Search & Filter */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: "all", label: "All Sources" },
+                        { id: "ai-principles", label: "AI Principles" },
+                        { id: "engineering", label: "Software Eng" },
+                        { id: "data", label: "Data Analysis" },
+                        { id: "accounting", label: "Accounting" },
+                        { id: "design", label: "Graphic Design" },
+                      ] as const
+                    ).map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setOnlineFilter(cat.id)}
+                        className={cx(
+                          "px-2.5 py-1 rounded-full text-xs font-medium border transition-colors",
+                          onlineFilter === cat.id
+                            ? "bg-[var(--color-accent)]/20 border-[var(--color-accent)] text-ink-100"
+                            : "bg-[var(--chip-bg)] border-[var(--line-subtle)] text-ink-400 hover:text-ink-100",
+                        )}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+                  <Input
+                    value={onlineQuery}
+                    onChange={(e) => setOnlineQuery(e.target.value)}
+                    placeholder="Filter repos, MCPs, connectors..."
+                    className="sm:w-64"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {onlineCatalog.map((res) => {
+                    const attached = selectedTeam.resources.some((r) => r.id === res.id);
+                    const mcpEnabled = res.mcpId ? Boolean(store.mcpServers.find((m) => m.id === res.mcpId)?.enabled) : false;
+                    return (
+                      <Card key={res.id} className="p-4 flex flex-col justify-between gap-3">
+                        <div className="space-y-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              {res.composioSlug && <ComposioBrandLogo slug={res.composioSlug} size={22} />}
+                              <div className="text-sm font-semibold text-ink-100 truncate">{res.title}</div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {res.license && <Badge tone="green">{res.license}</Badge>}
+                              <Badge tone="blue">{res.kind}</Badge>
+                            </div>
+                          </div>
+                          <p className="text-xs text-ink-300 leading-relaxed">{res.description}</p>
+                          {res.installCommand && (
+                            <code className="block text-[11px] px-2 py-1 rounded-lg bg-[var(--chip-bg)] text-ink-300 truncate">
+                              {res.installCommand}
+                            </code>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--line-subtle)]">
+                          <a
+                            href={res.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs text-[var(--color-accent)] hover:underline truncate"
+                          >
+                            {res.sourceUrl.replace(/^https?:\/\//, "")}
+                          </a>
+                          <Button
+                            size="sm"
+                            variant={attached && (!res.mcpId || mcpEnabled) ? "secondary" : "primary"}
+                            className="shrink-0 whitespace-nowrap"
+                            disabled={installingId === res.id}
+                            onClick={() => void handleInstallResource(res)}
+                          >
+                            {installingId === res.id
+                              ? "Equipping..."
+                              : res.mcpId && !mcpEnabled
+                                ? "Enable & Attach"
+                                : attached
+                                  ? "Re-Sync"
+                                  : "Install & Equip"}
+                          </Button>
+                        </div>
+                      </Card>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Create Custom Team Modal */}
+      <Modal open={newTeamOpen} onClose={() => setNewTeamOpen(false)} title="Create Agent Team">
+        <form onSubmit={(e) => void handleCreateTeam(e)} className="space-y-4">
+          <div>
+            <label className="block text-xs text-ink-400 mb-1">Team Name</label>
+            <Input
+              value={newTeamName}
+              onChange={(e) => setNewTeamName(e.target.value)}
+              placeholder="e.g. Growth & Product Pod"
+              autoFocus
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-ink-400 mb-1">Domain Preset</label>
+            <Select
+              value={newTeamDomain}
+              onChange={(e) => setNewTeamDomain(e.target.value as TeamDomain)}
+              className="w-full"
+            >
+              <option value="software-engineering">Software Engineering</option>
+              <option value="data-analysis">Data Analysis</option>
+              <option value="accounting">Accounting & Finance</option>
+              <option value="graphic-design">Graphic Design & Brand</option>
+              <option value="custom">Custom Multi-Agent Team</option>
+            </Select>
+          </div>
+          <div>
+            <label className="block text-xs text-ink-400 mb-1">Charter & Goal</label>
+            <Textarea
+              rows={2}
+              value={newTeamDesc}
+              onChange={(e) => setNewTeamDesc(e.target.value)}
+              placeholder="Describe how specialists collaborate and verify outcomes..."
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-ink-400 mb-1.5">Select Initial Teammates</label>
+            <div className="max-h-40 overflow-y-auto space-y-1.5">
+              {store.agents.map((ag) => {
+                const picked = newTeamAgents.includes(ag.id);
+                return (
+                  <label
+                    key={ag.id}
+                    className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl bg-[var(--chip-bg)]/50 cursor-pointer text-xs"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={picked}
+                      onChange={() =>
+                        setNewTeamAgents((prev) =>
+                          picked ? prev.filter((id) => id !== ag.id) : [...prev, ag.id],
+                        )
+                      }
+                    />
+                    <Avatar value={ag.avatar} size={20} interactive={false} />
+                    <span className="font-medium text-ink-100">{ag.name}</span>
+                    <span className="text-ink-400 truncate">— {ag.role}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setNewTeamOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={!newTeamName.trim()}>
+              Create Team
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Create & Add Specialist Modal */}
+      <Modal
+        open={newSpecOpen}
+        onClose={() => setNewSpecOpen(false)}
+        title={`Create Specialist for ${selectedTeam?.name ?? "Team"}`}
+      >
+        <form onSubmit={(e) => void handleCreateSpecialist(e)} className="space-y-4">
+          <div className="flex gap-2">
+            {AGENT_AVATARS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setSpecAvatar(opt.path)}
+                className={cx(
+                  "p-1 rounded-xl border transition-all",
+                  specAvatar === opt.path ? "border-[var(--color-accent)] bg-[var(--color-accent)]/15" : "border-transparent",
+                )}
+              >
+                <Avatar value={opt.path} size={34} interactive={false} />
+              </button>
+            ))}
+          </div>
+          <div>
+            <label className="block text-xs text-ink-400 mb-1">Specialist Name</label>
+            <Input value={specName} onChange={(e) => setSpecName(e.target.value)} placeholder="e.g. Tax Auditor" autoFocus />
+          </div>
+          <div>
+            <label className="block text-xs text-ink-400 mb-1">Domain Role / Specialty</label>
+            <Input value={specRole} onChange={(e) => setSpecRole(e.target.value)} placeholder="e.g. IFRS Compliance Reviewer" />
+          </div>
+          <div>
+            <label className="block text-xs text-ink-400 mb-1">Role in Team Quality Loop</label>
+            <Select
+              value={specTeamRole}
+              onChange={(e) => setSpecTeamRole(e.target.value as TeamMemberRole)}
+              className="w-full"
+            >
+              <option value="orchestrator">Orchestrator</option>
+              <option value="builder">Builder</option>
+              <option value="validator">Validator</option>
+              <option value="reviewer">Quality Gate</option>
+              <option value="specialist">Specialist</option>
+            </Select>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={() => setNewSpecOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={!specName.trim()}>
+              Create & Add
+            </Button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

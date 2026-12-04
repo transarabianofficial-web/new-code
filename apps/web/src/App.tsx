@@ -39,6 +39,7 @@ import { ReaView } from "./views/ReaView";
 import { SettingsView } from "./views/SettingsView";
 import { SkillsView } from "./views/SkillsView";
 import { TasksView } from "./views/TasksView";
+import { TeamsView } from "./views/TeamsView";
 import { ThreadsView } from "./views/ThreadsView";
 import { UsageView } from "./views/UsageView";
 import { WorkflowsView } from "./views/WorkflowsView";
@@ -52,6 +53,7 @@ interface RailItemDef {
 }
 
 const PINNABLE_ITEMS: RailItemDef[] = [
+  { id: "teams", label: "Teams", icon3d: "teams", isActive: (k) => k === "teams", go: (s) => s.setView({ kind: "teams" }) },
   { id: "workflows", label: "Workflows", icon3d: "workflows", isActive: (k, t) => k === "workflows" && t !== "schedule", go: (s) => s.setView({ kind: "workflows", tab: "canvas" }) },
   { id: "threads", label: "Threads", icon3d: "threads", isActive: (k) => k === "threads", go: (s) => s.setView({ kind: "threads" }) },
   { id: "skills", label: "Skill Factory", icon3d: "skills", isActive: (k) => k === "skills", go: (s) => s.setView({ kind: "skills" }) },
@@ -203,7 +205,7 @@ function Shell() {
   const savedCount = store.conversations.filter((c) => !c.archived && (c.starred || c.saved)).length;
   const pinnedIds = store.settings.pinnedNavItems?.length
     ? store.settings.pinnedNavItems
-    : ["workflows", "threads", "skills", "usage", "library", "browser"];
+    : ["teams", "workflows", "threads", "skills", "usage", "library", "browser"];
   const pinnedRailItems = PINNABLE_ITEMS.filter((item) => pinnedIds.includes(item.id));
   const unreadConvs = sortedConversations.filter((c) => c.unread > 0);
   const readConvs = sortedConversations.filter((c) => c.unread === 0);
@@ -697,6 +699,7 @@ function Shell() {
             <main className="flex-1 min-h-0 overflow-hidden">
               <MotionViewShell viewKey={viewKey}>
                 {store.view.kind === "chat" && <ChatView searchTrigger={chatSearchTrigger} />}
+                {store.view.kind === "teams" && <TeamsView />}
                 {store.view.kind === "workflows" && <WorkflowsView />}
                 {store.view.kind === "threads" && <ThreadsView />}
                 {store.view.kind === "skills" && <SkillsView />}

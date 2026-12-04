@@ -107,7 +107,7 @@ export async function installCli(
     return { ok: true, version: already.version };
   }
 
-  // OpenBot-style verified standalone binary provisioning for OpenCode (SHA-256 verified v2.4.4)
+  // OpenCrew verified standalone binary provisioning for OpenCode (SHA-256 verified v2.4.4)
   if (spec.provider === "opencode") {
     try {
       const res = await provisionOpenCode({
