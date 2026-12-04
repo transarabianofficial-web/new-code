@@ -17,6 +17,8 @@ import {
   filterOnlineCatalog,
   importSkillsFromUrl,
   parseQualityVerdict,
+  SOCIAL_MARKETING_APPROVED_KNOWLEDGE_HOSTS,
+  SOCIAL_MARKETING_ROLE_DEFINITIONS,
   Store,
   TeamOrchestrator,
 } from "../src/index.js";
@@ -48,7 +50,7 @@ test("parseQualityVerdict extracts PASS, NEEDS_FIX, SCORE, ISSUES, and FIXES", (
   assert.ok(crashed.score <= 35);
 });
 
-test("TeamOrchestrator provisions 4 prebuilt domain teams, 14 software engineering roles, AI principle SKILL.md files, MCP presets, and team workspace context", async () => {
+test("TeamOrchestrator provisions 5 prebuilt domain teams, all specialized role SKILL.md files, MCP presets, and team workspace context", async () => {
   const dir = mkdtempSync(join(tmpdir(), "opencrew-teams-seed-"));
   const prevDataDir = process.env.OPENCREW_DATA_DIR;
   process.env.OPENCREW_DATA_DIR = dir;
@@ -63,14 +65,14 @@ test("TeamOrchestrator provisions 4 prebuilt domain teams, 14 software engineeri
     const teams = new TeamOrchestrator(store, runtime);
     const provisioned = await teams.ensurePrebuiltTeams();
 
-    assert.equal(provisioned.length, 4);
+    assert.equal(provisioned.length, 5);
     assert.deepEqual(
       provisioned.map((t) => t.domain).sort(),
-      ["accounting", "data-analysis", "graphic-design", "software-engineering"],
+      ["accounting", "data-analysis", "graphic-design", "social-media-marketing", "software-engineering"],
     );
     assert.deepEqual(
       provisioned.map((t) => t.category).sort(),
-      ["Accounting & Finance", "Data Analysis", "Graphic Design & Brand", "Software Engineering"],
+      ["Accounting & Finance", "Data Analysis", "Graphic Design & Brand", "Social Media Marketing & Managing", "Software Engineering"],
     );
 
     const seTeam = store.team("team_software_eng")!;
@@ -81,10 +83,13 @@ test("TeamOrchestrator provisions 4 prebuilt domain teams, 14 software engineeri
     assert.equal(accTeam.members.length, 13);
     const gdTeam = store.team("team_graphic_design")!;
     assert.equal(gdTeam.members.length, 11);
-    assert.equal(store.agents.length, 46);
+    const smmTeam = store.team("team_social_media_marketing")!;
+    assert.equal(smmTeam.members.length, 9);
+    assert.equal(smmTeam.name, "Social Media Marketing & Social Media Managing");
+    assert.equal(store.agents.length, 55);
 
-    // Every single one of the 14 engineering, 8 data, 13 accounting, and 11 design role definitions has its own agent, SKILL.md on disk, and role workspace copy
-    for (const def of [...ENGINEERING_ROLE_DEFINITIONS, ...DATA_ROLE_DEFINITIONS, ...ACCOUNTING_ROLE_DEFINITIONS, ...DESIGN_ROLE_DEFINITIONS]) {
+    // Every single one of the 14 engineering, 8 data, 13 accounting, 11 design, and 9 social media marketing role definitions has its own agent, SKILL.md on disk, and role workspace copy
+    for (const def of [...ENGINEERING_ROLE_DEFINITIONS, ...DATA_ROLE_DEFINITIONS, ...ACCOUNTING_ROLE_DEFINITIONS, ...DESIGN_ROLE_DEFINITIONS, ...SOCIAL_MARKETING_ROLE_DEFINITIONS]) {
       const ag = store.agent(def.agentId);
       assert.ok(ag, `Agent ${def.agentId} exists`);
       const sk = store.skill(def.skillId);
@@ -94,6 +99,21 @@ test("TeamOrchestrator provisions 4 prebuilt domain teams, 14 software engineeri
       assert.ok(sk!.files?.some((f) => f.name === "SKILL.md" && existsSync(f.path)), `${def.roleSlug} SKILL.md exists on disk`);
       const roleCopy = join(runtime.workspaceFor(ag!), "skill-files", def.roleSlug, "SKILL.md");
       assert.ok(existsSync(roleCopy), `${def.roleSlug} workspace copy exists at skill-files/${def.roleSlug}/SKILL.md`);
+    }
+
+    for (const smmHost of [
+      "developers.google.com",
+      "schema.org",
+      "learningseo.io",
+      "llmstxt.org",
+      "modelcontextprotocol.io",
+      "developers.facebook.com",
+      "ads.tiktok.com",
+      "ftc.gov",
+      "arxiv.org",
+      "n8n.io",
+    ]) {
+      assert.ok(SOCIAL_MARKETING_APPROVED_KNOWLEDGE_HOSTS.has(smmHost), `Social/SEO host ${smmHost} in SOCIAL_MARKETING_APPROVED_KNOWLEDGE_HOSTS`);
     }
 
     for (const gdHost of [
@@ -175,8 +195,21 @@ test("TeamOrchestrator provisions 4 prebuilt domain teams, 14 software engineeri
     assert.ok(ctxSkill?.files?.length, "skill_ai_context has SKILL.md file");
     assert.ok(existsSync(ctxSkill!.files![0]!.path), "SKILL.md exists on disk");
 
-    // Prebuilt MCP servers registered (GitHub, GitLab, DuckDB, DBHub, Beancount, Figma, Blender)
-    for (const mcpId of ["mcp_github", "mcp_gitlab", "mcp_duckdb", "mcp_dbhub", "mcp_beancount", "mcp_figma_ctx", "mcp_blender"]) {
+    // Prebuilt MCP servers registered (GitHub, GitLab, DuckDB, DBHub, Beancount, Figma, Blender, GA4, GSC, Meta Ads, WhatsApp, Firecrawl)
+    for (const mcpId of [
+      "mcp_github",
+      "mcp_gitlab",
+      "mcp_duckdb",
+      "mcp_dbhub",
+      "mcp_beancount",
+      "mcp_figma_ctx",
+      "mcp_blender",
+      "mcp_google_analytics",
+      "mcp_gsc",
+      "mcp_meta_ads",
+      "mcp_whatsapp",
+      "mcp_firecrawl",
+    ]) {
       assert.ok(store.mcpServer(mcpId), `MCP ${mcpId} registered`);
     }
 
@@ -518,9 +551,9 @@ test("Team agents are strictly scoped (teamOnly), open 1-on-1 member chats clean
     const teams = new TeamOrchestrator(store, spyRuntime);
     await teams.ensurePrebuiltTeams();
 
-    // 1. Strict separation: ALL 46 prebuilt team agents are teamOnly: true & never get leaked standalone DMs
-    const prebuiltTeamAgents = store.agents.filter((a) => /^agent_(se|da|acc|gd)_/.test(a.id));
-    assert.equal(prebuiltTeamAgents.length, 46);
+    // 1. Strict separation: ALL 55 prebuilt team agents are teamOnly: true & never get leaked standalone DMs
+    const prebuiltTeamAgents = store.agents.filter((a) => /^agent_(se|da|acc|gd|smm)_/.test(a.id));
+    assert.equal(prebuiltTeamAgents.length, 55);
     assert.ok(prebuiltTeamAgents.every((a) => a.teamOnly === true));
     assert.equal(
       store.conversations.filter((c) => c.kind === "dm" && prebuiltTeamAgents.some((a) => a.id === c.agentIds[0])).length,

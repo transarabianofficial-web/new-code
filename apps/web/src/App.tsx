@@ -629,7 +629,8 @@ function Shell() {
                             (cat.id === "data-analysis" && t.domain === "data-analysis") ||
                             (cat.id === "accounting" && t.domain === "accounting") ||
                             (cat.id === "graphic-design" && t.domain === "graphic-design") ||
-                            (cat.id === "custom" && t.domain === "custom" && !TEAM_CATEGORIES.slice(0, 4).some((c) => c.label === t.category));
+                            (cat.id === "social-media-marketing" && t.domain === "social-media-marketing") ||
+                            (cat.id === "custom" && t.domain === "custom" && !TEAM_CATEGORIES.slice(0, 5).some((c) => c.label === t.category));
                           if (!catMatch) return false;
                           if (!query) return true;
                           return (

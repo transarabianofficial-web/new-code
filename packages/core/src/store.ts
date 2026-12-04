@@ -29,6 +29,7 @@ import { BUILTIN_SKILLS, defaultSpecializedTasksForRole } from "./catalog";
 import { DATA_ROLE_SKILLS } from "./data-roles";
 import { DESIGN_ROLE_SKILLS } from "./design-roles";
 import { ENGINEERING_ROLE_SKILLS } from "./engineering-roles";
+import { SOCIAL_MARKETING_ROLE_SKILLS } from "./social-marketing-roles";
 import { TEAM_DOMAIN_SKILLS, TEAM_MCP_PRESETS, TEAM_PRINCIPLE_SKILLS } from "./team-catalog";
 import {
   BUILTIN_COMPOSIO_TOOLKITS,
@@ -253,7 +254,14 @@ export class Store {
       this.#db.meta.catalogRevision = 10;
       this.#touch();
     }
-    for (const builtin of [...BUILTIN_SKILLS, ...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS, ...DATA_ROLE_SKILLS, ...ACCOUNTING_ROLE_SKILLS, ...DESIGN_ROLE_SKILLS]) {
+    if (rev < 11) {
+      // Trigger idempotent prebuilt team merge so Social Media Marketing & Social Media Managing (9 roles) provisions automatically
+      this.#db.meta.teamsProvisioned = false;
+      rev = 11;
+      this.#db.meta.catalogRevision = 11;
+      this.#touch();
+    }
+    for (const builtin of [...BUILTIN_SKILLS, ...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS, ...DATA_ROLE_SKILLS, ...ACCOUNTING_ROLE_SKILLS, ...DESIGN_ROLE_SKILLS, ...SOCIAL_MARKETING_ROLE_SKILLS]) {
       const existing = this.#db.skills.find((s) => s.id === builtin.id);
       if (!existing) {
         this.#db.skills.push(structuredClone(builtin));
@@ -279,7 +287,9 @@ export class Store {
                 ? "Accounting & Finance"
                 : team.domain === "graphic-design"
                   ? "Graphic Design & Brand"
-                  : "Custom Teams";
+                  : team.domain === "social-media-marketing"
+                    ? "Social Media Marketing & Managing"
+                    : "Custom Teams";
       }
     }
     for (const preset of TEAM_MCP_PRESETS) {

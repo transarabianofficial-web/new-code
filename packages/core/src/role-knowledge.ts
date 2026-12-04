@@ -7,6 +7,7 @@ import { ACCOUNTING_APPROVED_KNOWLEDGE_HOSTS } from "./accounting-roles";
 import { DATA_APPROVED_KNOWLEDGE_HOSTS } from "./data-roles";
 import { DESIGN_APPROVED_KNOWLEDGE_HOSTS } from "./design-roles";
 import { ALL_APPROVED_KNOWLEDGE_HOSTS } from "./engineering-roles";
+import { SOCIAL_MARKETING_APPROVED_KNOWLEDGE_HOSTS } from "./social-marketing-roles";
 import { dataPaths } from "./paths";
 import { id, now, slugify } from "./util";
 
@@ -36,6 +37,7 @@ function assertApprovedKnowledgeUrl(rawUrl: string): URL {
     ...DATA_APPROVED_KNOWLEDGE_HOSTS,
     ...ACCOUNTING_APPROVED_KNOWLEDGE_HOSTS,
     ...DESIGN_APPROVED_KNOWLEDGE_HOSTS,
+    ...SOCIAL_MARKETING_APPROVED_KNOWLEDGE_HOSTS,
   ]);
   const isApproved =
     combinedHosts.has(host) ||
