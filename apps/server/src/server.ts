@@ -55,6 +55,9 @@ import {
   SHARED_DESIGN_GUIDEBOOKS,
   SHARED_EXCEL_AND_AUTOMATION_SITES,
   SHARED_LEARNING_PLATFORMS,
+  SHARED_SOCIAL_MARKETING_ECOSYSTEM_SOURCES,
+  SHARED_SOCIAL_MARKETING_PLATFORMS,
+  SOCIAL_MARKETING_ROLE_DEFINITIONS,
   type SkillExportFormat,
   Store,
   syncComposioRemoteAccounts,
@@ -1019,6 +1022,9 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
         designRoles: DESIGN_ROLE_DEFINITIONS,
         designGithubRepos: SHARED_DESIGN_ECOSYSTEM_SOURCES,
         designGuidebooks: SHARED_DESIGN_GUIDEBOOKS,
+        socialMarketingRoles: SOCIAL_MARKETING_ROLE_DEFINITIONS,
+        socialMarketingGithubRepos: SHARED_SOCIAL_MARKETING_ECOSYSTEM_SOURCES,
+        socialMarketingPlatforms: SHARED_SOCIAL_MARKETING_PLATFORMS,
       };
     default:
       return { ok: false, error: "Unknown request" };

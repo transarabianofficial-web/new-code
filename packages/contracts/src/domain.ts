@@ -723,6 +723,9 @@ export function defaultSpecializedTasksForRole(role: string, skills: string[] = 
   if (/graphic|brand|creative|visual|figma|canva|blender|illustrator|3d/.test(lower)) {
     tasks.push("Brand token & multi-format vector design", "WCAG contrast & anti-slop visual critique", "Figma, Canva & Blender 3D asset QA");
   }
+  if (/seo|aeo|geo|aao|whatsapp|analytics|ga4|ugc|media buyer|channel|social/.test(lower)) {
+    tasks.push("Multi-channel social & Meta/TikTok growth", "Technical SEO, JSON-LD & llms.txt AEO/GEO", "GA4 attribution, CAPI & WhatsApp funnels");
+  }
   if (/qa|test|browser|automat/.test(lower) || skills.includes("skill_browser")) {
     tasks.push("Live browser verification & DOM QA");
   }
@@ -741,6 +744,7 @@ export type TeamDomain =
   | "data-analysis"
   | "accounting"
   | "graphic-design"
+  | "social-media-marketing"
   | "custom";
 
 export interface TeamCategoryInfo {
@@ -769,6 +773,11 @@ export const TEAM_CATEGORIES: TeamCategoryInfo[] = [
     id: "graphic-design",
     label: "Graphic Design & Brand",
     description: "Brand design tokens, Figma/Canva/Blender/Higgsfield pipelines & P0-P3 visual critique.",
+  },
+  {
+    id: "social-media-marketing",
+    label: "Social Media Marketing & Managing",
+    description: "Organic social channels, Meta/TikTok Paid Ads, WhatsApp funnels, Technical SEO, AEO/GEO, Agentic Discovery, UGC & GA4 attribution.",
   },
   {
     id: "custom",
@@ -807,7 +816,7 @@ export interface TeamOnlineResource {
   sourceUrl: string;
   license?: string;
   description: string;
-  category: "engineering" | "data" | "accounting" | "design" | "ai-principles";
+  category: "engineering" | "data" | "accounting" | "design" | "social" | "ai-principles";
   mcpId?: string;
   composioSlug?: string;
   skillId?: string;

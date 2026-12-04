@@ -83,6 +83,15 @@ const DOMAIN_META: Record<
       "Produce social campaign visual specs for Figma/Canva/Higgsfield and verify desktop/mobile aspect ratios.",
     ],
   },
+  "social-media-marketing": {
+    label: "Social Media Marketing & Managing",
+    icon: "teams",
+    badge: "blue",
+    sampleGoals: [
+      "Audit Meta Pixel + CAPI Event Match Quality, lowercase UTM taxonomy, and TikTok/IG 3-second retention hooks.",
+      "Publish Technical SEO JSON-LD + /llms.txt AEO/GEO structure and verify GA4/Search Console attribution.",
+    ],
+  },
   custom: {
     label: "Custom Team",
     icon: "teams",
@@ -139,6 +148,9 @@ interface RoleCatalogPayload {
   designRoles?: RoleCatalogEntry[];
   designGithubRepos?: SkillKnowledgeSite[];
   designGuidebooks?: SkillKnowledgeSite[];
+  socialMarketingRoles?: RoleCatalogEntry[];
+  socialMarketingGithubRepos?: SkillKnowledgeSite[];
+  socialMarketingPlatforms?: SkillKnowledgeSite[];
 }
 
 export function TeamsView() {
@@ -603,6 +615,7 @@ export function TeamsView() {
         if (cat.id === "data-analysis") return t.domain === "data-analysis";
         if (cat.id === "accounting") return t.domain === "accounting";
         if (cat.id === "graphic-design") return t.domain === "graphic-design";
+        if (cat.id === "social-media-marketing") return t.domain === "social-media-marketing";
         return t.domain === "custom";
       });
       return { category: cat, teams };
@@ -1729,6 +1742,7 @@ export function TeamsView() {
                             ...(roleCatalog?.dataRoles ?? []),
                             ...(roleCatalog?.accountingRoles ?? []),
                             ...(roleCatalog?.designRoles ?? []),
+                            ...(roleCatalog?.socialMarketingRoles ?? []),
                           ];
                           const def = allRoleDefs.find((r) => r.skillId === sk.id);
                           const ownerAgent = def ? store.agents.find((a) => a.id === def.agentId) : undefined;
@@ -1919,7 +1933,9 @@ export function TeamsView() {
                           ? "Accounting & Finance Knowledge Platforms & GitHub Skill Libraries"
                           : selectedTeam?.domain === "graphic-design"
                             ? "Universal Creative Software, MCPs & Official Guidebooks"
-                            : "Shared Engineering Knowledge Platforms & GitHub Skill Sources"}
+                            : selectedTeam?.domain === "social-media-marketing"
+                              ? "Enterprise Social Media, SEO/AEO/GEO/AAO MCPs & Official Guidebooks"
+                              : "Shared Engineering Knowledge Platforms & GitHub Skill Sources"}
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
                       {(selectedTeam?.domain === "data-analysis"
@@ -1934,7 +1950,12 @@ export function TeamsView() {
                                 ...(roleCatalog.designGithubRepos ?? []),
                                 ...(roleCatalog.designGuidebooks ?? []),
                               ]
-                            : [...roleCatalog.githubRepos, ...roleCatalog.sharedPlatforms]
+                            : selectedTeam?.domain === "social-media-marketing"
+                              ? [
+                                  ...(roleCatalog.socialMarketingGithubRepos ?? []),
+                                  ...(roleCatalog.socialMarketingPlatforms ?? []),
+                                ]
+                              : [...roleCatalog.githubRepos, ...roleCatalog.sharedPlatforms]
                       ).map((src) => {
                         const targetUrl = src.rawMarkdownUrl || src.llmsTxtUrl || src.url;
                         const busy = fetchingSiteUrl === targetUrl || fetchingSiteUrl === src.url;
@@ -2150,6 +2171,7 @@ export function TeamsView() {
                         { id: "data", label: "Data Analysis" },
                         { id: "accounting", label: "Accounting" },
                         { id: "design", label: "Graphic Design" },
+                        { id: "social", label: "Social & SEO/AEO" },
                       ] as const
                     ).map((cat) => (
                       <button
@@ -2260,6 +2282,7 @@ export function TeamsView() {
               <option value="data-analysis">Data Analysis</option>
               <option value="accounting">Accounting & Finance</option>
               <option value="graphic-design">Graphic Design & Brand</option>
+              <option value="social-media-marketing">Social Media Marketing & Managing</option>
               <option value="custom">Custom Multi-Agent Team</option>
             </Select>
           </div>

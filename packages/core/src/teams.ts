@@ -21,6 +21,7 @@ import { ACCOUNTING_ROLE_SKILLS } from "./accounting-roles";
 import { DATA_ROLE_SKILLS } from "./data-roles";
 import { DESIGN_ROLE_SKILLS } from "./design-roles";
 import { ENGINEERING_ROLE_SKILLS } from "./engineering-roles";
+import { SOCIAL_MARKETING_ROLE_SKILLS } from "./social-marketing-roles";
 import { importSkillsFromUrl } from "./online-skills";
 import { dataPaths } from "./paths";
 import { fetchAndAttachRoleKnowledge } from "./role-knowledge";
@@ -129,6 +130,8 @@ function defaultCategoryForDomain(domain: TeamDomain): string {
       return "Accounting & Finance";
     case "graphic-design":
       return "Graphic Design & Brand";
+    case "social-media-marketing":
+      return "Social Media Marketing & Managing";
     default:
       return "Custom Teams";
   }
@@ -145,7 +148,7 @@ export class TeamOrchestrator {
   async ensureBuiltinSkillFiles(): Promise<void> {
     const dir = join(dataPaths().root, "skill-files");
     await mkdir(dir, { recursive: true });
-    for (const template of [...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS, ...DATA_ROLE_SKILLS, ...ACCOUNTING_ROLE_SKILLS, ...DESIGN_ROLE_SKILLS]) {
+    for (const template of [...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS, ...DATA_ROLE_SKILLS, ...ACCOUNTING_ROLE_SKILLS, ...DESIGN_ROLE_SKILLS, ...SOCIAL_MARKETING_ROLE_SKILLS]) {
       const existing = this.store.skill(template.id);
       if (!existing) continue;
       const primaryExists =
