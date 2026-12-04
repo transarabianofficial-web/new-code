@@ -21,6 +21,7 @@ import type {
 import { DEFAULT_SETTINGS, PROVIDERS, TEAM_CATEGORIES } from "@opencrew/contracts";
 import {
   AccountPool,
+  ACCOUNTING_ROLE_DEFINITIONS,
   AgentRuntime,
   BrowserService,
   browserMcpConfig,
@@ -47,6 +48,8 @@ import {
   ReaIntegration,
   installCli,
   serializeSkillExport,
+  SHARED_ACCOUNTING_GITHUB_SOURCES,
+  SHARED_ACCOUNTING_KNOWLEDGE_PLATFORMS,
   SHARED_EXCEL_AND_AUTOMATION_SITES,
   SHARED_LEARNING_PLATFORMS,
   type SkillExportFormat,
@@ -1007,6 +1010,9 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
         githubRepos: ENGINEERING_GITHUB_SKILL_SOURCES,
         dataRoles: DATA_ROLE_DEFINITIONS,
         excelPlatforms: SHARED_EXCEL_AND_AUTOMATION_SITES,
+        accountingRoles: ACCOUNTING_ROLE_DEFINITIONS,
+        accountingGithubRepos: SHARED_ACCOUNTING_GITHUB_SOURCES,
+        accountingPlatforms: SHARED_ACCOUNTING_KNOWLEDGE_PLATFORMS,
       };
     default:
       return { ok: false, error: "Unknown request" };

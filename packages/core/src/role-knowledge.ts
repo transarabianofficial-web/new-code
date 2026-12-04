@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import type { Skill, SkillFileAttachment } from "@opencrew/contracts";
+import { ACCOUNTING_APPROVED_KNOWLEDGE_HOSTS } from "./accounting-roles";
 import { DATA_APPROVED_KNOWLEDGE_HOSTS } from "./data-roles";
 import { ALL_APPROVED_KNOWLEDGE_HOSTS } from "./engineering-roles";
 import { dataPaths } from "./paths";
@@ -29,7 +30,11 @@ function assertApprovedKnowledgeUrl(rawUrl: string): URL {
     throw new Error("Only https:// knowledge URLs are supported.");
   }
   const host = parsed.hostname.toLowerCase();
-  const combinedHosts = new Set([...ALL_APPROVED_KNOWLEDGE_HOSTS, ...DATA_APPROVED_KNOWLEDGE_HOSTS]);
+  const combinedHosts = new Set([
+    ...ALL_APPROVED_KNOWLEDGE_HOSTS,
+    ...DATA_APPROVED_KNOWLEDGE_HOSTS,
+    ...ACCOUNTING_APPROVED_KNOWLEDGE_HOSTS,
+  ]);
   const isApproved =
     combinedHosts.has(host) ||
     Array.from(combinedHosts).some((allowed) => host.endsWith(`.${allowed}`));
