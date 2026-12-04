@@ -17,8 +17,10 @@ import type {
   TeamRunEntry,
 } from "@opencrew/contracts";
 import { defaultSpecializedTasksForRole } from "@opencrew/contracts";
+import { ENGINEERING_ROLE_SKILLS } from "./engineering-roles";
 import { importSkillsFromUrl } from "./online-skills";
 import { dataPaths } from "./paths";
+import { fetchAndAttachRoleKnowledge } from "./role-knowledge";
 import type { AgentRuntime } from "./runtime";
 import type { Store } from "./store";
 import {
@@ -114,6 +116,21 @@ function defaultPrinciplesForDomain(domain: TeamDomain): TeamAiPrinciples {
   };
 }
 
+function defaultCategoryForDomain(domain: TeamDomain): string {
+  switch (domain) {
+    case "software-engineering":
+      return "Software Engineering";
+    case "data-analysis":
+      return "Data Analysis";
+    case "accounting":
+      return "Accounting & Finance";
+    case "graphic-design":
+      return "Graphic Design & Brand";
+    default:
+      return "Custom Teams";
+  }
+}
+
 export class TeamOrchestrator {
   #cancelledRuns = new Set<string>();
 
@@ -125,13 +142,16 @@ export class TeamOrchestrator {
   async ensureBuiltinSkillFiles(): Promise<void> {
     const dir = join(dataPaths().root, "skill-files");
     await mkdir(dir, { recursive: true });
-    for (const template of [...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS]) {
+    for (const template of [...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS]) {
       const existing = this.store.skill(template.id);
       if (!existing) continue;
-      if (existing.files && existing.files.length > 0 && existing.files.every((f) => f.path && existsSync(f.path))) {
+      const primaryExists =
+        existing.files &&
+        existing.files.some((f) => f.name === "SKILL.md" && f.path && existsSync(f.path));
+      if (primaryExists && !template.roleSlug) {
         continue;
       }
-      const slug = slugify(existing.name) || existing.id;
+      const slug = existing.roleSlug || slugify(existing.name) || existing.id;
       const fileName = `${slug}-SKILL.md`;
       const storedName = `${existing.id}-${fileName}`;
       const storedPath = join(dir, storedName);
@@ -139,8 +159,12 @@ export class TeamOrchestrator {
         "---",
         `name: ${existing.name}`,
         `description: ${existing.description}`,
+        ...(existing.roleSlug ? [`role: ${existing.roleSlug}`] : []),
         `category: ${existing.category ?? "workflow"}`,
         `tags: [${(existing.tags ?? []).join(", ")}]`,
+        ...(existing.knowledgeSites?.length
+          ? [`knowledge_sites: [${existing.knowledgeSites.map((s) => s.url).join(", ")}]`]
+          : []),
         "---",
         "",
         existing.instructions,
@@ -156,10 +180,11 @@ export class TeamOrchestrator {
         path: storedPath,
         addedAt: now(),
       };
+      const otherFiles = (existing.files ?? []).filter((f) => f.id !== attachment.id && f.name !== "SKILL.md");
       this.store.upsertSkill({
         ...existing,
         sourceFormat: "md",
-        files: [attachment],
+        files: [attachment, ...otherFiles],
       });
     }
   }
@@ -171,13 +196,22 @@ export class TeamOrchestrator {
 
     for (const bp of PREBUILT_TEAM_BLUEPRINTS) {
       const existingTeam = this.store.team(bp.id);
-      if (existingTeam && !options.resetExisting) {
+      const missingMembers = existingTeam
+        ? bp.members.filter((m) => !existingTeam.members.some((em) => em.agentId === m.agentId))
+        : bp.members;
+      if (existingTeam && !options.resetExisting && missingMembers.length === 0) {
+        if (!existingTeam.category) {
+          existingTeam.category = bp.category;
+          this.store.upsertTeam(existingTeam);
+        }
         createdOrUpdated.push(existingTeam);
         continue;
       }
 
-      const memberRows: TeamMember[] = [];
-      const channelAgentIds: string[] = [];
+      const memberRows: TeamMember[] = existingTeam && !options.resetExisting ? [...existingTeam.members] : [];
+      const channelAgentIds: string[] = existingTeam && !options.resetExisting
+        ? existingTeam.members.map((m) => m.agentId)
+        : [];
 
       for (const m of bp.members) {
         let agent = this.store.agent(m.agentId);
@@ -202,20 +236,37 @@ export class TeamOrchestrator {
             ),
             specializedTasks: defaultSpecializedTasksForRole(m.role, m.skills),
           });
-        } else if (options.resetExisting) {
+          touchedAgents.push(agent);
+        } else if (options.resetExisting || missingMembers.length > 0) {
           agent.skills = Array.from(new Set([...agent.skills, ...m.skills]));
+          agent.role = m.role;
+          agent.specializedTasks = defaultSpecializedTasksForRole(m.role, agent.skills);
           agent.updatedAt = now();
           this.store.upsertAgent(agent);
+          touchedAgents.push(agent);
         }
-        touchedAgents.push(agent);
-        channelAgentIds.push(agent.id);
-        memberRows.push({
-          agentId: agent.id,
-          teamRole: m.teamRole,
-          responsibility: m.responsibility,
-          connectors: [...m.connectors],
-          focusSkillIds: [...m.skills],
-        });
+
+        if (!channelAgentIds.includes(agent.id)) {
+          channelAgentIds.push(agent.id);
+        }
+
+        const existingMemberIdx = memberRows.findIndex((row) => row.agentId === agent.id);
+        if (existingMemberIdx === -1) {
+          memberRows.push({
+            agentId: agent.id,
+            teamRole: m.teamRole,
+            responsibility: m.responsibility,
+            connectors: [...m.connectors],
+            focusSkillIds: [...m.skills],
+          });
+        } else if (options.resetExisting || missingMembers.length > 0) {
+          const curRow = memberRows[existingMemberIdx]!;
+          memberRows[existingMemberIdx] = {
+            ...curRow,
+            focusSkillIds: Array.from(new Set([...curRow.focusSkillIds, ...m.skills])),
+            connectors: Array.from(new Set([...curRow.connectors, ...m.connectors])),
+          };
+        }
       }
 
       let conv: Conversation | undefined = this.store.conversation(bp.conversationId);
@@ -246,15 +297,23 @@ export class TeamOrchestrator {
         name: bp.name,
         slug: bp.slug,
         domain: bp.domain,
+        category: bp.category,
         description: bp.description,
         icon: bp.icon,
         color: bp.color,
         builtin: true,
         conversationId: conv.id,
         members: memberRows,
-        principles: structuredClone(bp.principles),
-        resources,
-        qualityChecklist: [...bp.qualityChecklist],
+        principles: existingTeam && !options.resetExisting ? existingTeam.principles : structuredClone(bp.principles),
+        resources:
+          existingTeam && !options.resetExisting
+            ? [
+                ...existingTeam.resources,
+                ...resources.filter((r) => !existingTeam.resources.some((er) => er.id === r.id)),
+              ]
+            : resources,
+        qualityChecklist:
+          existingTeam && !options.resetExisting ? existingTeam.qualityChecklist : [...bp.qualityChecklist],
         createdAt: existingTeam?.createdAt ?? now(),
         updatedAt: now(),
       };
@@ -319,6 +378,7 @@ export class TeamOrchestrator {
       name: cleanName,
       slug,
       domain,
+      category: defaultCategoryForDomain(domain),
       description:
         input.description?.trim() ||
         `Collaborative AI team running ${defaults.loopMode} quality verification loops.`,
@@ -527,6 +587,38 @@ export class TeamOrchestrator {
     };
   }
 
+  async fetchRoleKnowledge(input: {
+    skillId: string;
+    url: string;
+    teamId?: string;
+  }) {
+    const skill = this.store.skill(input.skillId);
+    if (!skill) throw new Error(`Skill "${input.skillId}" not found`);
+    const fetched = await fetchAndAttachRoleKnowledge({ skill, url: input.url });
+    const existingFiles = (skill.files ?? []).filter((f) => f.name !== fetched.attachment.name);
+    const updatedSkill = this.store.upsertSkill({
+      ...skill,
+      files: [...existingFiles, fetched.attachment],
+      updatedAt: now(),
+    });
+    for (const ag of this.store.agents) {
+      if (ag.skills.includes(updatedSkill.id)) {
+        await this.runtime.ensureWorkspace(ag).catch(() => undefined);
+      }
+    }
+    this.store.logActivity({
+      kind: "team.knowledge",
+      summary: `Fetched knowledge "${fetched.title}" into ${updatedSkill.name}`,
+    });
+    return {
+      skill: updatedSkill,
+      title: fetched.title,
+      sourceUrl: fetched.sourceUrl,
+      excerpt: fetched.excerpt,
+      attachment: fetched.attachment,
+    };
+  }
+
   cancelRun(runId: string): TeamRun | undefined {
     const run = this.store.teamRun(runId);
     if (!run) return undefined;
@@ -641,14 +733,28 @@ export class TeamOrchestrator {
     return contextDoc;
   }
 
-  #pickTeamRoles(team: AgentTeam) {
+  #pickTeamRoles(team: AgentTeam, goal = "") {
     const findByRole = (role: TeamMemberRole) =>
       team.members.find((m) => m.teamRole === role);
     const orchestrator = findByRole("orchestrator") ?? team.members[0]!;
-    const builders = team.members.filter((m) => m.teamRole === "builder" || m.teamRole === "specialist");
+    const candidates = team.members.filter((m) => m.teamRole === "builder" || m.teamRole === "specialist");
+    const lowerGoal = goal.toLowerCase();
+
+    const scored = candidates.map((m) => {
+      const ag = this.store.agent(m.agentId);
+      const hay = `${ag?.name ?? ""} ${ag?.role ?? ""} ${m.responsibility}`.toLowerCase();
+      let score = m.teamRole === "builder" ? 2 : 0;
+      if (m.agentId === "agent_se_forge_dev") score += 2;
+      for (const word of lowerGoal.split(/\W+/).filter((w) => w.length >= 3)) {
+        if (hay.includes(word)) score += 4;
+      }
+      return { member: m, score };
+    });
+    scored.sort((a, b) => b.score - a.score);
+
     const activeBuilders =
-      builders.length > 0
-        ? builders
+      scored.length > 0
+        ? scored.slice(0, 2).map((s) => s.member)
         : [team.members.find((m) => m.agentId !== orchestrator.agentId) ?? orchestrator];
     const validator =
       findByRole("validator") ??
@@ -678,7 +784,7 @@ export class TeamOrchestrator {
 
     if (isCancelled()) return;
 
-    const { orchestrator, builders, validator, reviewer } = this.#pickTeamRoles(team);
+    const { orchestrator, builders, validator, reviewer } = this.#pickTeamRoles(team, run.goal);
     const orchAgent = this.store.agent(orchestrator.agentId);
     if (!orchAgent) return;
 

@@ -25,6 +25,7 @@ import { EventBus } from "./events";
 import { dataPaths } from "./paths";
 import { readJsonFile, writeJsonAtomic, debounced, now, id, agentAvatar, isLegacyEmojiAvatar } from "./util";
 import { BUILTIN_SKILLS, defaultSpecializedTasksForRole } from "./catalog";
+import { ENGINEERING_ROLE_SKILLS } from "./engineering-roles";
 import { TEAM_DOMAIN_SKILLS, TEAM_MCP_PRESETS, TEAM_PRINCIPLE_SKILLS } from "./team-catalog";
 import {
   BUILTIN_COMPOSIO_TOOLKITS,
@@ -98,7 +99,7 @@ const EMPTY: DbShape = {
   profile: DEFAULT_PROFILE,
   servers: DEFAULT_SERVERS,
   activity: [],
-  meta: { version: 1, createdAt: now(), catalogRevision: 5, teamsProvisioned: false },
+  meta: { version: 1, createdAt: now(), catalogRevision: 6, teamsProvisioned: false },
 };
 
 const MAX_MESSAGES = 20_000;
@@ -193,16 +194,43 @@ export class Store {
       if (!this.#db.settings.pinnedNavItems.includes("teams")) {
         this.#db.settings.pinnedNavItems = ["teams", ...this.#db.settings.pinnedNavItems];
       }
+      rev = 5;
       this.#db.meta.catalogRevision = 5;
       this.#touch();
     }
-    for (const builtin of [...BUILTIN_SKILLS, ...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS]) {
+    if (rev < 6) {
+      // Trigger idempotent prebuilt team merge so existing DBs gain all 14 SE roles & category tags
+      this.#db.meta.teamsProvisioned = false;
+      this.#db.meta.catalogRevision = 6;
+      this.#touch();
+    }
+    for (const builtin of [...BUILTIN_SKILLS, ...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS]) {
       const existing = this.#db.skills.find((s) => s.id === builtin.id);
       if (!existing) {
         this.#db.skills.push(structuredClone(builtin));
       } else {
         if (!existing.category && builtin.category) existing.category = builtin.category;
         if (!existing.tags && builtin.tags) existing.tags = builtin.tags;
+        if (builtin.roleSlug) existing.roleSlug = builtin.roleSlug;
+        if (builtin.knowledgeSites) existing.knowledgeSites = structuredClone(builtin.knowledgeSites);
+        if (existing.builtin && builtin.roleSlug) {
+          existing.description = builtin.description;
+          existing.instructions = builtin.instructions;
+        }
+      }
+    }
+    for (const team of this.#db.teams) {
+      if (!team.category) {
+        team.category =
+          team.domain === "software-engineering"
+            ? "Software Engineering"
+            : team.domain === "data-analysis"
+              ? "Data Analysis"
+              : team.domain === "accounting"
+                ? "Accounting & Finance"
+                : team.domain === "graphic-design"
+                  ? "Graphic Design & Brand"
+                  : "Custom Teams";
       }
     }
     for (const preset of TEAM_MCP_PRESETS) {

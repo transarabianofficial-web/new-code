@@ -154,6 +154,8 @@ export type ClientRequest =
   | { type: "team.cancelRun"; runId: string }
   | { type: "team.seedBuiltins"; resetExisting?: boolean }
   | { type: "team.installResource"; teamId: string; resourceId: string; agentIds?: string[] }
+  | { type: "team.fetchRoleKnowledge"; skillId: string; url: string; teamId?: string }
+  | { type: "team.roleCatalog" }
   | {
       type: "skill.importFromUrl";
       url: string;

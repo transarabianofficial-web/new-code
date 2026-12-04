@@ -6,6 +6,7 @@ import type {
   TeamMemberRole,
   TeamOnlineResource,
 } from "@opencrew/contracts";
+import { ENGINEERING_ROLE_DEFINITIONS } from "./engineering-roles";
 
 // ---------------------------------------------------------------------------
 // AI Engineering Principle Skills (Context, Loop, Harness, Orchestrator)
@@ -497,6 +498,55 @@ export const ONLINE_SKILL_CATALOG: TeamOnlineResource[] = [
     category: "engineering",
     composioSlug: "linear",
   },
+  {
+    id: "res_repo_dev_roadmap",
+    title: "nilbuild/developer-roadmap (Structured Role Markdown)",
+    kind: "skill-repo",
+    sourceUrl: "https://github.com/nilbuild/developer-roadmap",
+    description: "Raw role knowledge Markdown for Software Architect, Frontend, Backend, Full-Stack, Mobile, DevOps, Data, AI/ML, Security, Embedded, QA, DevRel & Forward Deployed.",
+    category: "engineering",
+    tags: ["roadmap.sh", "markdown", "software-engineering", "roles"],
+  },
+  {
+    id: "res_repo_awesome_prompts",
+    title: "dontriskit/awesome-ai-system-prompts",
+    kind: "skill-repo",
+    sourceUrl: "https://github.com/dontriskit/awesome-ai-system-prompts",
+    description: "Modular AGENTS.md / IDENTITY.md role prompts, tool contracts, and execution loop patterns.",
+    category: "engineering",
+    tags: ["system-prompts", "agents.md", "multi-agent"],
+  },
+  {
+    id: "res_repo_se_prompts",
+    title: "wycoconut/Prompts-For-Software-Engineers",
+    kind: "skill-repo",
+    sourceUrl: "https://github.com/wycoconut/Prompts-For-Software-Engineers",
+    description: "Structured prompts for PRDs (TPM), architecture specs, debugging, documentation, and Forward Deployed Engineering.",
+    category: "engineering",
+    tags: ["prd", "architecture", "documentation", "forward-deployed"],
+  },
+  {
+    id: "res_repo_system_design",
+    title: "donnemartin/system-design-primer",
+    kind: "skill-repo",
+    sourceUrl: "https://github.com/donnemartin/system-design-primer",
+    license: "CC-BY-4.0",
+    description: "Scalable architecture blueprints covering CAP theorem, caching, load balancing, sharding & system design.",
+    category: "engineering",
+    skillId: "skill_se_role_system_architect",
+    tags: ["system-design", "architecture", "scalability"],
+  },
+  {
+    id: "res_repo_owasp_cheatsheets",
+    title: "OWASP/CheatSheetSeries (Raw AppSec Markdown)",
+    kind: "skill-repo",
+    sourceUrl: "https://github.com/OWASP/CheatSheetSeries",
+    license: "CC-BY-SA-4.0",
+    description: "Authoritative raw Markdown security checklists for auth, RBAC, XSS, CSRF, SSRF, CI/CD, and AI Agent Security.",
+    category: "engineering",
+    skillId: "skill_se_role_security",
+    tags: ["owasp", "security", "appsec", "markdown"],
+  },
   // Data Analysis
   {
     id: "res_mcp_duckdb",
@@ -656,6 +706,7 @@ export interface PrebuiltTeamBlueprint {
   slug: string;
   name: string;
   domain: TeamDomain;
+  category: string;
   description: string;
   icon: string;
   color: string;
@@ -679,22 +730,23 @@ export const PREBUILT_TEAM_BLUEPRINTS: PrebuiltTeamBlueprint[] = [
     slug: "software-engineering",
     name: "Software Engineering Team",
     domain: "software-engineering",
+    category: "Software Engineering",
     description:
-      "Full-stack architecture, TDD trial-and-error implementation, Playwright/test validation, and independent security & GitHub/GitLab PR/MR quality gate.",
+      "Full 14-role engineering organization (System Architect, TPM, Frontend, Backend, Full-Stack, Mobile, SRE/DevOps, Data, ML/AI, Security, Embedded, QA, DevRel & Solutions) with dedicated SKILL.md specs & live site knowledge access.",
     icon: "💻",
     color: "#38bdf8",
     conversationId: "conv_team_software_eng",
     principles: {
       contextStrategy:
-        "Maintain `.team-runs/<runId>/CONTEXT.md` with repo layout, diff scope, failing test traces, and progressive `SKILL.md` references; isolate evaluator context from builder CoT.",
+        "Maintain `.team-runs/<runId>/CONTEXT.md` with repo layout, diff scope, failing test traces, and progressive `<role-slug>/SKILL.md` references; agents pull live knowledge from approved `llms.txt`, W3Schools, Tpoint Tech, GeeksforGeeks, MDN & roadmap.sh docs.",
       loopMode: "create-trial-validate-recheck",
       harnessRules: [
         "Reproduce bug or write failing test before patching (RED -> GREEN -> REFACTOR)",
         "Run deterministic `typecheck`, unit tests, and build after every trial round",
-        "Inspect GitHub PR / GitLab MR diffs for secrets, race conditions, and boundary guards",
+        "Inspect GitHub PR / GitLab MR diffs for secrets, race conditions, OWASP Top 10 & boundary guards",
       ],
       orchestratorPolicy:
-        "Arch Lead decomposes requirements into typed specs, Forge Dev executes Create/Trial fixes, Test Guard runs automated verification, Sentinel Audit passes or rejects the Quality Gate.",
+        "System Architect & TPM decompose PRDs into typed specs, Domain Builders implement Create/Trial slices, QA Automation runs E2E/integration validation, Security Engineer gates final quality.",
       maxRounds: 3,
       qualityThreshold: 85,
     },
@@ -707,75 +759,36 @@ export const PREBUILT_TEAM_BLUEPRINTS: PrebuiltTeamBlueprint[] = [
     resourceIds: [
       "res_repo_superpowers",
       "res_repo_vercel_skills",
+      "res_repo_dev_roadmap",
+      "res_repo_awesome_prompts",
+      "res_repo_se_prompts",
+      "res_repo_system_design",
+      "res_repo_owasp_cheatsheets",
       "res_mcp_github",
       "res_mcp_gitlab",
       "res_mcp_playwright",
       "res_conn_linear",
     ],
-    members: [
-      {
-        agentId: "agent_se_arch_lead",
-        name: "Arch Lead",
-        role: "Engineering Orchestrator",
-        teamRole: "orchestrator",
-        avatar: "/avatars/atlas.png",
-        color: "#38bdf8",
-        responsibility: "Decompose tasks into concrete specs, assign trials, track lessons learned, and issue final executive sign-off.",
-        instructions:
-          "You are Arch Lead, Engineering Orchestrator. Use Context Engineering and Orchestrator-Workers principles to partition work, track iterative trial-error rounds, and coordinate Forge Dev, Test Guard, and Sentinel Audit.",
-        skills: [...SHARED_AI_SKILLS, "skill_se_tdd_debug", "skill_se_git_connectors"],
-        mcpServers: ["mcp_browser", "mcp_github", "mcp_gitlab"],
-        connectors: ["github", "gitlab", "linear"],
-      },
-      {
-        agentId: "agent_se_forge_dev",
-        name: "Forge Dev",
-        role: "Full-Stack Builder",
-        teamRole: "builder",
-        avatar: "/avatars/forge.png",
-        color: "#6366f1",
-        responsibility: "Create implementations, run trial-and-error experiments, fix failing tests, and produce clean diffs.",
-        instructions:
-          "You are Forge Dev, Full-Stack Builder. Follow TDD and systematic debugging: build minimal clean solutions, inspect compiler/test failures directly, and iterate rapidly until all harness checks pass.",
-        skills: [...SHARED_AI_SKILLS, "skill_se_tdd_debug", "skill_frontend", "skill_code_review"],
-        mcpServers: ["mcp_browser", "mcp_github", "mcp_gitlab"],
-        connectors: ["github", "gitlab", "vercel"],
-      },
-      {
-        agentId: "agent_se_test_guard",
-        name: "Test Guard",
-        role: "Trial & Error Validator",
-        teamRole: "validator",
-        avatar: "/avatars/scout.png",
-        color: "#10b981",
-        responsibility: "Independently run tests, typechecks, and Playwright checks, returning structured PASS / NEEDS_FIX verdicts.",
-        instructions:
-          "You are Test Guard, independent Trial & Error Validator. Grade strictly against acceptance criteria and deterministic test output. Emit VERDICT: PASS or VERDICT: NEEDS_FIX, SCORE: <0-100>, ISSUES:, and FIXES:.",
-        skills: [...SHARED_AI_SKILLS, "skill_se_tdd_debug", "skill_write_tests", "skill_browser"],
-        mcpServers: ["mcp_browser", "mcp_playwright"],
-        connectors: ["github", "gitlab"],
-      },
-      {
-        agentId: "agent_se_sentinel",
-        name: "Sentinel Audit",
-        role: "Security & Quality Gate Reviewer",
-        teamRole: "reviewer",
-        avatar: "/avatars/cipher.png",
-        color: "#f43f5e",
-        responsibility: "Perform final security, race-condition, PR/MR diff, and Quality Gate audit before shipping.",
-        instructions:
-          "You are Sentinel Audit, final Quality Gate Reviewer. Audit security boundaries, secrets hygiene, error paths, and verify all Test Guard requirements are closed before emitting final PASS.",
-        skills: [...SHARED_AI_SKILLS, "skill_security_audit", "skill_code_review", "skill_se_git_connectors"],
-        mcpServers: ["mcp_github", "mcp_gitlab"],
-        connectors: ["github", "gitlab", "sentry"],
-      },
-    ],
+    members: ENGINEERING_ROLE_DEFINITIONS.map((def) => ({
+      agentId: def.agentId,
+      name: def.agentName,
+      role: def.roleTitle,
+      teamRole: def.teamRole,
+      avatar: def.avatar,
+      color: def.color,
+      responsibility: def.responsibility,
+      instructions: def.agentInstructions,
+      skills: [...SHARED_AI_SKILLS, def.skillId, ...def.extraSkillIds],
+      mcpServers: def.mcpServers,
+      connectors: def.connectors,
+    })),
   },
   {
     id: "team_data_analysis",
     slug: "data-analysis",
     name: "Data Analysis Team",
     domain: "data-analysis",
+    category: "Data Analysis",
     description:
       "Schema profiling, DuckDB/PostgreSQL/BigQuery SQL exploration, independent row-count & join reconciliation, and executive insight validation.",
     icon: "📊",
@@ -871,6 +884,7 @@ export const PREBUILT_TEAM_BLUEPRINTS: PrebuiltTeamBlueprint[] = [
     slug: "accounting",
     name: "Accounting & Finance Team",
     domain: "accounting",
+    category: "Accounting & Finance",
     description:
       "Double-entry Beancount journal authoring, Xero/QuickBooks/Stripe reconciliation, `bean-check` trial balance verification, and CFO close quality gate.",
     icon: "🧾",
@@ -966,6 +980,7 @@ export const PREBUILT_TEAM_BLUEPRINTS: PrebuiltTeamBlueprint[] = [
     slug: "graphic-design",
     name: "Graphic Design & Brand Team",
     domain: "graphic-design",
+    category: "Graphic Design & Brand",
     description:
       "Design-token brand direction, multi-format Figma/Canva/SVG/Blender 3D & Higgsfield AI production, P0-P3 anti-slop critique, and cross-viewport visual QA.",
     icon: "🎨",

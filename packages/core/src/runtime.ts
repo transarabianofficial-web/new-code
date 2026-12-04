@@ -115,16 +115,21 @@ export class AgentRuntime {
         await writeFile(instructionPath, body, "utf8");
       }
     }
-    // Mirror attached skill files (.md, .txt, .pdf, etc.) into workspace/skill-files/<slug>/
+    // Mirror attached skill files (.md, .txt, .pdf, etc.) into workspace/skill-files/<slug>/ (and /<roleSlug>/ when set)
     for (const skillId of agent.skills) {
       const skill = this.store.skill(skillId);
       if (!skill?.files || skill.files.length === 0) continue;
-      const skillDir = join(workspace, "skill-files", slugify(skill.name) || skill.id);
-      await mkdir(skillDir, { recursive: true });
-      for (const sf of skill.files) {
-        if (!sf.path || !existsSync(sf.path)) continue;
-        const dest = join(skillDir, sf.name);
-        await copyFile(sf.path, dest).catch(() => undefined);
+      const folderNames = Array.from(
+        new Set([slugify(skill.name) || skill.id, ...(skill.roleSlug ? [skill.roleSlug] : [])]),
+      );
+      for (const folderName of folderNames) {
+        const skillDir = join(workspace, "skill-files", folderName);
+        await mkdir(skillDir, { recursive: true });
+        for (const sf of skill.files) {
+          if (!sf.path || !existsSync(sf.path)) continue;
+          const dest = join(skillDir, sf.name);
+          await copyFile(sf.path, dest).catch(() => undefined);
+        }
       }
     }
     if (this.store.agent(agent.id) && !this.store.members.some((m) => m.id === `member_${agent.id}`)) {
@@ -179,13 +184,41 @@ export class AgentRuntime {
     ];
     if (skills.length > 0) {
       lines.push("## Skills", "");
+      const siteMap = new Map<
+        string,
+        { title: string; url: string; llmsTxtUrl?: string; rawMarkdownUrl?: string; kind: string; description?: string }
+      >();
       for (const skill of skills) {
         lines.push(`### ${skill.name}`, "", skill.instructions.trim());
         if (skill.files && skill.files.length > 0) {
-          const folderName = slugify(skill.name) || skill.id;
+          const folderName = skill.roleSlug || slugify(skill.name) || skill.id;
           lines.push(
             "",
             `Reference files in \`./skill-files/${folderName}/\`: ${skill.files.map((f) => `${f.name} (${f.format.toUpperCase()})`).join(", ")}`,
+          );
+        }
+        for (const site of skill.knowledgeSites ?? []) {
+          if (!siteMap.has(site.url)) {
+            siteMap.set(site.url, site);
+          }
+        }
+        lines.push("");
+      }
+      if (siteMap.size > 0) {
+        lines.push(
+          "## Approved Knowledge Base Sites & Live Retrieval",
+          "When you need up-to-date API syntax, standards, tutorials, or role references, fetch these approved sites live via the Virtual Browser (`browser_open` / `browser_read`) or `team.fetchRoleKnowledge`:",
+          "",
+        );
+        for (const site of siteMap.values()) {
+          const extras = [
+            site.llmsTxtUrl ? `llms.txt: ${site.llmsTxtUrl}` : "",
+            site.rawMarkdownUrl ? `raw-md: ${site.rawMarkdownUrl}` : "",
+          ]
+            .filter(Boolean)
+            .join(" | ");
+          lines.push(
+            `- **${site.title}** (${site.kind}): ${site.url}${extras ? ` (${extras})` : ""}${site.description ? ` — ${site.description}` : ""}`,
           );
         }
         lines.push("");

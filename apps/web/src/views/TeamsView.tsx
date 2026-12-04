@@ -1,11 +1,15 @@
 import React, { useEffect, useMemo, useState } from "react";
-import type {
-  AgentTeam,
-  TeamDomain,
-  TeamMemberRole,
-  TeamOnlineResource,
-  TeamRun,
-  TeamRunPhase,
+import { ChevronDown, ChevronRight, ExternalLink, FileText, Globe, Sparkles } from "lucide-react";
+import {
+  TEAM_CATEGORIES,
+  type AgentTeam,
+  type Skill,
+  type SkillKnowledgeSite,
+  type TeamDomain,
+  type TeamMemberRole,
+  type TeamOnlineResource,
+  type TeamRun,
+  type TeamRunPhase,
 } from "@opencrew/contracts";
 import { useStore } from "../lib/store";
 import { cx, timeAgo } from "../lib/format";
@@ -94,10 +98,41 @@ const PIPELINE_STAGES: { id: TeamRunPhase; label: string }[] = [
   { id: "quality-gate", label: "Quality Gate" },
 ];
 
+interface RoleCatalogEntry {
+  roleSlug: string;
+  roleTitle: string;
+  skillId: string;
+  agentId: string;
+  agentName: string;
+  teamRole: TeamMemberRole;
+  avatar: string;
+  color: string;
+  responsibility: string;
+  coreStandards: string[];
+  executionWorkflow: string[];
+  deliverablesAndHandoff: string[];
+  knowledgeSites: SkillKnowledgeSite[];
+}
+
+interface RoleCatalogPayload {
+  roles: RoleCatalogEntry[];
+  sharedPlatforms: SkillKnowledgeSite[];
+  githubRepos: SkillKnowledgeSite[];
+}
+
 export function TeamsView() {
   const store = useStore();
   const [selectedTeamId, setSelectedTeamId] = useState<string>("");
-  const [tab, setTab] = useState<"loop" | "members" | "principles" | "online">("loop");
+  const [tab, setTab] = useState<"loop" | "members" | "roles" | "principles" | "online">("loop");
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
+  const [memberRoleFilter, setMemberRoleFilter] = useState<"all" | TeamMemberRole>("all");
+
+  // Roles & Knowledge Explorer state
+  const [roleCatalog, setRoleCatalog] = useState<RoleCatalogPayload | null>(null);
+  const [selectedRoleSkillId, setSelectedRoleSkillId] = useState<string>("");
+  const [customKnowledgeUrl, setCustomKnowledgeUrl] = useState<string>("");
+  const [fetchingSiteUrl, setFetchingSiteUrl] = useState<string | null>(null);
+  const [lastFetchedPreview, setLastFetchedPreview] = useState<{ title: string; sourceUrl: string; excerpt: string } | null>(null);
 
   // Quality loop & chat composer state
   const [goalInput, setGoalInput] = useState("");
@@ -182,6 +217,14 @@ export function TeamsView() {
       .then((res) => setOnlineCatalog(res.resources ?? []))
       .catch(() => undefined);
   }, [store.connected, onlineQuery, onlineFilter]);
+
+  useEffect(() => {
+    if (!store.connected) return;
+    void store
+      .request<RoleCatalogPayload>({ type: "team.roleCatalog" })
+      .then((res) => setRoleCatalog(res))
+      .catch(() => undefined);
+  }, [store.connected]);
 
   const teamRuns = useMemo(() => {
     if (!selectedTeam) return [] as TeamRun[];
@@ -384,16 +427,82 @@ export function TeamsView() {
     }
   };
 
+  const roleSkills = useMemo(() => {
+    const withKnowledge = store.skills.filter((s) => Boolean(s.roleSlug) || (s.knowledgeSites && s.knowledgeSites.length > 0));
+    if (!selectedTeam) return withKnowledge;
+    const teamSkillIds = new Set<string>();
+    for (const m of selectedTeam.members) {
+      for (const sid of m.focusSkillIds) teamSkillIds.add(sid);
+      const ag = store.agents.find((a) => a.id === m.agentId);
+      for (const sid of ag?.skills ?? []) teamSkillIds.add(sid);
+    }
+    const teamRoleSkills = withKnowledge.filter((s) => teamSkillIds.has(s.id));
+    return teamRoleSkills.length > 0 ? teamRoleSkills : withKnowledge;
+  }, [store.skills, store.agents, selectedTeam]);
+
+  useEffect(() => {
+    if (roleSkills.length > 0 && !roleSkills.some((s) => s.id === selectedRoleSkillId)) {
+      setSelectedRoleSkillId(roleSkills[0]!.id);
+    }
+  }, [roleSkills, selectedRoleSkillId]);
+
+  const activeRoleSkill: Skill | null = useMemo(
+    () => roleSkills.find((s) => s.id === selectedRoleSkillId) ?? roleSkills[0] ?? null,
+    [roleSkills, selectedRoleSkillId],
+  );
+
+  const handleFetchRoleKnowledge = async (skillId: string, url: string) => {
+    const trimmed = url.trim();
+    if (!trimmed) return;
+    setFetchingSiteUrl(trimmed);
+    try {
+      const res = await store.request<{
+        skill: Skill;
+        title: string;
+        sourceUrl: string;
+        excerpt: string;
+      }>({
+        type: "team.fetchRoleKnowledge",
+        skillId,
+        url: trimmed,
+        teamId: selectedTeam?.id,
+      });
+      setLastFetchedPreview({ title: res.title, sourceUrl: res.sourceUrl, excerpt: res.excerpt });
+      setCustomKnowledgeUrl("");
+      store.pushToast("success", `Fetched "${res.title}" into ${res.skill.name}`);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to fetch site knowledge");
+    } finally {
+      setFetchingSiteUrl(null);
+    }
+  };
+
+  const groupedTeams = useMemo(() => {
+    return TEAM_CATEGORIES.map((cat) => {
+      const teams = store.teams.filter((t) => {
+        if (t.category) return t.category === cat.label;
+        if (cat.id === "software-engineering") return t.domain === "software-engineering";
+        if (cat.id === "data-analysis") return t.domain === "data-analysis";
+        if (cat.id === "accounting") return t.domain === "accounting";
+        if (cat.id === "graphic-design") return t.domain === "graphic-design";
+        return t.domain === "custom";
+      });
+      return { category: cat, teams };
+    }).filter((g) => g.teams.length > 0);
+  }, [store.teams]);
+
   return (
     <div className="h-full flex flex-col lg:flex-row min-h-0 overflow-hidden">
-      {/* Left Teams Directory */}
-      <aside className="lg:w-[255px] xl:w-[280px] shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--line-subtle)] flex flex-col min-h-0 bg-[var(--panel-surface)]/45">
+      {/* Left Teams Directory (Teams -> Team Categories -> Teams) */}
+      <aside className="lg:w-[270px] xl:w-[295px] shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--line-subtle)] flex flex-col min-h-0 bg-[var(--panel-surface)]/45">
         <div className="p-3.5 border-b border-[var(--line-subtle)] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <SubSectionIcon name="teams" size="sm" active />
             <div className="min-w-0">
-              <div className="text-sm font-semibold text-ink-100 truncate">Agent Teams</div>
-              <div className="text-[11px] text-ink-400">{store.teams.length} active crews</div>
+              <div className="text-sm font-semibold text-ink-100 truncate">Teams</div>
+              <div className="text-[11px] text-ink-400">
+                {groupedTeams.length} categories · {store.teams.length} teams
+              </div>
             </div>
           </div>
           <Button size="sm" variant="primary" className="shrink-0 whitespace-nowrap" onClick={() => setNewTeamOpen(true)}>
@@ -401,68 +510,106 @@ export function TeamsView() {
           </Button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3 space-y-2">
-          {store.teams.map((team) => {
-            const active = selectedTeam?.id === team.id;
-            const latestRun = store.teamRuns
-              .filter((r) => r.teamId === team.id)
-              .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
-            const isRunning = latestRun?.status === "running";
-            const domainInfo = DOMAIN_META[team.domain] ?? DOMAIN_META.custom;
+        <div className="flex-1 overflow-y-auto p-3 space-y-3">
+          {groupedTeams.map(({ category, teams }) => {
+            const catCollapsed = Boolean(collapsedCategories[category.id]);
             return (
-              <button
-                key={team.id}
-                type="button"
-                onClick={() => setSelectedTeamId(team.id)}
-                className={cx(
-                  "w-full text-left p-3 rounded-2xl transition-all border",
-                  active
-                    ? "bevel-card border-[var(--color-accent)]/60 ring-1 ring-[var(--color-accent)]/30"
-                    : "border-transparent hover:bg-[var(--chip-bg)]/60",
-                )}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <SubSectionIcon name={domainInfo.icon} size="md" active={active} />
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium text-ink-100 truncate">{team.name}</div>
-                      <div className="text-[11px] text-ink-400 truncate">{domainInfo.label}</div>
-                    </div>
+              <div key={category.id} className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCollapsedCategories((prev) => ({ ...prev, [category.id]: !prev[category.id] }))
+                  }
+                  className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded-xl text-left hover:bg-[var(--chip-hover)] transition-colors"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {catCollapsed ? (
+                      <ChevronRight size={13} className="text-ink-400 shrink-0" />
+                    ) : (
+                      <ChevronDown size={13} className="text-ink-400 shrink-0" />
+                    )}
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-300 truncate">
+                      {category.label}
+                    </span>
                   </div>
-                  {isRunning && (
-                    <Badge tone="yellow">
-                      <Spinner className="h-2.5 w-2.5" /> R{latestRun.currentRound}
-                    </Badge>
-                  )}
-                </div>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--chip-bg)] text-ink-400 shrink-0">
+                    {teams.length}
+                  </span>
+                </button>
 
-                <div className="mt-2.5 flex items-center justify-between gap-2">
-                  <div className="flex items-center -space-x-1.5">
-                    {team.members.slice(0, 5).map((m) => {
-                      const ag = store.agents.find((a) => a.id === m.agentId);
-                      if (!ag) return null;
+                {!catCollapsed && (
+                  <div className="pl-2 space-y-2 border-l border-[var(--line-subtle)]/70 ml-2.5">
+                    {teams.map((team) => {
+                      const active = selectedTeam?.id === team.id;
+                      const latestRun = store.teamRuns
+                        .filter((r) => r.teamId === team.id)
+                        .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+                      const isRunning = latestRun?.status === "running";
+                      const domainInfo = DOMAIN_META[team.domain] ?? DOMAIN_META.custom;
                       return (
-                        <Avatar
-                          key={m.agentId}
-                          value={ag.avatar}
-                          size={24}
-                          color={ag.color}
-                          status={ag.status}
-                          interactive={false}
-                        />
+                        <button
+                          key={team.id}
+                          type="button"
+                          onClick={() => setSelectedTeamId(team.id)}
+                          className={cx(
+                            "w-full text-left p-2.5 rounded-2xl transition-all border",
+                            active
+                              ? "bevel-card border-[var(--color-accent)]/60 ring-1 ring-[var(--color-accent)]/30"
+                              : "border-transparent hover:bg-[var(--chip-bg)]/60",
+                          )}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <SubSectionIcon name={domainInfo.icon} size="md" active={active} />
+                            <div className="min-w-0">
+                              <div className="text-[13px] font-medium text-ink-100 leading-snug">{team.name}</div>
+                              <div className="text-[11px] text-ink-400 truncate">{category.label}</div>
+                            </div>
+                            </div>
+                            {isRunning && (
+                              <Badge tone="yellow">
+                                <Spinner className="h-2.5 w-2.5" /> R{latestRun.currentRound}
+                              </Badge>
+                            )}
+                          </div>
+
+                          <div className="mt-2 flex items-center justify-between gap-2">
+                            <div className="flex items-center -space-x-1.5">
+                              {team.members.slice(0, 6).map((m) => {
+                                const ag = store.agents.find((a) => a.id === m.agentId);
+                                if (!ag) return null;
+                                return (
+                                  <Avatar
+                                    key={m.agentId}
+                                    value={ag.avatar}
+                                    size={22}
+                                    color={ag.color}
+                                    status={ag.status}
+                                    interactive={false}
+                                  />
+                                );
+                              })}
+                              {team.members.length > 6 && (
+                                <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--chip-bg)] text-ink-300 font-medium">
+                                  +{team.members.length - 6}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 text-[11px] text-ink-400">
+                              <span>{team.members.length} agents</span>
+                              {latestRun?.qualityScore !== undefined && (
+                                <Badge tone={latestRun.status === "passed" ? "green" : "neutral"}>
+                                  {latestRun.qualityScore}%
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
+                        </button>
                       );
                     })}
                   </div>
-                  <div className="flex items-center gap-1.5 text-[11px] text-ink-400">
-                    <span>{team.members.length} agents</span>
-                    {latestRun?.qualityScore !== undefined && (
-                      <Badge tone={latestRun.status === "passed" ? "green" : "neutral"}>
-                        {latestRun.qualityScore}%
-                      </Badge>
-                    )}
-                  </div>
-                </div>
-              </button>
+                )}
+              </div>
             );
           })}
         </div>
@@ -474,7 +621,7 @@ export function TeamsView() {
             className="w-full justify-center text-xs"
             onClick={() => void store.request({ type: "team.seedBuiltins" })}
           >
-            Restore 4 Prebuilt Teams
+            Sync All Role Teams &amp; Skills
           </Button>
         </div>
       </aside>
@@ -502,7 +649,7 @@ export function TeamsView() {
               actions={
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone={DOMAIN_META[selectedTeam.domain]?.badge ?? "neutral"}>
-                    {DOMAIN_META[selectedTeam.domain]?.label ?? "Custom"}
+                    {selectedTeam.category || DOMAIN_META[selectedTeam.domain]?.label || "Custom Teams"}
                   </Badge>
                   <Button
                     size="sm"
@@ -531,6 +678,7 @@ export function TeamsView() {
               {[
                 { id: "loop" as const, label: "Channel & Quality Loop", icon: "loop" as const },
                 { id: "members" as const, label: `Members (${selectedTeam.members.length})`, icon: "teammates" as const },
+                { id: "roles" as const, label: `Roles & Knowledge (${roleSkills.length})`, icon: "skills-mcp" as const },
                 { id: "principles" as const, label: "AI Principles & Harness", icon: "principles" as const },
                 { id: "online" as const, label: "Online Skills & MCP Hub", icon: "online" as const },
               ].map((item) => (
@@ -866,11 +1014,44 @@ export function TeamsView() {
                   </div>
                 </Card>
 
+                {/* Role Filter Pills */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: "all", label: `All (${selectedTeam.members.length})` },
+                      { id: "orchestrator", label: "Orchestrators" },
+                      { id: "builder", label: "Builders" },
+                      { id: "specialist", label: "Specialists" },
+                      { id: "validator", label: "Validators" },
+                      { id: "reviewer", label: "Quality Gate" },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setMemberRoleFilter(f.id)}
+                      className={cx(
+                        "px-2.5 py-1 rounded-full text-xs font-medium border transition-colors",
+                        memberRoleFilter === f.id
+                          ? "bg-[var(--color-accent)]/20 border-[var(--color-accent)] text-ink-100"
+                          : "bg-[var(--chip-bg)] border-[var(--line-subtle)] text-ink-400 hover:text-ink-100",
+                      )}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
                 <div className="grid grid-cols-1 2xl:grid-cols-2 gap-3.5">
-                  {selectedTeam.members.map((member) => {
+                  {selectedTeam.members
+                    .filter((m) => memberRoleFilter === "all" || m.teamRole === memberRoleFilter)
+                    .map((member) => {
                     const ag = store.agents.find((a) => a.id === member.agentId);
                     if (!ag) return null;
                     const roleInfo = ROLE_META[member.teamRole];
+                    const roleSkill = ag.skills
+                      .map((sid) => store.skills.find((s) => s.id === sid))
+                      .find((s) => Boolean(s?.roleSlug));
                     return (
                       <Card key={member.agentId} className="p-4 space-y-3">
                         <div className="flex items-start justify-between gap-3">
@@ -887,19 +1068,33 @@ export function TeamsView() {
                               </div>
                             </div>
                           </div>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() =>
-                              void store.request({
-                                type: "team.removeMember",
-                                teamId: selectedTeam.id,
-                                agentId: member.agentId,
-                              })
-                            }
-                          >
-                            Remove
-                          </Button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {roleSkill && (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => {
+                                  setSelectedRoleSkillId(roleSkill.id);
+                                  setTab("roles");
+                                }}
+                              >
+                                SKILL.md
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                void store.request({
+                                  type: "team.removeMember",
+                                  teamId: selectedTeam.id,
+                                  agentId: member.agentId,
+                                })
+                              }
+                            >
+                              Remove
+                            </Button>
+                          </div>
                         </div>
 
                         <p className="text-xs text-ink-300 leading-relaxed">{member.responsibility}</p>
@@ -979,6 +1174,260 @@ export function TeamsView() {
                     );
                   })}
                 </div>
+              </div>
+            )}
+
+            {/* TAB 2B: Roles & Knowledge Base */}
+            {tab === "roles" && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+                  {/* Role Selector Grid */}
+                  <div className="xl:col-span-5 space-y-2">
+                    <Card className="p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <SubSectionIcon name="skills-mcp" size="sm" active />
+                          <div>
+                            <div className="text-sm font-semibold text-ink-100">
+                              Specialized Role <code className="text-xs font-mono">SKILL.md</code> Specs
+                            </div>
+                            <div className="text-[11px] text-ink-400">
+                              {roleSkills.length} structured role profiles · synced into agent workspaces
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-1.5 max-h-[540px] overflow-y-auto pr-1">
+                        {roleSkills.map((sk) => {
+                          const isActive = activeRoleSkill?.id === sk.id;
+                          const def = roleCatalog?.roles.find((r) => r.skillId === sk.id);
+                          const ownerAgent = def ? store.agents.find((a) => a.id === def.agentId) : undefined;
+                          return (
+                            <button
+                              key={sk.id}
+                              type="button"
+                              onClick={() => setSelectedRoleSkillId(sk.id)}
+                              className={cx(
+                                "w-full text-left p-2.5 rounded-2xl border transition-all flex items-start justify-between gap-2",
+                                isActive
+                                  ? "bevel-card border-[var(--color-accent)]/60 ring-1 ring-[var(--color-accent)]/30"
+                                  : "border-[var(--line-subtle)]/70 hover:bg-[var(--chip-bg)]/60",
+                              )}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                {ownerAgent ? (
+                                  <Avatar value={ownerAgent.avatar} size={28} color={ownerAgent.color} interactive={false} />
+                                ) : (
+                                  <SubSectionIcon name="code" size="sm" active={isActive} />
+                                )}
+                                <div className="min-w-0">
+                                  <div className="text-xs font-semibold text-ink-100 truncate">
+                                    {def?.roleTitle ?? sk.name}
+                                  </div>
+                                  <div className="text-[10.5px] text-ink-400 truncate font-mono">
+                                    ./skill-files/{sk.roleSlug || sk.id}/SKILL.md
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {sk.knowledgeSites && sk.knowledgeSites.length > 0 && (
+                                  <Badge tone="blue">{sk.knowledgeSites.length} sites</Badge>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </Card>
+                  </div>
+
+                  {/* Active Role SKILL.md + Live Knowledge Fetcher */}
+                  <div className="xl:col-span-7 space-y-4">
+                    {!activeRoleSkill ? (
+                      <Card className="p-6 text-center text-xs text-ink-400">
+                        No specialized role skills found for this team yet. Click "Sync All Role Teams & Skills" to provision.
+                      </Card>
+                    ) : (
+                      <>
+                        {/* Approved Sites & On-Demand Live Fetcher */}
+                        <Card className="p-4 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <Globe size={16} className="text-[var(--color-accent-soft)]" />
+                              <div>
+                                <div className="text-sm font-semibold text-ink-100">
+                                  Role Knowledge Base &amp; On-Demand Site Access
+                                </div>
+                                <div className="text-[11px] text-ink-400">
+                                  Agents access these approved sites live via Virtual Browser or fetch Markdown snapshots directly into <code>./skill-files/{activeRoleSkill.roleSlug || activeRoleSkill.id}/</code>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 2xl:grid-cols-2 gap-2.5">
+                            {(activeRoleSkill.knowledgeSites ?? []).map((site) => {
+                              const fetchTarget = site.rawMarkdownUrl || site.llmsTxtUrl || site.url;
+                              const busy = fetchingSiteUrl === fetchTarget || fetchingSiteUrl === site.url;
+                              return (
+                                <div
+                                  key={site.id || site.url}
+                                  className="p-3 rounded-2xl border border-[var(--line-subtle)] bg-[var(--chip-bg)]/45 flex flex-col justify-between gap-2"
+                                >
+                                  <div className="space-y-1">
+                                    <div className="flex items-center justify-between gap-1.5">
+                                      <span className="text-xs font-semibold text-ink-100 truncate">{site.title}</span>
+                                      <Badge tone="purple">{site.kind}</Badge>
+                                    </div>
+                                    {site.description && (
+                                      <p className="text-[11px] text-ink-300 leading-relaxed">{site.description}</p>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--line-subtle)]/70">
+                                    <a
+                                      href={site.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex items-center gap-1 text-[11px] text-[var(--color-accent)] hover:underline truncate"
+                                    >
+                                      <ExternalLink size={11} className="shrink-0" />
+                                      <span className="truncate">{site.url.replace(/^https?:\/\//, "")}</span>
+                                    </a>
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      className="shrink-0 whitespace-nowrap"
+                                      disabled={busy}
+                                      onClick={() => void handleFetchRoleKnowledge(activeRoleSkill.id, fetchTarget)}
+                                    >
+                                      {busy ? <Spinner className="h-3 w-3" /> : site.llmsTxtUrl ? "Fetch llms.txt" : site.rawMarkdownUrl ? "Fetch MD" : "Fetch Live"}
+                                    </Button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Custom Approved URL Fetcher */}
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleFetchRoleKnowledge(activeRoleSkill.id, customKnowledgeUrl);
+                            }}
+                            className="flex flex-col sm:flex-row gap-2 pt-1"
+                          >
+                            <Input
+                              value={customKnowledgeUrl}
+                              onChange={(e) => setCustomKnowledgeUrl(e.target.value)}
+                              placeholder="Fetch any approved URL (e.g. https://www.w3schools.com/sql/ or https://www.tpointtech.com/...)"
+                              className="flex-1 text-xs"
+                            />
+                            <Button
+                              type="submit"
+                              variant="primary"
+                              size="sm"
+                              className="shrink-0 whitespace-nowrap"
+                              disabled={!customKnowledgeUrl.trim() || fetchingSiteUrl !== null}
+                            >
+                              {fetchingSiteUrl === customKnowledgeUrl.trim() ? <Spinner /> : "Fetch & Attach"}
+                            </Button>
+                          </form>
+
+                          {lastFetchedPreview && (
+                            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-1">
+                              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-emerald-300">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Sparkles size={12} /> Synced: {lastFetchedPreview.title}
+                                </span>
+                                <span className="text-[10.5px] font-normal text-emerald-200/80 truncate">
+                                  {lastFetchedPreview.sourceUrl}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-ink-200 leading-relaxed">{lastFetchedPreview.excerpt}...</p>
+                            </div>
+                          )}
+
+                          {/* Attached Skill Files */}
+                          {activeRoleSkill.files && activeRoleSkill.files.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                              <span className="text-[11px] text-ink-400 mr-1 inline-flex items-center gap-1">
+                                <FileText size={11} /> Synced files:
+                              </span>
+                              {activeRoleSkill.files.map((sf) => (
+                                <Badge key={sf.id} tone={sf.name === "SKILL.md" ? "blue" : "green"}>
+                                  {sf.name} ({Math.max(1, Math.round(sf.size / 1024))} KB)
+                                </Badge>
+                              ))}
+                            </div>
+                          )}
+                        </Card>
+
+                        {/* SKILL.md Content Viewer */}
+                        <Card className="p-4 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="text-sm font-semibold text-ink-100">
+                              {activeRoleSkill.name} — <code className="text-xs font-mono">SKILL.md</code>
+                            </div>
+                            <Badge tone="neutral">{activeRoleSkill.category ?? "engineering"}</Badge>
+                          </div>
+                          <pre className="p-3.5 rounded-2xl bg-black/25 border border-[var(--line-subtle)] text-[11.5px] leading-relaxed text-ink-200 whitespace-pre-wrap font-mono max-h-[380px] overflow-y-auto">
+                            {activeRoleSkill.instructions}
+                          </pre>
+                        </Card>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* Shared Engineering Learning Platforms & GitHub Skill/Prompt Repos */}
+                {roleCatalog && (
+                  <Card className="p-4 space-y-3">
+                    <div className="text-sm font-semibold text-ink-100">
+                      Shared Engineering Knowledge Platforms &amp; GitHub Skill Sources
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {[...roleCatalog.githubRepos, ...roleCatalog.sharedPlatforms].map((src) => {
+                        const targetUrl = src.rawMarkdownUrl || src.llmsTxtUrl || src.url;
+                        const busy = fetchingSiteUrl === targetUrl || fetchingSiteUrl === src.url;
+                        return (
+                          <div
+                            key={src.id || src.url}
+                            className="p-2.5 rounded-xl border border-[var(--line-subtle)] bg-[var(--chip-bg)]/40 flex flex-col justify-between gap-2"
+                          >
+                            <div className="space-y-0.5">
+                              <div className="text-xs font-semibold text-ink-100 truncate">{src.title}</div>
+                              {src.description && (
+                                <div className="text-[11px] text-ink-400 line-clamp-2">{src.description}</div>
+                              )}
+                            </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <a
+                                href={src.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[11px] text-[var(--color-accent)] hover:underline truncate"
+                              >
+                                {src.url.replace(/^https?:\/\//, "")}
+                              </a>
+                              {activeRoleSkill && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-6 px-2 text-[11px] shrink-0"
+                                  disabled={busy}
+                                  onClick={() => void handleFetchRoleKnowledge(activeRoleSkill.id, targetUrl)}
+                                >
+                                  {busy ? "..." : "Fetch"}
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </Card>
+                )}
               </div>
             )}
 

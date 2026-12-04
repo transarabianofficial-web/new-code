@@ -6,6 +6,8 @@ import { join } from "node:path";
 import type { Agent, AgentTask, Message, RunResult } from "@opencrew/contracts";
 import {
   AgentRuntime,
+  ALL_APPROVED_KNOWLEDGE_HOSTS,
+  ENGINEERING_ROLE_DEFINITIONS,
   filterOnlineCatalog,
   importSkillsFromUrl,
   parseQualityVerdict,
@@ -40,7 +42,7 @@ test("parseQualityVerdict extracts PASS, NEEDS_FIX, SCORE, ISSUES, and FIXES", (
   assert.ok(crashed.score <= 35);
 });
 
-test("TeamOrchestrator provisions 4 prebuilt domain teams, AI principle SKILL.md files, MCP presets, and team workspace context", async () => {
+test("TeamOrchestrator provisions 4 prebuilt domain teams, 14 software engineering roles, AI principle SKILL.md files, MCP presets, and team workspace context", async () => {
   const dir = mkdtempSync(join(tmpdir(), "opencrew-teams-seed-"));
   const prevDataDir = process.env.OPENCREW_DATA_DIR;
   process.env.OPENCREW_DATA_DIR = dir;
@@ -60,7 +62,46 @@ test("TeamOrchestrator provisions 4 prebuilt domain teams, AI principle SKILL.md
       provisioned.map((t) => t.domain).sort(),
       ["accounting", "data-analysis", "graphic-design", "software-engineering"],
     );
-    assert.equal(store.agents.length, 16);
+    assert.deepEqual(
+      provisioned.map((t) => t.category).sort(),
+      ["Accounting & Finance", "Data Analysis", "Graphic Design & Brand", "Software Engineering"],
+    );
+
+    const seTeam = store.team("team_software_eng")!;
+    assert.equal(seTeam.members.length, 14);
+    assert.equal(store.agents.length, 26);
+
+    // Every single one of the 14 engineering role definitions has its own agent, SKILL.md on disk, and role workspace copy
+    for (const def of ENGINEERING_ROLE_DEFINITIONS) {
+      const ag = store.agent(def.agentId);
+      assert.ok(ag, `Agent ${def.agentId} exists`);
+      const sk = store.skill(def.skillId);
+      assert.ok(sk, `Skill ${def.skillId} exists`);
+      assert.equal(sk!.roleSlug, def.roleSlug);
+      assert.ok(sk!.knowledgeSites && sk!.knowledgeSites.length >= 3, `${def.roleSlug} lists knowledge sites`);
+      assert.ok(sk!.files?.some((f) => f.name === "SKILL.md" && existsSync(f.path)), `${def.roleSlug} SKILL.md exists on disk`);
+      const roleCopy = join(runtime.workspaceFor(ag!), "skill-files", def.roleSlug, "SKILL.md");
+      assert.ok(existsSync(roleCopy), `${def.roleSlug} workspace copy exists at skill-files/${def.roleSlug}/SKILL.md`);
+    }
+
+    // Approved hosts include W3Schools, Tpoint Tech, GeeksforGeeks, MDN, roadmap.sh, OWASP, PortSwigger, etc.
+    for (const host of [
+      "www.w3schools.com",
+      "www.tpointtech.com",
+      "www.geeksforgeeks.org",
+      "developer.mozilla.org",
+      "roadmap.sh",
+      "cheatsheetseries.owasp.org",
+      "portswigger.net",
+      "kodekloud.com",
+      "www.kaggle.com",
+      "huggingface.co",
+      "www.atlassian.com",
+      "www.pmi.org",
+      "github.com",
+    ]) {
+      assert.ok(ALL_APPROVED_KNOWLEDGE_HOSTS.has(host), `Host ${host} in ALL_APPROVED_KNOWLEDGE_HOSTS`);
+    }
 
     // Every AI principle & domain skill has a live SKILL.md file attachment
     const ctxSkill = store.skill("skill_ai_context");
@@ -72,13 +113,14 @@ test("TeamOrchestrator provisions 4 prebuilt domain teams, AI principle SKILL.md
       assert.ok(store.mcpServer(mcpId), `MCP ${mcpId} registered`);
     }
 
-    // Team workspaces include AI Engineering Principles & Role inside AGENTS.md & CLAUDE.md
+    // Team workspaces include AI Engineering Principles, Role & Approved Knowledge Base Sites inside AGENTS.md & CLAUDE.md
     const archLead = store.agent("agent_se_arch_lead")!;
     const ws = runtime.workspaceFor(archLead);
     const agentsMd = readFileSync(join(ws, "AGENTS.md"), "utf8");
     const claudeMd = readFileSync(join(ws, "CLAUDE.md"), "utf8");
     assert.match(agentsMd, /Agent Teams & AI Engineering Principles/);
     assert.match(agentsMd, /Software Engineering Team/);
+    assert.match(agentsMd, /Approved Knowledge Base Sites & Live Retrieval/);
     assert.match(claudeMd, /Integrated Connectors: github, gitlab, linear/);
   } finally {
     if (prevDataDir === undefined) delete process.env.OPENCREW_DATA_DIR;
@@ -226,7 +268,7 @@ test("TeamOrchestrator executes Context -> Orchestrate -> Create -> Trial & Erro
   }
 });
 
-test("filterOnlineCatalog & live GitHub SKILL.md importer fetch real verified online skill files", async () => {
+test("filterOnlineCatalog, live GitHub SKILL.md importer & on-demand role knowledge fetcher work end to end", async () => {
   const acctItems = filterOnlineCatalog("beancount", "accounting");
   assert.ok(acctItems.some((i) => i.sourceUrl.includes("beancount-io")));
 
@@ -243,6 +285,107 @@ test("filterOnlineCatalog & live GitHub SKILL.md importer fetch real verified on
     assert.match(skill.name.toLowerCase(), /test-driven-development/);
     assert.ok(skill.files?.[0]?.path && existsSync(skill.files[0].path));
     assert.ok(skill.tags?.includes("online-import"));
+
+    // Live role knowledge retrieval from approved GitHub raw cheat sheet + workspace sync
+    const store = new Store(join(dir, "db.json"));
+    await store.ready;
+    store.updateSettings({ workspacesRoot: join(dir, "ws") });
+    const runtime = new AgentRuntime(store);
+    const teams = new TeamOrchestrator(store, runtime);
+    await teams.ensurePrebuiltTeams();
+
+    const fetched = await teams.fetchRoleKnowledge({
+      skillId: "skill_se_role_security",
+      url: "https://github.com/OWASP/CheatSheetSeries/blob/master/cheatsheets/Authentication_Cheat_Sheet.md",
+      teamId: "team_software_eng",
+    });
+    assert.match(fetched.title, /Authentication_Cheat_Sheet\.md/);
+    assert.ok(existsSync(fetched.attachment.path), "Fetched knowledge Markdown written to disk");
+    const sentinelWs = runtime.workspaceFor(store.agent("agent_se_sentinel")!);
+    assert.ok(
+      existsSync(join(sentinelWs, "skill-files", "security-engineer", fetched.attachment.name)),
+      "Fetched knowledge mirrored to security-engineer agent workspace",
+    );
+
+    // Non-approved hosts are rejected safely
+    await assert.rejects(
+      teams.fetchRoleKnowledge({
+        skillId: "skill_se_role_security",
+        url: "https://untrusted-example.invalid/evil",
+      }),
+      /not in the approved/,
+    );
+  } finally {
+    if (prevDataDir === undefined) delete process.env.OPENCREW_DATA_DIR;
+    else process.env.OPENCREW_DATA_DIR = prevDataDir;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("upgrading a legacy 4-member Software Engineering team idempotently merges all 14 specialized role agents and categories", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opencrew-teams-upgrade-"));
+  const prevDataDir = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = dir;
+  try {
+    const store = new Store(join(dir, "db.json"));
+    await store.ready;
+    store.updateSettings({ workspacesRoot: join(dir, "ws") });
+    const runtime = new AgentRuntime(store);
+    const teams = new TeamOrchestrator(store, runtime);
+
+    // Seed a legacy 4-member Software Engineering team + custom team
+    const legacyArch = await runtime.createAgent({ id: "agent_se_arch_lead", name: "Arch Lead", role: "Engineering Orchestrator" });
+    const legacyConv = store.upsertConversation({
+      id: "conv_team_software_eng",
+      kind: "channel",
+      title: "Software Engineering Team",
+      agentIds: [legacyArch.id],
+      memberIds: ["me"],
+      pinned: true,
+      archived: false,
+      unread: 0,
+      createdAt: new Date().toISOString(),
+      sortIndex: 0,
+    });
+    store.upsertTeam({
+      id: "team_software_eng",
+      name: "Software Engineering Team",
+      slug: "software-engineering",
+      domain: "software-engineering",
+      description: "Legacy 4-agent team",
+      icon: "💻",
+      color: "#38bdf8",
+      builtin: true,
+      conversationId: legacyConv.id,
+      members: [
+        {
+          agentId: legacyArch.id,
+          teamRole: "orchestrator",
+          responsibility: "Legacy orchestration",
+          connectors: ["github"],
+          focusSkillIds: ["skill_ai_context"],
+        },
+      ],
+      principles: {
+        contextStrategy: "Custom preserved strategy",
+        loopMode: "create-trial-validate-recheck",
+        harnessRules: ["Custom rule"],
+        orchestratorPolicy: "Custom policy",
+        maxRounds: 4,
+        qualityThreshold: 90,
+      },
+      resources: [],
+      qualityChecklist: ["Custom check"],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    await teams.ensurePrebuiltTeams();
+    const upgraded = store.team("team_software_eng")!;
+    assert.equal(upgraded.category, "Software Engineering");
+    assert.equal(upgraded.members.length, 14, "All 14 role agents merged into existing team");
+    assert.equal(upgraded.principles.maxRounds, 4, "Existing team principle customization preserved");
+    assert.ok(store.conversation("conv_team_software_eng")!.agentIds.length >= 14);
   } finally {
     if (prevDataDir === undefined) delete process.env.OPENCREW_DATA_DIR;
     else process.env.OPENCREW_DATA_DIR = prevDataDir;

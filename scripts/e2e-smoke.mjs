@@ -320,6 +320,18 @@ for (const sec of ["chat", "agents", "teams", "workflows", "threads", "composio"
 // Agent Teams & AI Quality Loop E2E
 const snapTeams = await req({ type: "snapshot" });
 check("4 prebuilt domain teams provisioned on startup", ["software-engineering", "data-analysis", "accounting", "graphic-design"].every((d) => snapTeams.teams.some((t) => t.domain === d)));
+check("all 4 prebuilt teams assigned to Team Categories", snapTeams.teams.every((t) => Boolean(t.category)));
+const seTeamE2E = snapTeams.teams.find((t) => t.id === "team_software_eng");
+check("Software Engineering Team expanded with all 14 specialized role agents", seTeamE2E?.members.length === 14);
+const roleCatalogRes = await req({ type: "team.roleCatalog" });
+check("team.roleCatalog returns 14 roles + W3Schools/Tpoint Tech/roadmap.sh platforms", roleCatalogRes.roles?.length === 14 && roleCatalogRes.sharedPlatforms?.some((p) => p.url.includes("w3schools.com")) && roleCatalogRes.sharedPlatforms?.some((p) => p.url.includes("tpointtech.com")));
+const roleKnowledgeRes = await req({
+  type: "team.fetchRoleKnowledge",
+  skillId: "skill_se_role_frontend",
+  url: "https://github.com/nilbuild/developer-roadmap/tree/main/roadmaps/frontend/content",
+  teamId: "team_software_eng",
+});
+check("team.fetchRoleKnowledge fetches & attaches live Markdown to role skill", Boolean(roleKnowledgeRes.attachment?.path) && roleKnowledgeRes.skill?.files?.length >= 2);
 check("teams view pinned in left rail by default", snapTeams.settings.pinnedNavItems.includes("teams"));
 check("AI principle skills & MCP presets seeded", snapTeams.skills.some((s) => s.id === "skill_ai_context") && snapTeams.mcpServers.some((m) => m.id === "mcp_github") && snapTeams.mcpServers.some((m) => m.id === "mcp_gitlab"));
 

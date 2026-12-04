@@ -17,7 +17,7 @@ import type {
   Snapshot,
   Workflow,
 } from "@opencrew/contracts";
-import { DEFAULT_SETTINGS, PROVIDERS } from "@opencrew/contracts";
+import { DEFAULT_SETTINGS, PROVIDERS, TEAM_CATEGORIES } from "@opencrew/contracts";
 import {
   AccountPool,
   AgentRuntime,
@@ -30,6 +30,8 @@ import {
   buildUsageReport,
   CLI_INSTALL_SPECS,
   closeAllOpenCodeAcpConnections,
+  ENGINEERING_GITHUB_SKILL_SOURCES,
+  ENGINEERING_ROLE_DEFINITIONS,
   filterOnlineCatalog,
   findInstalledCli,
   generateSkillFromGoal,
@@ -43,6 +45,7 @@ import {
   ReaIntegration,
   installCli,
   serializeSkillExport,
+  SHARED_LEARNING_PLATFORMS,
   type SkillExportFormat,
   Store,
   syncComposioRemoteAccounts,
@@ -950,6 +953,19 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
     }
     case "online.catalog":
       return { resources: filterOnlineCatalog(request.query, request.category) };
+    case "team.fetchRoleKnowledge":
+      return teams.fetchRoleKnowledge({
+        skillId: request.skillId,
+        url: request.url,
+        teamId: request.teamId,
+      });
+    case "team.roleCatalog":
+      return {
+        categories: TEAM_CATEGORIES,
+        roles: ENGINEERING_ROLE_DEFINITIONS,
+        sharedPlatforms: SHARED_LEARNING_PLATFORMS,
+        githubRepos: ENGINEERING_GITHUB_SKILL_SOURCES,
+      };
     default:
       return { ok: false, error: "Unknown request" };
   }

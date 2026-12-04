@@ -5,6 +5,8 @@ import {
   ArrowRight,
   Bookmark,
   Check,
+  ChevronDown,
+  ChevronRight,
   CircleDot,
   Hash,
   PanelLeft,
@@ -16,7 +18,7 @@ import {
   Star,
   X,
 } from "lucide-react";
-import type { Conversation } from "@opencrew/contracts";
+import { TEAM_CATEGORIES, type Conversation } from "@opencrew/contracts";
 import { Avatar, Button, Input, Modal, StatusDot } from "./components/ui";
 import { Section3DIcon, SubSectionIcon, type SectionIconId } from "./components/Bevel3DIcons";
 import { MotionPopover, MotionViewShell, triggerAnimePop } from "./components/MotionStudio";
@@ -91,6 +93,8 @@ function Shell() {
   const [addServerOpen, setAddServerOpen] = useState(false);
   const [chatSearchTrigger, setChatSearchTrigger] = useState(0);
   const [promoDismissed, setPromoDismissed] = useState(() => localStorage.getItem("opencrew.promoDismissed") === "1");
+  const [teamsSectionOpen, setTeamsSectionOpen] = useState(true);
+  const [collapsedSidebarCats, setCollapsedSidebarCats] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!store.activeConversationId && store.conversations.length > 0) {
@@ -578,6 +582,99 @@ function Shell() {
             </div>
 
             <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-1">
+              {/* Teams main section -> Team Categories -> Individual Teams */}
+              {chatTab === "all" && store.teams.length > 0 && (
+                <div className="pb-2 mb-1 border-b border-[var(--line-subtle)]/70">
+                  <div className="flex items-center justify-between px-1.5 py-1">
+                    <button
+                      type="button"
+                      onClick={() => setTeamsSectionOpen((v) => !v)}
+                      className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-300 hover:text-ink-100"
+                    >
+                      {teamsSectionOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                      <span>Teams</span>
+                      <span className="text-[10px] font-normal text-ink-500">({store.teams.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => store.setView({ kind: "teams" })}
+                      className="text-[10px] text-[var(--color-accent-soft)] hover:underline font-medium"
+                    >
+                      Studio →
+                    </button>
+                  </div>
+                  {teamsSectionOpen && (
+                    <div className="mt-1 space-y-1.5 pl-1">
+                      {TEAM_CATEGORIES.map((cat) => {
+                        const catTeams = store.teams.filter((t) => {
+                          const catMatch =
+                            t.category === cat.label ||
+                            (cat.id === "software-engineering" && t.domain === "software-engineering") ||
+                            (cat.id === "data-analysis" && t.domain === "data-analysis") ||
+                            (cat.id === "accounting" && t.domain === "accounting") ||
+                            (cat.id === "graphic-design" && t.domain === "graphic-design") ||
+                            (cat.id === "custom" && t.domain === "custom" && !TEAM_CATEGORIES.slice(0, 4).some((c) => c.label === t.category));
+                          if (!catMatch) return false;
+                          if (!query) return true;
+                          return (
+                            t.name.toLowerCase().includes(query.toLowerCase()) ||
+                            cat.label.toLowerCase().includes(query.toLowerCase())
+                          );
+                        });
+                        if (catTeams.length === 0) return null;
+                        const catCollapsed = Boolean(collapsedSidebarCats[cat.id]);
+                        return (
+                          <div key={cat.id} className="space-y-0.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCollapsedSidebarCats((prev) => ({ ...prev, [cat.id]: !prev[cat.id] }))
+                              }
+                              className="w-full flex items-center justify-between px-1.5 py-0.5 rounded-lg text-[10.5px] font-medium text-ink-400 hover:text-ink-200 hover:bg-[var(--chip-hover)]"
+                            >
+                              <span className="flex items-center gap-1 truncate">
+                                {catCollapsed ? <ChevronRight size={10} /> : <ChevronDown size={10} />}
+                                <span className="truncate">{cat.label}</span>
+                              </span>
+                              <span className="text-[9.5px] text-ink-500">{catTeams.length}</span>
+                            </button>
+                            {!catCollapsed && (
+                              <div className="pl-2.5 space-y-0.5">
+                                {catTeams.map((team) => {
+                                  const isSelected =
+                                    store.view.kind === "teams" && store.view.teamId === team.id;
+                                  return (
+                                    <button
+                                      key={team.id}
+                                      type="button"
+                                      onClick={() => store.setView({ kind: "teams", teamId: team.id })}
+                                      className={cx(
+                                        "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl text-xs transition-all text-left",
+                                        isSelected
+                                          ? "bevel-card text-ink-100 font-medium"
+                                          : "text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-hover)]",
+                                      )}
+                                    >
+                                      <span className="flex items-center gap-1.5 min-w-0">
+                                        <span className="text-xs shrink-0">{team.icon}</span>
+                                        <span className="truncate">{team.name}</span>
+                                      </span>
+                                      <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-[var(--chip-bg)] text-ink-400 shrink-0">
+                                        {team.members.length}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {showUnreadGroup && (
                 <>
                   <div className="px-2 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-400">
