@@ -24,6 +24,7 @@ import { DEFAULT_SETTINGS } from "@opencrew/contracts";
 import { EventBus } from "./events";
 import { dataPaths } from "./paths";
 import { readJsonFile, writeJsonAtomic, debounced, now, id, agentAvatar, isLegacyEmojiAvatar } from "./util";
+import { ACCOUNTING_ROLE_SKILLS } from "./accounting-roles";
 import { BUILTIN_SKILLS, defaultSpecializedTasksForRole } from "./catalog";
 import { DATA_ROLE_SKILLS } from "./data-roles";
 import { ENGINEERING_ROLE_SKILLS } from "./engineering-roles";
@@ -237,7 +238,14 @@ export class Store {
       this.#db.meta.catalogRevision = 8;
       this.#touch();
     }
-    for (const builtin of [...BUILTIN_SKILLS, ...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS, ...DATA_ROLE_SKILLS]) {
+    if (rev < 9) {
+      // Trigger idempotent prebuilt team merge so Accounting & Finance Team gains all 13 Finance Roles & knowledge sites
+      this.#db.meta.teamsProvisioned = false;
+      rev = 9;
+      this.#db.meta.catalogRevision = 9;
+      this.#touch();
+    }
+    for (const builtin of [...BUILTIN_SKILLS, ...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS, ...DATA_ROLE_SKILLS, ...ACCOUNTING_ROLE_SKILLS]) {
       const existing = this.#db.skills.find((s) => s.id === builtin.id);
       if (!existing) {
         this.#db.skills.push(structuredClone(builtin));

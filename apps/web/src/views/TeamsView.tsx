@@ -133,6 +133,9 @@ interface RoleCatalogPayload {
   githubRepos: SkillKnowledgeSite[];
   dataRoles?: RoleCatalogEntry[];
   excelPlatforms?: SkillKnowledgeSite[];
+  accountingRoles?: RoleCatalogEntry[];
+  accountingGithubRepos?: SkillKnowledgeSite[];
+  accountingPlatforms?: SkillKnowledgeSite[];
 }
 
 export function TeamsView() {
@@ -1718,7 +1721,11 @@ export function TeamsView() {
                       <div className="grid grid-cols-1 gap-1.5 max-h-[540px] overflow-y-auto pr-1">
                         {roleSkills.map((sk) => {
                           const isActive = activeRoleSkill?.id === sk.id;
-                          const allRoleDefs = [...(roleCatalog?.roles ?? []), ...(roleCatalog?.dataRoles ?? [])];
+                          const allRoleDefs = [
+                            ...(roleCatalog?.roles ?? []),
+                            ...(roleCatalog?.dataRoles ?? []),
+                            ...(roleCatalog?.accountingRoles ?? []),
+                          ];
                           const def = allRoleDefs.find((r) => r.skillId === sk.id);
                           const ownerAgent = def ? store.agents.find((a) => a.id === def.agentId) : undefined;
                           return (
@@ -1898,18 +1905,25 @@ export function TeamsView() {
                   </div>
                 </div>
 
-                {/* Shared Domain Knowledge Platforms (Data/Excel vs Engineering) */}
+                {/* Shared Domain Knowledge Platforms (Data/Excel vs Accounting/Finance vs Engineering) */}
                 {roleCatalog && (
                   <Card className="p-4 space-y-3">
                     <div className="text-sm font-semibold text-ink-100">
                       {selectedTeam?.domain === "data-analysis"
                         ? "Universal Excel & Automation Reference Sites (Shared Across Data Agents)"
-                        : "Shared Engineering Knowledge Platforms & GitHub Skill Sources"}
+                        : selectedTeam?.domain === "accounting"
+                          ? "Accounting & Finance Knowledge Platforms & GitHub Skill Libraries"
+                          : "Shared Engineering Knowledge Platforms & GitHub Skill Sources"}
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
                       {(selectedTeam?.domain === "data-analysis"
                         ? (roleCatalog.excelPlatforms ?? [])
-                        : [...roleCatalog.githubRepos, ...roleCatalog.sharedPlatforms]
+                        : selectedTeam?.domain === "accounting"
+                          ? [
+                              ...(roleCatalog.accountingGithubRepos ?? []),
+                              ...(roleCatalog.accountingPlatforms ?? []),
+                            ]
+                          : [...roleCatalog.githubRepos, ...roleCatalog.sharedPlatforms]
                       ).map((src) => {
                         const targetUrl = src.rawMarkdownUrl || src.llmsTxtUrl || src.url;
                         const busy = fetchingSiteUrl === targetUrl || fetchingSiteUrl === src.url;

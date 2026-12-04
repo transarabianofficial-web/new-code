@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Agent, AgentTask, Message, RunResult } from "@opencrew/contracts";
 import {
+  ACCOUNTING_APPROVED_KNOWLEDGE_HOSTS,
+  ACCOUNTING_ROLE_DEFINITIONS,
   AgentRuntime,
   ALL_APPROVED_KNOWLEDGE_HOSTS,
   DATA_APPROVED_KNOWLEDGE_HOSTS,
@@ -73,10 +75,12 @@ test("TeamOrchestrator provisions 4 prebuilt domain teams, 14 software engineeri
     assert.equal(seTeam.members.length, 14);
     const daTeam = store.team("team_data_analysis")!;
     assert.equal(daTeam.members.length, 8);
-    assert.equal(store.agents.length, 30);
+    const accTeam = store.team("team_accounting")!;
+    assert.equal(accTeam.members.length, 13);
+    assert.equal(store.agents.length, 39);
 
-    // Every single one of the 14 engineering role definitions has its own agent, SKILL.md on disk, and role workspace copy
-    for (const def of [...ENGINEERING_ROLE_DEFINITIONS, ...DATA_ROLE_DEFINITIONS]) {
+    // Every single one of the 14 engineering, 8 data, and 13 accounting role definitions has its own agent, SKILL.md on disk, and role workspace copy
+    for (const def of [...ENGINEERING_ROLE_DEFINITIONS, ...DATA_ROLE_DEFINITIONS, ...ACCOUNTING_ROLE_DEFINITIONS]) {
       const ag = store.agent(def.agentId);
       assert.ok(ag, `Agent ${def.agentId} exists`);
       const sk = store.skill(def.skillId);
@@ -86,6 +90,26 @@ test("TeamOrchestrator provisions 4 prebuilt domain teams, 14 software engineeri
       assert.ok(sk!.files?.some((f) => f.name === "SKILL.md" && existsSync(f.path)), `${def.roleSlug} SKILL.md exists on disk`);
       const roleCopy = join(runtime.workspaceFor(ag!), "skill-files", def.roleSlug, "SKILL.md");
       assert.ok(existsSync(roleCopy), `${def.roleSlug} workspace copy exists at skill-files/${def.roleSlug}/SKILL.md`);
+    }
+
+    for (const accHost of [
+      "corporatefinanceinstitute.com",
+      "wallstreetprep.com",
+      "finops.org",
+      "asc.fasb.org",
+      "ifrs.org",
+      "sec.gov",
+      "irs.gov",
+      "oecd.org",
+      "home.treasury.gov",
+      "pcaobus.org",
+      "coso.org",
+      "niri.org",
+      "iofm.com",
+      "accountingcoach.com",
+      "stripe.com",
+    ]) {
+      assert.ok(ACCOUNTING_APPROVED_KNOWLEDGE_HOSTS.has(accHost), `Accounting host ${accHost} in ACCOUNTING_APPROVED_KNOWLEDGE_HOSTS`);
     }
 
     for (const dataHost of [
@@ -470,9 +494,9 @@ test("Team agents are strictly scoped (teamOnly), open 1-on-1 member chats clean
     const teams = new TeamOrchestrator(store, spyRuntime);
     await teams.ensurePrebuiltTeams();
 
-    // 1. Strict separation: ALL 30 prebuilt team agents are teamOnly: true & never get leaked standalone DMs
+    // 1. Strict separation: ALL 39 prebuilt team agents are teamOnly: true & never get leaked standalone DMs
     const prebuiltTeamAgents = store.agents.filter((a) => /^agent_(se|da|acc|gd)_/.test(a.id));
-    assert.equal(prebuiltTeamAgents.length, 30);
+    assert.equal(prebuiltTeamAgents.length, 39);
     assert.ok(prebuiltTeamAgents.every((a) => a.teamOnly === true));
     assert.equal(
       store.conversations.filter((c) => c.kind === "dm" && prebuiltTeamAgents.some((a) => a.id === c.agentIds[0])).length,

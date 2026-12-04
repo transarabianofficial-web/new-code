@@ -17,6 +17,7 @@ import type {
   TeamRunEntry,
 } from "@opencrew/contracts";
 import { defaultSpecializedTasksForRole } from "@opencrew/contracts";
+import { ACCOUNTING_ROLE_SKILLS } from "./accounting-roles";
 import { DATA_ROLE_SKILLS } from "./data-roles";
 import { ENGINEERING_ROLE_SKILLS } from "./engineering-roles";
 import { importSkillsFromUrl } from "./online-skills";
@@ -143,7 +144,7 @@ export class TeamOrchestrator {
   async ensureBuiltinSkillFiles(): Promise<void> {
     const dir = join(dataPaths().root, "skill-files");
     await mkdir(dir, { recursive: true });
-    for (const template of [...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS, ...DATA_ROLE_SKILLS]) {
+    for (const template of [...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS, ...DATA_ROLE_SKILLS, ...ACCOUNTING_ROLE_SKILLS]) {
       const existing = this.store.skill(template.id);
       if (!existing) continue;
       const primaryExists =
