@@ -641,19 +641,30 @@ function Shell() {
                         const catCollapsed = Boolean(collapsedSidebarCats[cat.id]);
                         return (
                           <div key={cat.id} className="space-y-0.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCollapsedSidebarCats((prev) => ({ ...prev, [cat.id]: !prev[cat.id] }))
-                              }
-                              className="w-full flex items-center justify-between px-1.5 py-0.5 rounded-lg text-[10.5px] font-medium text-ink-400 hover:text-ink-200 hover:bg-[var(--chip-hover)]"
-                            >
-                              <span className="flex items-center gap-1 truncate">
+                            <div className="w-full flex items-center justify-between px-1 py-0.5 rounded-lg hover:bg-[var(--chip-hover)]">
+                              <button
+                                type="button"
+                                aria-label={`Toggle ${cat.label}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setCollapsedSidebarCats((prev) => ({ ...prev, [cat.id]: !prev[cat.id] }));
+                                }}
+                                className="p-0.5 rounded text-ink-400 hover:text-ink-100 shrink-0"
+                              >
                                 {catCollapsed ? <ChevronRight size={10} /> : <ChevronDown size={10} />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCollapsedSidebarCats((prev) => ({ ...prev, [cat.id]: false }));
+                                  if (catTeams[0]) store.setView({ kind: "teams", teamId: catTeams[0].id });
+                                }}
+                                className="flex-1 flex items-center justify-between px-1 text-[10.5px] font-medium text-ink-400 hover:text-ink-100 min-w-0 text-left"
+                              >
                                 <span className="truncate">{cat.label}</span>
-                              </span>
-                              <span className="text-[9.5px] text-ink-500">{catTeams.length}</span>
-                            </button>
+                                <span className="text-[9.5px] text-ink-500 ml-1 shrink-0">{catTeams.length}</span>
+                              </button>
+                            </div>
                             {!catCollapsed && (
                               <div className="pl-2.5 space-y-0.5">
                                 {catTeams.map((team) => {

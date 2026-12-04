@@ -135,6 +135,9 @@ interface RoleCatalogPayload {
 export function TeamsView() {
   const store = useStore();
   const [selectedTeamId, setSelectedTeamId] = useState<string>("");
+  const [enteredTeamId, setEnteredTeamId] = useState<string | null>(() =>
+    store.view.kind === "teams" && store.view.teamId ? store.view.teamId : null,
+  );
   const [tab, setTab] = useState<"loop" | "members" | "roles" | "principles" | "online">("loop");
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [memberRoleFilter, setMemberRoleFilter] = useState<"all" | TeamMemberRole>("all");
@@ -201,13 +204,21 @@ export function TeamsView() {
   const [installingId, setInstallingId] = useState<string | null>(null);
 
   const selectedTeam = useMemo(
-    () => store.teams.find((t) => t.id === selectedTeamId) ?? store.teams[0] ?? null,
-    [store.teams, selectedTeamId],
+    () =>
+      store.teams.find((t) => t.id === (enteredTeamId || selectedTeamId)) ??
+      store.teams[0] ??
+      null,
+    [store.teams, enteredTeamId, selectedTeamId],
   );
 
   useEffect(() => {
-    if (store.view.kind === "teams" && store.view.teamId) {
-      setSelectedTeamId(store.view.teamId);
+    if (store.view.kind === "teams") {
+      if (store.view.teamId) {
+        setSelectedTeamId(store.view.teamId);
+        setEnteredTeamId(store.view.teamId);
+      } else {
+        setEnteredTeamId(null);
+      }
     }
   }, [store.view]);
 
@@ -217,12 +228,36 @@ export function TeamsView() {
     }
   }, [selectedTeam, store.teams]);
 
-  useEffect(() => {
-    // Switching teams resets focus back to Whole Team view cleanly
+  const enterTeam = (
+    teamId: string,
+    nextTab: "loop" | "members" | "roles" | "principles" | "online" = "loop",
+    memberId: string | null = null,
+  ) => {
+    setSelectedTeamId(teamId);
+    setEnteredTeamId(teamId);
+    setTab(nextTab);
+    setFocusedMemberId(memberId);
+    if (memberId) {
+      void handleOpenMember(memberId, teamId);
+    }
+    store.setView({ kind: "teams", teamId });
+  };
+
+  const exitTeam = () => {
+    setEnteredTeamId(null);
     setFocusedMemberId(null);
     setMemberChatConvId(null);
+    store.setView({ kind: "teams" });
+  };
+
+  useEffect(() => {
+    // Only reset member focus when switching to a team that doesn't contain that member
+    if (focusedMemberId && !selectedTeam?.members.some((m) => m.agentId === focusedMemberId)) {
+      setFocusedMemberId(null);
+      setMemberChatConvId(null);
+    }
     setMemberChatInput("");
-  }, [selectedTeam?.id]);
+  }, [selectedTeam?.id, selectedTeam?.members, focusedMemberId]);
 
   useEffect(() => {
     if (!selectedTeam) return;
@@ -299,14 +334,15 @@ export function TeamsView() {
     return store.messages.filter((m) => m.conversationId === memberChatConvId).slice(-80);
   }, [store.messages, memberChatConvId]);
 
-  const handleOpenMember = async (agentId: string) => {
-    if (!selectedTeam) return;
+  const handleOpenMember = async (agentId: string, explicitTeamId?: string) => {
+    const targetTeamId = explicitTeamId ?? selectedTeam?.id;
+    if (!targetTeamId) return;
     setFocusedMemberId(agentId);
     setOpeningMemberChat(true);
     try {
       const res = await store.request<{ conversation: { id: string } }>({
         type: "team.openMemberChat",
-        teamId: selectedTeam.id,
+        teamId: targetTeamId,
         agentId,
       });
       setMemberChatConvId(res.conversation.id);
@@ -467,10 +503,12 @@ export function TeamsView() {
         },
       });
       setSelectedTeamId(created.id);
+      setEnteredTeamId(created.id);
       setNewTeamName("");
       setNewTeamDesc("");
       setNewTeamAgents([]);
       setNewTeamOpen(false);
+      store.setView({ kind: "teams", teamId: created.id });
       store.pushToast("success", `Created team "${created.name}"`);
     } catch (err) {
       store.pushToast("error", err instanceof Error ? err.message : "Failed to create team");
@@ -609,189 +647,378 @@ export function TeamsView() {
 
   return (
     <div className="h-full flex flex-col lg:flex-row min-h-0 overflow-hidden">
-      {/* Left Teams Directory (Teams -> Team Categories -> Teams) */}
-      <aside className="lg:w-[270px] xl:w-[295px] shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--line-subtle)] flex flex-col min-h-0 bg-[var(--panel-surface)]/45">
-        <div className="p-3.5 border-b border-[var(--line-subtle)] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <SubSectionIcon name="teams" size="sm" active />
-            <div className="min-w-0">
-              <div className="text-sm font-semibold text-ink-100 truncate">Teams</div>
-              <div className="text-[11px] text-ink-400">
-                {groupedTeams.length} categories · {store.teams.length} teams
-              </div>
-            </div>
-          </div>
-          <Button size="sm" variant="primary" className="shrink-0 whitespace-nowrap" onClick={() => setNewTeamOpen(true)}>
-            + Team
-          </Button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-3 space-y-3">
-          {groupedTeams.map(({ category, teams }) => {
-            const catCollapsed = Boolean(collapsedCategories[category.id]);
-            return (
-              <div key={category.id} className="space-y-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCollapsedCategories((prev) => ({ ...prev, [category.id]: !prev[category.id] }))
-                  }
-                  className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded-xl text-left hover:bg-[var(--chip-hover)] transition-colors"
+      {!enteredTeamId || !selectedTeam ? (
+        /* LEVEL 1: TEAMS & CATEGORIES HUB — Click any category or team to move inside its sections */
+        <div className="flex-1 min-w-0 overflow-y-auto px-5 lg:px-8 py-6 space-y-6">
+          <SectionHeader
+            icon="teams"
+            title="Agent Teams"
+            subtitle={`${groupedTeams.length} team categories · ${store.teams.length} specialized multi-agent crews`}
+            actions={
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void store.request({ type: "team.seedBuiltins" })}
                 >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    {catCollapsed ? (
-                      <ChevronRight size={13} className="text-ink-400 shrink-0" />
-                    ) : (
-                      <ChevronDown size={13} className="text-ink-400 shrink-0" />
-                    )}
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-300 truncate">
-                      {category.label}
-                    </span>
-                  </div>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--chip-bg)] text-ink-400 shrink-0">
-                    {teams.length}
-                  </span>
-                </button>
-
-                {!catCollapsed && (
-                  <div className="pl-2 space-y-2 border-l border-[var(--line-subtle)]/70 ml-2.5">
-                    {teams.map((team) => {
-                      const active = selectedTeam?.id === team.id;
-                      const latestRun = store.teamRuns
-                        .filter((r) => r.teamId === team.id)
-                        .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
-                      const isRunning = latestRun?.status === "running";
-                      const domainInfo = DOMAIN_META[team.domain] ?? DOMAIN_META.custom;
-                      return (
-                        <button
-                          key={team.id}
-                          type="button"
-                          onClick={() => setSelectedTeamId(team.id)}
-                          className={cx(
-                            "w-full text-left p-2.5 rounded-2xl transition-all border",
-                            active
-                              ? "bevel-card border-[var(--color-accent)]/60 ring-1 ring-[var(--color-accent)]/30"
-                              : "border-transparent hover:bg-[var(--chip-bg)]/60",
-                          )}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <SubSectionIcon name={domainInfo.icon} size="md" active={active} />
-                            <div className="min-w-0">
-                              <div className="text-[13px] font-medium text-ink-100 leading-snug">{team.name}</div>
-                              <div className="text-[11px] text-ink-400 truncate">{category.label}</div>
-                            </div>
-                            </div>
-                            {isRunning && (
-                              <Badge tone="yellow">
-                                <Spinner className="h-2.5 w-2.5" /> R{latestRun.currentRound}
-                              </Badge>
-                            )}
-                          </div>
-
-                          <div className="mt-2 flex items-center justify-between gap-2">
-                            <div className="flex items-center -space-x-1.5">
-                              {team.members.slice(0, 6).map((m) => {
-                                const ag = store.agents.find((a) => a.id === m.agentId);
-                                if (!ag) return null;
-                                return (
-                                  <Avatar
-                                    key={m.agentId}
-                                    value={ag.avatar}
-                                    size={22}
-                                    color={ag.color}
-                                    status={ag.status}
-                                    interactive={false}
-                                  />
-                                );
-                              })}
-                              {team.members.length > 6 && (
-                                <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--chip-bg)] text-ink-300 font-medium">
-                                  +{team.members.length - 6}
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-1.5 text-[11px] text-ink-400">
-                              <span>{team.members.length} agents</span>
-                              {latestRun?.qualityScore !== undefined && (
-                                <Badge tone={latestRun.status === "passed" ? "green" : "neutral"}>
-                                  {latestRun.qualityScore}%
-                                </Badge>
-                              )}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                  Sync All Role Teams &amp; Skills
+                </Button>
+                <Button size="sm" variant="primary" onClick={() => setNewTeamOpen(true)}>
+                  + Create Team
+                </Button>
               </div>
-            );
-          })}
-        </div>
-
-        <div className="p-3 border-t border-[var(--line-subtle)] flex items-center justify-between gap-2">
-          <Button
-            size="sm"
-            variant="ghost"
-            className="w-full justify-center text-xs"
-            onClick={() => void store.request({ type: "team.seedBuiltins" })}
-          >
-            Sync All Role Teams &amp; Skills
-          </Button>
-        </div>
-      </aside>
-
-      {/* Main Studio Pane */}
-      <div className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden">
-        {!selectedTeam ? (
-          <EmptyState
-            icon={<SubSectionIcon name="teams" size="md" active />}
-            title="No agent team selected"
-            body="Create a custom team or restore the prebuilt Engineering, Data Analysis, Accounting, and Graphic Design crews."
-            action={
-              <Button variant="primary" onClick={() => void store.request({ type: "team.seedBuiltins" })}>
-                Provision Prebuilt Teams
-              </Button>
             }
           />
-        ) : (
-          <div className="flex-1 min-h-0 overflow-y-auto px-5 lg:px-7 py-5 space-y-5">
-            {/* Header */}
-            <SectionHeader
-              icon="teams"
-              title={selectedTeam.name}
-              subtitle={selectedTeam.description}
-              actions={
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone={DOMAIN_META[selectedTeam.domain]?.badge ?? "neutral"}>
-                    {selectedTeam.category || DOMAIN_META[selectedTeam.domain]?.label || "Custom Teams"}
-                  </Badge>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() =>
-                      store.setView({ kind: "chat", conversationId: selectedTeam.conversationId })
-                    }
-                  >
-                    Open in Chat
-                  </Button>
-                  {!selectedTeam.builtin && (
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      onClick={() => void store.request({ type: "team.delete", id: selectedTeam.id })}
-                    >
-                      Delete Team
-                    </Button>
-                  )}
-                </div>
+
+          {groupedTeams.length === 0 ? (
+            <EmptyState
+              icon={<SubSectionIcon name="teams" size="md" active />}
+              title="No agent teams yet"
+              body="Create a custom team or provision the prebuilt Engineering, Data Analysis, Accounting, and Graphic Design crews."
+              action={
+                <Button variant="primary" onClick={() => void store.request({ type: "team.seedBuiltins" })}>
+                  Provision Prebuilt Teams
+                </Button>
               }
             />
+          ) : (
+            <div className="space-y-6">
+              {groupedTeams.map(({ category, teams }) => {
+                const catCollapsed = Boolean(collapsedCategories[category.id]);
+                return (
+                  <div key={category.id} className="space-y-3">
+                    <div className="flex items-center justify-between gap-2 border-b border-[var(--line-subtle)] pb-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <button
+                          type="button"
+                          aria-label={`Collapse ${category.label}`}
+                          onClick={() =>
+                            setCollapsedCategories((prev) => ({ ...prev, [category.id]: !prev[category.id] }))
+                          }
+                          className="p-1 rounded-lg hover:bg-[var(--chip-hover)] text-ink-400 hover:text-ink-100"
+                        >
+                          {catCollapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (teams[0]) enterTeam(teams[0].id);
+                          }}
+                          className="text-left group flex items-center gap-2 min-w-0"
+                        >
+                          <span className="text-sm font-semibold uppercase tracking-wider text-ink-200 group-hover:text-ink-100 transition-colors">
+                            {category.label}
+                          </span>
+                          <Badge tone="neutral">{teams.length}</Badge>
+                        </button>
+                      </div>
+                      {teams[0] && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => enterTeam(teams[0]!.id)}
+                        >
+                          Open {category.label} <ChevronRight size={13} />
+                        </Button>
+                      )}
+                    </div>
 
-            {/* Team Scope Strip: Whole Team OR Individual Member (one-by-one) */}
-            <Card className="p-3 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+                    {!catCollapsed && (
+                      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                        {teams.map((team) => {
+                          const latestRun = store.teamRuns
+                            .filter((r) => r.teamId === team.id)
+                            .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+                          const isRunning = latestRun?.status === "running";
+                          const domainInfo = DOMAIN_META[team.domain] ?? DOMAIN_META.custom;
+                          return (
+                            <Card
+                              key={team.id}
+                              className="p-5 space-y-4 hover:border-[var(--color-accent)]/60 transition-all"
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => enterTeam(team.id)}
+                                  className="flex items-start gap-3 min-w-0 text-left flex-1 group"
+                                >
+                                  <SubSectionIcon name={domainInfo.icon} size="md" active />
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <h3 className="text-base font-semibold text-ink-100 group-hover:text-[var(--color-accent-soft)] transition-colors">
+                                        {team.name}
+                                      </h3>
+                                      {isRunning && (
+                                        <Badge tone="yellow">
+                                          <Spinner className="h-2.5 w-2.5" /> R{latestRun.currentRound}
+                                        </Badge>
+                                      )}
+                                      {latestRun?.qualityScore !== undefined && (
+                                        <Badge tone={latestRun.status === "passed" ? "green" : "neutral"}>
+                                          {latestRun.qualityScore}%
+                                        </Badge>
+                                      )}
+                                    </div>
+                                    <p className="text-xs text-ink-400 line-clamp-2 leading-relaxed">
+                                      {team.description}
+                                    </p>
+                                  </div>
+                                </button>
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  className="shrink-0"
+                                  onClick={() => enterTeam(team.id)}
+                                >
+                                  Open Team <ChevronRight size={13} />
+                                </Button>
+                              </div>
+
+                              {/* Clickable Section Shortcuts to move straight into any Team section */}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {[
+                                  { id: "loop" as const, label: "Whole Team · Huddle & Loop", icon: "loop" as const },
+                                  { id: "members" as const, label: `Members (${team.members.length})`, icon: "teammates" as const },
+                                  { id: "roles" as const, label: "Roles & SKILL.md", icon: "skills-mcp" as const },
+                                  { id: "principles" as const, label: "AI Principles", icon: "principles" as const },
+                                  { id: "online" as const, label: "Online Skills & MCP", icon: "online" as const },
+                                ].map((sec) => (
+                                  <button
+                                    key={sec.id}
+                                    type="button"
+                                    onClick={() => enterTeam(team.id, sec.id)}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-[var(--chip-bg)] border border-[var(--line-subtle)] text-ink-300 hover:text-ink-100 hover:border-[var(--color-accent)]/50 transition-colors"
+                                  >
+                                    <SubSectionIcon name={sec.icon} size="xs" />
+                                    <span>{sec.label}</span>
+                                  </button>
+                                ))}
+                              </div>
+
+                              {/* Interconnected Team Members preview — click any member to jump straight into 1-on-1 */}
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--line-subtle)]">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {team.members.slice(0, 6).map((m) => {
+                                    const ag = store.agents.find((a) => a.id === m.agentId);
+                                    if (!ag) return null;
+                                    return (
+                                      <button
+                                        key={ag.id}
+                                        type="button"
+                                        onClick={() => enterTeam(team.id, "loop", ag.id)}
+                                        title={`Open ${ag.name} 1-on-1`}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--chip-bg)]/70 hover:bg-[var(--chip-hover)] text-[11px] text-ink-300 hover:text-ink-100 border border-[var(--line-subtle)]/70 transition-colors"
+                                      >
+                                        <Avatar value={ag.avatar} size={16} color={ag.color} interactive={false} />
+                                        <span>{ag.name}</span>
+                                      </button>
+                                    );
+                                  })}
+                                  {team.members.length > 6 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => enterTeam(team.id, "members")}
+                                      className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--chip-bg)] text-ink-300 hover:text-ink-100 font-medium"
+                                    >
+                                      +{team.members.length - 6} more
+                                    </button>
+                                  )}
+                                </div>
+                                <span className="text-[11px] text-ink-400 shrink-0">
+                                  {team.members.length} interconnected agents
+                                </span>
+                              </div>
+                            </Card>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        /* LEVEL 2: INSIDE SELECTED TEAM — Team Sections Sidebar + Full-Stage Interactive Workspace */
+        <>
+          <aside className="lg:w-[270px] xl:w-[290px] shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--line-subtle)] flex flex-col min-h-0 bg-[var(--panel-surface)]/45">
+            <div className="p-3.5 border-b border-[var(--line-subtle)] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <Button size="sm" variant="ghost" onClick={exitTeam}>
+                  <ArrowLeft size={13} /> All Teams
+                </Button>
+                <Select
+                  aria-label="Switch team"
+                  value={selectedTeam.id}
+                  onChange={(e) => enterTeam(e.target.value, tab)}
+                  className="h-7 text-[11px] max-w-[140px]"
+                >
+                  {store.teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <SubSectionIcon
+                  name={(DOMAIN_META[selectedTeam.domain] ?? DOMAIN_META.custom).icon}
+                  size="md"
+                  active
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-ink-100 truncate">{selectedTeam.name}</div>
+                  <div className="text-[11px] text-ink-400 truncate">
+                    {selectedTeam.category || DOMAIN_META[selectedTeam.domain]?.label} · {selectedTeam.members.length} agents
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-4">
+              {/* Team Sections Navigation */}
+              <div className="space-y-1">
+                <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-400">
+                  Team Sections
+                </div>
+                {[
+                  { id: "loop" as const, label: "Whole Team · Huddle & Loop", icon: "loop" as const },
+                  { id: "members" as const, label: `Members (${selectedTeam.members.length})`, icon: "teammates" as const },
+                  { id: "roles" as const, label: `Roles & Knowledge (${roleSkills.length})`, icon: "skills-mcp" as const },
+                  { id: "principles" as const, label: "AI Principles & Harness", icon: "principles" as const },
+                  { id: "online" as const, label: "Online Skills & MCP Hub", icon: "online" as const },
+                ].map((sec) => {
+                  const isActiveSection = !focusedMemberId && tab === sec.id;
+                  return (
+                    <button
+                      key={sec.id}
+                      type="button"
+                      onClick={() => {
+                        setFocusedMemberId(null);
+                        setTab(sec.id);
+                      }}
+                      className={cx(
+                        "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium transition-all text-left",
+                        isActiveSection
+                          ? "bevel-card text-ink-100 ring-1 ring-[var(--color-accent)]/40"
+                          : "text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-hover)]",
+                      )}
+                    >
+                      <SubSectionIcon name={sec.icon} size="xs" active={isActiveSection} />
+                      <span className="truncate">{sec.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Interconnected Members (Open One-by-One) */}
+              <div className="space-y-1 border-t border-[var(--line-subtle)] pt-3">
+                <div className="px-2 pb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-ink-400">
+                  <span>Members · 1-by-1</span>
+                  <span>{selectedTeam.members.length}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFocusedMemberId(null);
+                    setTab("loop");
+                  }}
+                  className={cx(
+                    "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all text-left",
+                    !focusedMemberId && tab === "loop"
+                      ? "bg-[var(--color-accent)]/15 text-ink-100 border border-[var(--color-accent)]/40"
+                      : "text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-hover)]",
+                  )}
+                >
+                  <Users size={14} className="text-[var(--color-accent-soft)] shrink-0" />
+                  <span className="truncate">Whole Team ({selectedTeam.members.length})</span>
+                </button>
+                {selectedTeam.members.map((m) => {
+                  const ag = store.agents.find((a) => a.id === m.agentId);
+                  if (!ag) return null;
+                  const isFocused = focusedMemberId === ag.id;
+                  return (
+                    <button
+                      key={ag.id}
+                      type="button"
+                      onClick={() => void handleOpenMember(ag.id)}
+                      className={cx(
+                        "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs transition-all text-left",
+                        isFocused
+                          ? "bevel-card text-ink-100 font-semibold ring-1 ring-[var(--color-accent)]/40"
+                          : "text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-hover)]",
+                      )}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Avatar value={ag.avatar} size={20} color={ag.color} status={ag.status} interactive={false} />
+                        <span className="truncate">{ag.name}</span>
+                      </span>
+                      <span className="text-[9.5px] uppercase text-ink-500 shrink-0">
+                        {m.teamRole === "reviewer" ? "gate" : m.teamRole.slice(0, 4)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-3 border-t border-[var(--line-subtle)] flex items-center justify-between gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-full justify-center text-xs"
+                onClick={() => void store.request({ type: "team.seedBuiltins" })}
+              >
+                Sync All Role Teams &amp; Skills
+              </Button>
+            </div>
+          </aside>
+
+          {/* Right Stage Inside Selected Team */}
+          <div className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden">
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 lg:px-7 py-5 space-y-5">
+              {/* Header */}
+              <SectionHeader
+                icon="teams"
+                title={selectedTeam.name}
+                subtitle={selectedTeam.description}
+                actions={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button size="sm" variant="ghost" onClick={exitTeam}>
+                      <ArrowLeft size={13} /> All Teams
+                    </Button>
+                    <Badge tone={DOMAIN_META[selectedTeam.domain]?.badge ?? "neutral"}>
+                      {selectedTeam.category || DOMAIN_META[selectedTeam.domain]?.label || "Custom Teams"}
+                    </Badge>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        store.setView({ kind: "chat", conversationId: selectedTeam.conversationId })
+                      }
+                    >
+                      Open in Chat
+                    </Button>
+                    {!selectedTeam.builtin && (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() => {
+                          void store.request({ type: "team.delete", id: selectedTeam.id });
+                          exitTeam();
+                        }}
+                      >
+                        Delete Team
+                      </Button>
+                    )}
+                  </div>
+                }
+              />
+
+              {/* Team Scope Strip: Whole Team OR Individual Member (one-by-one) */}
+              <Card className="p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-medium text-ink-200">
                   <Network size={14} className="text-[var(--color-accent-soft)] shrink-0" />
                   <span>
@@ -2159,9 +2386,10 @@ export function TeamsView() {
             )}
               </>
             )}
+            </div>
           </div>
-        )}
-      </div>
+        </>
+      )}
 
       {/* Create Custom Team Modal */}
       <Modal open={newTeamOpen} onClose={() => setNewTeamOpen(false)} title="Create Agent Team">
