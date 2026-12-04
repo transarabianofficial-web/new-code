@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { extname, join, normalize, resolve, sep } from "node:path";
+import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { randomBytes } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
 import type {
@@ -9,6 +9,7 @@ import type {
   ClientRequest,
   Conversation,
   McpServer,
+  Message,
   ProviderAccount,
   RequestEnvelope,
   ResponseEnvelope,
@@ -17,7 +18,7 @@ import type {
   Snapshot,
   Workflow,
 } from "@opencrew/contracts";
-import { DEFAULT_SETTINGS, PROVIDERS } from "@opencrew/contracts";
+import { DEFAULT_SETTINGS, PROVIDERS, TEAM_CATEGORIES } from "@opencrew/contracts";
 import {
   AccountPool,
   AgentRuntime,
@@ -26,19 +27,30 @@ import {
   browserToken,
   browserService,
   buildComposioMcpServer,
+  buildHiggsfieldMcpServer,
   buildUsageReport,
   CLI_INSTALL_SPECS,
   closeAllOpenCodeAcpConnections,
+  ENGINEERING_GITHUB_SKILL_SOURCES,
+  ENGINEERING_ROLE_DEFINITIONS,
+  filterOnlineCatalog,
   findInstalledCli,
   generateSkillFromGoal,
+  importSkillsFromUrl,
   listComposioMcpTools,
   listLibraryFiles,
   manageComposioConnection,
+  normalizeSkillFormat,
+  parseSkillFromUploadedFile,
   provisionOpenCode,
   ReaIntegration,
   installCli,
+  serializeSkillExport,
+  SHARED_LEARNING_PLATFORMS,
+  type SkillExportFormat,
   Store,
   syncComposioRemoteAccounts,
+  TeamOrchestrator,
   WorkflowEngine,
   dataPaths,
   modelsForProvider,
@@ -55,6 +67,7 @@ export interface OpenCrewServer {
   store: Store;
   runtime: AgentRuntime;
   workflows: WorkflowEngine;
+  teams: TeamOrchestrator;
   accounts: AccountPool;
   rea: ReaIntegration;
   browser: BrowserService;
@@ -68,6 +81,7 @@ export async function startServer(options: { port?: number; host?: string; stati
   const runtime = new AgentRuntime(store);
   await runtime.init();
   const workflows = new WorkflowEngine(store, runtime);
+  const teams = new TeamOrchestrator(store, runtime);
   const accounts = new AccountPool(store);
   const rea = new ReaIntegration(store, runtime);
   const browser = browserService();
@@ -111,6 +125,11 @@ export async function startServer(options: { port?: number; host?: string; stati
   }
   browser.setSink({ emit: (event) => store.bus.emit(event) });
   if (store.workflows.length === 0) seedWorkflows(store);
+  if (!store.teamsProvisioned || store.teams.length === 0) {
+    await teams.ensurePrebuiltTeams();
+  } else {
+    await teams.ensureBuiltinSkillFiles();
+  }
 
   let cachedProviders = await providerStatuses().catch(() => []);
   const getProviders = async (refresh = false) => {
@@ -156,7 +175,7 @@ export async function startServer(options: { port?: number; host?: string; stati
           data: undefined,
         };
         try {
-          response.data = await dispatch(envelope.request, { store, runtime, workflows, accounts, rea, browser, startedAt, getProviders });
+          response.data = await dispatch(envelope.request, { store, runtime, workflows, teams, accounts, rea, browser, startedAt, getProviders });
         } catch (error) {
           response.ok = false;
           response.error = error instanceof Error ? error.message : String(error);
@@ -188,6 +207,7 @@ export async function startServer(options: { port?: number; host?: string; stati
     store,
     runtime,
     workflows,
+    teams,
     accounts,
     rea,
     browser,
@@ -210,6 +230,7 @@ interface Deps {
   store: Store;
   runtime: AgentRuntime;
   workflows: WorkflowEngine;
+  teams: TeamOrchestrator;
   accounts: AccountPool;
   rea: ReaIntegration;
   browser: BrowserService;
@@ -218,7 +239,7 @@ interface Deps {
 }
 
 export async function dispatch(request: ClientRequest, deps: Deps): Promise<unknown> {
-  const { store, runtime, workflows, accounts, rea, browser, startedAt, getProviders } = deps;
+  const { store, runtime, workflows, teams, accounts, rea, browser, startedAt, getProviders } = deps;
   switch (request.type) {
     case "hello":
       return { version: VERSION, serverTime: now() };
@@ -236,21 +257,22 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       if (!agent) throw new Error("Agent not found");
       const previousName = agent.name;
       Object.assign(agent, request.patch, { updatedAt: now() });
+      if (typeof agent.name === "string") agent.name = agent.name.trim() || previousName;
       const member = store.member(`member_${agent.id}`);
       if (member && (request.patch.avatar || request.patch.name)) {
         if (request.patch.avatar) member.avatar = agent.avatar;
         if (request.patch.name) member.name = agent.name;
         store.upsertMember(member);
       }
-      if (request.patch.name && request.patch.name !== previousName) {
+      if (request.patch.name && agent.name !== previousName) {
         for (const conv of store.conversations) {
-          if (conv.kind === "dm" && conv.agentIds[0] === agent.id && conv.title === previousName) {
+          if (conv.kind === "dm" && conv.agentIds[0] === agent.id && conv.title.trim() === previousName.trim()) {
             conv.title = agent.name;
             store.upsertConversation(conv);
           }
         }
       }
-      if (request.patch.name || request.patch.instructions || request.patch.skills) {
+      if (request.patch.name || request.patch.instructions || request.patch.skills || request.patch.specializedTasks || request.patch.providerMode) {
         await runtime.ensureWorkspace(agent);
       }
       return store.upsertAgent(agent);
@@ -365,8 +387,35 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
     case "server.remove": {
       return store.removeServer(request.id);
     }
-    case "message.send":
+    case "message.send": {
+      const teamForConv = store.teams.find((t) => t.conversationId === request.conversationId);
+      const trimmed = request.text.trim();
+      const huddleMatch = trimmed.match(/^\/(?:discuss|huddle)\s+([\s\S]+)$/i);
+      if (teamForConv && huddleMatch) {
+        const msg: Message = {
+          id: id("msg"),
+          conversationId: request.conversationId,
+          role: "user",
+          authorId: request.asUserId ?? "me",
+          authorName: store.member(request.asUserId ?? "me")?.name ?? "You",
+          text: request.text,
+          steps: [],
+          attachments: request.attachments ?? [],
+          replyTo: request.replyTo,
+          queued: false,
+          createdAt: now(),
+          reactions: {},
+        };
+        store.upsertMessage(msg);
+        store.resetUnread(request.conversationId);
+        teams.startDiscussion({
+          teamId: teamForConv.id,
+          problem: huddleMatch[1]!.trim(),
+        });
+        return msg;
+      }
       return runtime.sendMessage(request);
+    }
     case "message.edit": {
       const message = store.message(request.messageId);
       if (!message) throw new Error("Message not found");
@@ -489,6 +538,7 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       return runtime.readWorkspaceFile(request.agentId, request.path);
     case "skill.upsert": {
       const existing = request.skill.id ? store.skill(request.skill.id) : undefined;
+      const stamp = now();
       const skill: Skill = {
         id: existing?.id ?? id("skill"),
         name: request.skill.name,
@@ -496,13 +546,124 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
         instructions: request.skill.instructions ?? "",
         targets: request.skill.targets ?? ["agents"],
         builtin: existing?.builtin ?? false,
+        category: request.skill.category ?? existing?.category,
+        tags: request.skill.tags ?? existing?.tags,
+        autoGenerated: request.skill.autoGenerated ?? existing?.autoGenerated,
+        sourceFormat: request.skill.sourceFormat ?? existing?.sourceFormat,
+        files: request.skill.files ?? existing?.files,
+        createdAt: existing?.createdAt ?? stamp,
+        updatedAt: stamp,
       };
-      return store.upsertSkill(skill);
+      const saved = store.upsertSkill(skill);
+      for (const agent of store.agents) {
+        if (agent.skills.includes(saved.id)) {
+          await runtime.ensureWorkspace(agent);
+        }
+      }
+      return saved;
+    }
+    case "skill.importFile": {
+      const rawName = request.name || "imported-skill.md";
+      const safeName = basename(rawName).replace(/[^a-zA-Z0-9._-]/g, "_").slice(-90) || "imported-skill.md";
+      const base64Part = request.dataBase64.includes(",") ? request.dataBase64.split(",")[1]! : request.dataBase64;
+      const buf = Buffer.from(base64Part, "base64");
+      if (buf.length === 0 || buf.length > 25 * 1024 * 1024) {
+        throw new Error("Skill file empty or exceeds 25 MB limit");
+      }
+
+      const fileId = id("sfile");
+      const format = normalizeSkillFormat(safeName, request.mime);
+      const mime = request.mime || contentType(safeName);
+      const skillFilesDir = join(dataPaths().root, "skill-files");
+      await mkdir(skillFilesDir, { recursive: true });
+      const storedName = `${fileId}_${safeName}`;
+      const storedPath = join(skillFilesDir, storedName);
+      await writeFile(storedPath, buf);
+
+      const attachment: import("@opencrew/contracts").SkillFileAttachment = {
+        id: fileId,
+        name: rawName,
+        format,
+        mime,
+        size: buf.length,
+        url: `/api/skills/files/${encodeURIComponent(storedName)}`,
+        path: storedPath,
+        addedAt: now(),
+      };
+
+      if (request.skillId) {
+        const existing = store.skill(request.skillId);
+        if (!existing) throw new Error("Skill not found");
+        const updated: Skill = {
+          ...existing,
+          files: [...(existing.files ?? []), attachment],
+          updatedAt: now(),
+        };
+        const saved = store.upsertSkill(updated);
+        for (const agent of store.agents) {
+          if (agent.skills.includes(saved.id)) {
+            await runtime.ensureWorkspace(agent);
+          }
+        }
+        return saved;
+      }
+
+      const parsed = parseSkillFromUploadedFile({
+        filename: rawName,
+        mime,
+        buf,
+        categoryHint: request.category,
+      });
+      const created: Skill = {
+        ...parsed,
+        files: [attachment],
+      };
+      const saved = store.upsertSkill(created);
+      const targetIds = new Set<string>(
+        request.assignToAll ? store.agents.map((a) => a.id) : (request.agentIds ?? []),
+      );
+      for (const targetId of targetIds) {
+        const agent = store.agent(targetId);
+        if (agent && !agent.skills.includes(saved.id)) {
+          agent.skills = [...agent.skills, saved.id];
+          store.upsertAgent(agent);
+          await runtime.ensureWorkspace(agent);
+        }
+      }
+      return saved;
+    }
+    case "skill.removeFile": {
+      const existing = store.skill(request.skillId);
+      if (!existing) throw new Error("Skill not found");
+      const target = (existing.files ?? []).find((f) => f.id === request.fileId);
+      const updated: Skill = {
+        ...existing,
+        files: (existing.files ?? []).filter((f) => f.id !== request.fileId),
+        updatedAt: now(),
+      };
+      if (target?.path) {
+        await unlink(target.path).catch(() => undefined);
+      }
+      const saved = store.upsertSkill(updated);
+      for (const agent of store.agents) {
+        if (agent.skills.includes(saved.id)) {
+          await runtime.ensureWorkspace(agent);
+        }
+      }
+      return saved;
     }
     case "skill.generate": {
       const skill = store.upsertSkill(generateSkillFromGoal(request.goal, request.targetApps ?? []));
-      if (request.agentId) {
-        const agent = store.agent(request.agentId);
+      const targetIds = new Set<string>(
+        request.assignToAll
+          ? store.agents.map((a) => a.id)
+          : [
+              ...(request.agentId ? [request.agentId] : []),
+              ...(request.agentIds ?? []),
+            ],
+      );
+      for (const targetId of targetIds) {
+        const agent = store.agent(targetId);
         if (agent && !agent.skills.includes(skill.id)) {
           agent.skills = [...agent.skills, skill.id];
           store.upsertAgent(agent);
@@ -511,9 +672,30 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       }
       return skill;
     }
-    case "skill.delete":
+    case "skill.assign": {
+      const skill = store.skill(request.skillId);
+      if (!skill) throw new Error("Skill not found");
+      const targetSet = new Set(request.agentIds);
+      for (const agent of store.agents) {
+        const has = agent.skills.includes(skill.id);
+        const want = targetSet.has(agent.id);
+        if (has !== want) {
+          agent.skills = want ? [...agent.skills, skill.id] : agent.skills.filter((s) => s !== skill.id);
+          agent.updatedAt = now();
+          store.upsertAgent(agent);
+          await runtime.ensureWorkspace(agent);
+        }
+      }
+      return { ok: true, skillId: skill.id, agentIds: [...targetSet] };
+    }
+    case "skill.delete": {
+      const impacted = store.agents.filter((a) => a.skills.includes(request.id));
       store.removeSkill(request.id);
+      for (const agent of impacted) {
+        await runtime.ensureWorkspace(agent);
+      }
       return { ok: true };
+    }
     case "memory.list":
       return { memories: store.agentMemories(request.agentId) };
     case "memory.upsert": {
@@ -732,6 +914,96 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       store.bus.emit({ type: "providers.status", providers });
       return { ok: true, ...res };
     }
+    case "team.create":
+      return teams.createTeam(request.input);
+    case "team.update":
+      return teams.updateTeam(request.id, request.patch);
+    case "team.delete":
+      teams.deleteTeam(request.id);
+      return { ok: true };
+    case "team.addMember":
+      return teams.addMember({
+        teamId: request.teamId,
+        agentId: request.agentId,
+        teamRole: request.teamRole,
+        responsibility: request.responsibility,
+        connectors: request.connectors,
+        focusSkillIds: request.focusSkillIds,
+      });
+    case "team.removeMember":
+      return teams.removeMember(request.teamId, request.agentId);
+    case "team.run":
+      return teams.startRun(request.teamId, request.goal, { maxRounds: request.maxRounds });
+    case "team.cancelRun": {
+      const cancelled = teams.cancelRun(request.runId);
+      if (!cancelled) throw new Error("Team run not found");
+      return cancelled;
+    }
+    case "team.discuss":
+      return teams.startDiscussion({
+        teamId: request.teamId,
+        problem: request.problem,
+        agentIds: request.agentIds,
+        mode: request.mode,
+        triggerAgentId: request.triggerAgentId,
+      });
+    case "team.openMemberChat":
+      return teams.openMemberChat(request.teamId, request.agentId);
+    case "team.seedBuiltins":
+      return { teams: await teams.ensurePrebuiltTeams({ resetExisting: request.resetExisting }) };
+    case "team.installResource":
+      return teams.installResource({
+        teamId: request.teamId,
+        resourceId: request.resourceId,
+        agentIds: request.agentIds,
+      });
+    case "skill.importFromUrl": {
+      const imported = await importSkillsFromUrl({
+        url: request.url,
+        category: request.category,
+      });
+      const savedSkills: Skill[] = [];
+      const team = request.teamId ? store.team(request.teamId) : undefined;
+      const targetAgentIds = new Set<string>(
+        request.agentIds && request.agentIds.length > 0
+          ? request.agentIds
+          : team
+            ? team.members.map((m) => m.agentId)
+            : [],
+      );
+      for (const sk of imported.skills) {
+        const saved = store.upsertSkill(sk);
+        savedSkills.push(saved);
+        for (const aid of targetAgentIds) {
+          const ag = store.agent(aid);
+          if (ag && !ag.skills.includes(saved.id)) {
+            ag.skills = [...ag.skills, saved.id];
+            ag.updatedAt = now();
+            store.upsertAgent(ag);
+          }
+        }
+      }
+      for (const aid of targetAgentIds) {
+        const ag = store.agent(aid);
+        if (ag) await runtime.ensureWorkspace(ag);
+      }
+      return { skills: savedSkills, sourceUrl: imported.sourceUrl };
+    }
+    case "online.catalog":
+      return { resources: filterOnlineCatalog(request.query, request.category) };
+    case "team.fetchRoleKnowledge":
+      return teams.fetchRoleKnowledge({
+        skillId: request.skillId,
+        url: request.url,
+        teamId: request.teamId,
+      });
+    case "team.roleCatalog":
+      return {
+        categories: TEAM_CATEGORIES,
+        roles: ENGINEERING_ROLE_DEFINITIONS,
+        sharedPlatforms: SHARED_LEARNING_PLATFORMS,
+        githubRepos: ENGINEERING_GITHUB_SKILL_SOURCES,
+      };
     default:
       return { ok: false, error: "Unknown request" };
   }
@@ -812,6 +1084,43 @@ async function handleHttp(
     sendJson(res, 200, redactValue(deps.store.snapshotBase()));
     return;
   }
+  if (url.pathname.startsWith("/api/skills/files/")) {
+    const fileName = decodeURIComponent(url.pathname.slice("/api/skills/files/".length));
+    const skillFilesDir = resolve(join(dataPaths().root, "skill-files"));
+    const target = resolve(skillFilesDir, fileName);
+    if (!target.startsWith(skillFilesDir + sep)) {
+      res.writeHead(403).end();
+      return;
+    }
+    try {
+      const data = await readFile(target);
+      res.writeHead(200, { "content-type": contentType(target), "cache-control": "private, max-age=3600" });
+      res.end(data);
+    } catch {
+      sendJson(res, 404, { error: "Skill file not found" });
+    }
+    return;
+  }
+  const skillExportMatch = url.pathname.match(/^\/api\/skills\/([^/]+)\/export$/);
+  if (skillExportMatch && req.method === "GET") {
+    const skillId = decodeURIComponent(skillExportMatch[1]!);
+    const skill = deps.store.skill(skillId);
+    if (!skill) {
+      sendJson(res, 404, { error: "Skill not found" });
+      return;
+    }
+    const fmtRaw = (url.searchParams.get("format") ?? "md").toLowerCase();
+    const format: SkillExportFormat =
+      fmtRaw === "txt" || fmtRaw === "pdf" || fmtRaw === "json" ? fmtRaw : "md";
+    const exported = serializeSkillExport(skill, format);
+    res.writeHead(200, {
+      "content-type": exported.mime,
+      "content-disposition": `attachment; filename="${exported.filename}"`,
+      "cache-control": "no-store",
+    });
+    res.end(exported.content);
+    return;
+  }
   if (url.pathname === "/api/usage") {
     const days = Number(url.searchParams.get("days") ?? 30);
     const agentId = url.searchParams.get("agentId") ?? undefined;
@@ -871,17 +1180,29 @@ async function handleHttp(
     const storedPath = join(uploadsDir, storedName);
     await writeFile(storedPath, buf);
 
-    // Also mirror into agent workspace attachments folder if an agentId was supplied.
+    // Also mirror into agent workspace (or all team member workspaces) if supplied.
     const agentId = typeof body.agentId === "string" ? body.agentId : undefined;
+    const teamId = typeof body.teamId === "string" ? body.teamId : undefined;
     let workspacePath: string | undefined;
+    const targetAgents: Agent[] = [];
     if (agentId) {
       const agent = deps.store.agent(agentId);
-      if (agent) {
-        const wsUploads = join(deps.runtime.workspaceFor(agent), "uploads");
-        await mkdir(wsUploads, { recursive: true });
-        workspacePath = join(wsUploads, safeBase);
-        await writeFile(workspacePath, buf);
+      if (agent) targetAgents.push(agent);
+    } else if (teamId) {
+      const team = deps.store.team(teamId);
+      if (team) {
+        for (const m of team.members) {
+          const ag = deps.store.agent(m.agentId);
+          if (ag) targetAgents.push(ag);
+        }
       }
+    }
+    for (const target of targetAgents) {
+      const wsUploads = join(deps.runtime.workspaceFor(target), "uploads");
+      await mkdir(wsUploads, { recursive: true });
+      const dest = join(wsUploads, safeBase);
+      await writeFile(dest, buf);
+      if (!workspacePath) workspacePath = dest;
     }
     const mime = typeof body.mime === "string" ? body.mime : contentType(safeBase);
     sendJson(res, 200, {
@@ -926,13 +1247,17 @@ async function handleHttp(
     }
     try {
       const data = await readFile(filePath);
-      res.writeHead(200, { "content-type": contentType(filePath) });
+      const isHashedAsset = safePath.startsWith("/assets/") || safePath.startsWith("assets/");
+      res.writeHead(200, {
+        "content-type": contentType(filePath),
+        "cache-control": isHashedAsset ? "public, max-age=31536000, immutable" : "no-cache, must-revalidate",
+      });
       res.end(data);
       return;
     } catch {
       try {
         const data = await readFile(join(deps.staticDir, "index.html"));
-        res.writeHead(200, { "content-type": "text/html" });
+        res.writeHead(200, { "content-type": "text/html", "cache-control": "no-cache, must-revalidate" });
         res.end(data);
         return;
       } catch {
@@ -1089,6 +1414,8 @@ function contentType(path: string): string {
       ".pdf": "application/pdf",
       ".md": "text/markdown",
       ".txt": "text/plain",
+      ".yaml": "text/yaml",
+      ".yml": "text/yaml",
       ".csv": "text/csv",
       ".mp4": "video/mp4",
       ".webm": "video/webm",
@@ -1108,6 +1435,19 @@ function syncComposioMcpServers(store: Store): void {
   const composioMcp = buildComposioMcpServer(store.composioApiKey, enabledSlugs);
   store.upsertMcp(composioMcp);
 
+  const hfToolkit = store.composioToolkits.find((t) => t.slug === "higgsfield");
+  const existingHf = store.mcpServer("mcp_higgsfield");
+  if (hfToolkit?.connected && hfToolkit.enabled) {
+    const built = buildHiggsfieldMcpServer(existingHf?.env?.HIGGSFIELD_API_KEY, true);
+    store.upsertMcp({
+      ...built,
+      headers: Object.keys(existingHf?.headers ?? {}).length > 0 ? existingHf!.headers : built.headers,
+      env: Object.keys(existingHf?.env ?? {}).length > 0 ? existingHf!.env : built.env,
+    });
+  } else if (existingHf) {
+    store.upsertMcp({ ...existingHf, enabled: false });
+  }
+
   const psToolkit = store.composioToolkits.find((t) => t.slug === "adobe-photoshop");
   if (psToolkit?.connected && psToolkit.enabled) {
     store.upsertMcp({
@@ -1126,6 +1466,9 @@ function syncComposioMcpServers(store: Store): void {
 
 function attachComposioToAllAgents(store: Store, slug?: string): void {
   const mcpIds = ["mcp_composio"];
+  if (slug === "higgsfield" || store.composioToolkits.some((t) => t.slug === "higgsfield" && t.connected && t.enabled)) {
+    mcpIds.push("mcp_higgsfield");
+  }
   if (slug === "adobe-photoshop" || store.composioToolkits.some((t) => t.slug === "adobe-photoshop" && t.connected && t.enabled)) {
     mcpIds.push("mcp_photoshop");
   }

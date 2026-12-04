@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile, copyFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import type {
@@ -13,6 +13,7 @@ import type {
   WorkspaceFile,
 } from "@opencrew/contracts";
 import { DEFAULT_SETTINGS, providerDescriptor } from "@opencrew/contracts";
+import { defaultSpecializedTasksForRole } from "./catalog";
 import { EventBus } from "./events";
 import { AccountPool } from "./accounts";
 import { dataPaths } from "./paths";
@@ -63,7 +64,7 @@ export class AgentRuntime {
       await this.ensureWorkspace(agent).catch(() => undefined);
     }
     // A previous process may have died mid-turn. Re-queue its work instead of leaving
-    // agents stuck in "working" forever (OpenBot's "hosted server restarts by itself"
+    // agents stuck in "working" forever (OpenCrew's "hosted server restarts by itself"
     // fix is the same idea).
     for (const task of this.store.tasks) {
       if (task.status === "running" || task.status === "queued") {
@@ -96,10 +97,40 @@ export class AgentRuntime {
   async ensureWorkspace(agent: Agent): Promise<string> {
     const workspace = this.workspaceFor(agent);
     await mkdir(workspace, { recursive: true });
-    const instructionPath = join(workspace, agent.instructionFile);
-    const body = this.buildInstructionFile(agent);
-    if (!existsSync(instructionPath) || (await readFile(instructionPath, "utf8").catch(() => "")) !== body) {
-      await writeFile(instructionPath, body, "utf8");
+    const targetFiles: { file: string; target?: "agents" | "claude" | "gemini" }[] =
+      agent.providerMode === "pinned"
+        ? [{ file: agent.instructionFile }]
+        : [
+            { file: "AGENTS.md", target: "agents" },
+            { file: "CLAUDE.md", target: "claude" },
+            { file: "GEMINI.md", target: "gemini" },
+            ...(agent.instructionFile && !["AGENTS.md", "CLAUDE.md", "GEMINI.md"].includes(agent.instructionFile)
+              ? [{ file: agent.instructionFile }]
+              : []),
+          ];
+    for (const entry of targetFiles) {
+      const instructionPath = join(workspace, entry.file);
+      const body = this.buildInstructionFile(agent, entry.target);
+      if (!existsSync(instructionPath) || (await readFile(instructionPath, "utf8").catch(() => "")) !== body) {
+        await writeFile(instructionPath, body, "utf8");
+      }
+    }
+    // Mirror attached skill files (.md, .txt, .pdf, etc.) into workspace/skill-files/<slug>/ (and /<roleSlug>/ when set)
+    for (const skillId of agent.skills) {
+      const skill = this.store.skill(skillId);
+      if (!skill?.files || skill.files.length === 0) continue;
+      const folderNames = Array.from(
+        new Set([slugify(skill.name) || skill.id, ...(skill.roleSlug ? [skill.roleSlug] : [])]),
+      );
+      for (const folderName of folderNames) {
+        const skillDir = join(workspace, "skill-files", folderName);
+        await mkdir(skillDir, { recursive: true });
+        for (const sf of skill.files) {
+          if (!sf.path || !existsSync(sf.path)) continue;
+          const dest = join(skillDir, sf.name);
+          await copyFile(sf.path, dest).catch(() => undefined);
+        }
+      }
     }
     if (this.store.agent(agent.id) && !this.store.members.some((m) => m.id === `member_${agent.id}`)) {
       this.store.upsertMember({
@@ -118,18 +149,31 @@ export class AgentRuntime {
     return workspace;
   }
 
-  buildInstructionFile(agent: Agent): string {
+  buildInstructionFile(agent: Agent, targetFilter?: "agents" | "claude" | "gemini"): string {
     const skills = agent.skills
       .map((skillId) => this.store.skill(skillId))
-      .filter((skill): skill is NonNullable<typeof skill> => Boolean(skill));
+      .filter((skill): skill is NonNullable<typeof skill> => Boolean(skill))
+      .filter((skill) => !targetFilter || !skill.targets?.length || skill.targets.includes(targetFilter));
+    const specializedTasks =
+      agent.specializedTasks && agent.specializedTasks.length > 0
+        ? agent.specializedTasks
+        : defaultSpecializedTasksForRole(agent.role, agent.skills);
     const lines = [
       `# ${agent.name}`,
       "",
       agent.role ? `Role: ${agent.role}` : "",
+      `Runtime: ${agent.providerMode === "pinned" ? `Pinned to ${agent.provider}` : "Universal multi-provider (works across any model provider)"}`,
       "",
       "## Instructions",
-      agent.instructions.trim() || "You are a helpful AI teammate. Do the work and report what you changed.",
+      (agent.instructions ?? "").trim() || "You are a helpful AI teammate. Do the work and report what you changed.",
       "",
+      ...(specializedTasks.length > 0
+        ? [
+            "## Specialized Tasks",
+            ...specializedTasks.map((task) => `- ${task}`),
+            "",
+          ]
+        : []),
       "## Working agreement",
       "- Work inside this workspace. Keep files organized.",
       "- Show the commands you run and the files you change.",
@@ -140,8 +184,44 @@ export class AgentRuntime {
     ];
     if (skills.length > 0) {
       lines.push("## Skills", "");
+      const siteMap = new Map<
+        string,
+        { title: string; url: string; llmsTxtUrl?: string; rawMarkdownUrl?: string; kind: string; description?: string }
+      >();
       for (const skill of skills) {
-        lines.push(`### ${skill.name}`, "", skill.instructions.trim(), "");
+        lines.push(`### ${skill.name}`, "", skill.instructions.trim());
+        if (skill.files && skill.files.length > 0) {
+          const folderName = skill.roleSlug || slugify(skill.name) || skill.id;
+          lines.push(
+            "",
+            `Reference files in \`./skill-files/${folderName}/\`: ${skill.files.map((f) => `${f.name} (${f.format.toUpperCase()})`).join(", ")}`,
+          );
+        }
+        for (const site of skill.knowledgeSites ?? []) {
+          if (!siteMap.has(site.url)) {
+            siteMap.set(site.url, site);
+          }
+        }
+        lines.push("");
+      }
+      if (siteMap.size > 0) {
+        lines.push(
+          "## Approved Knowledge Base Sites & Live Retrieval",
+          "When you need up-to-date API syntax, standards, tutorials, or role references, fetch these approved sites live via the Virtual Browser (`browser_open` / `browser_read`) or `team.fetchRoleKnowledge`:",
+          "",
+        );
+        for (const site of siteMap.values()) {
+          const extras = [
+            site.llmsTxtUrl ? `llms.txt: ${site.llmsTxtUrl}` : "",
+            site.rawMarkdownUrl ? `raw-md: ${site.rawMarkdownUrl}` : "",
+          ]
+            .filter(Boolean)
+            .join(" | ");
+          lines.push(
+            `- **${site.title}** (${site.kind}): ${site.url}${extras ? ` (${extras})` : ""}${site.description ? ` — ${site.description}` : ""}`,
+          );
+        }
+        lines.push("");
       }
     }
     const memories = this.store.agentMemories(agent.id).slice(0, 12);
@@ -151,6 +231,37 @@ export class AgentRuntime {
         lines.push(`- **${mem.topic}**: ${mem.summary}`);
       }
       lines.push("");
+    }
+    const teams = this.store.teams.filter((t) => t.members.some((m) => m.agentId === agent.id));
+    if (teams.length > 0) {
+      lines.push("## Agent Teams & AI Engineering Principles", "");
+      for (const team of teams) {
+        const self = team.members.find((m) => m.agentId === agent.id)!;
+        const peers = team.members
+          .filter((m) => m.agentId !== agent.id)
+          .map((m) => {
+            const mate = this.store.agent(m.agentId);
+            const wsPath = mate ? this.workspaceFor(mate) : "";
+            return `- **@${mate?.name ?? m.agentId}** (${mate?.role ?? m.teamRole} · ${m.teamRole}): ${m.responsibility}${wsPath ? ` [workspace: ${wsPath}]` : ""}`;
+          });
+        lines.push(
+          `### Team: ${team.name} [${self.teamRole.toUpperCase()}]`,
+          `Responsibility: ${self.responsibility}`,
+          `Loop Mode: ${team.principles.loopMode} (max ${team.principles.maxRounds} rounds, pass gate >= ${team.principles.qualityThreshold}/100)`,
+          `Context Strategy: ${team.principles.contextStrategy}`,
+          ...(self.connectors.length > 0 ? [`Integrated Connectors: ${self.connectors.join(", ")}`] : []),
+          "Harness Guardrails:",
+          ...team.principles.harnessRules.map((rule) => `- ${rule}`),
+          ...(peers.length > 0
+            ? [
+                "Interconnected Peers & Problem-Solving Huddle Protocol:",
+                "When a problem, failing check, cross-domain question, or dependency arises, address relevant peers by `@Name` in the Team Channel or Huddle, share concrete findings from your domain, challenge assumptions respectfully, and converge on a verified consensus fix.",
+                ...peers,
+              ]
+            : []),
+          "",
+        );
+      }
     }
     return lines.filter((line) => line !== undefined).join("\n");
   }
@@ -204,15 +315,23 @@ export class AgentRuntime {
     const agentId = input.id ?? id("agent");
     const provider = input.provider ?? this.store.settings.defaultProvider;
     const model = input.model ?? this.store.settings.defaultModel;
+    const role = input.role ?? "AI teammate";
+    const skills = input.skills ?? ["skill_code_review", "skill_browser", "skill_higgsfield_social"];
+    const specializedTasks =
+      input.specializedTasks && input.specializedTasks.length > 0
+        ? input.specializedTasks
+        : defaultSpecializedTasksForRole(role, skills);
     const agent: Agent = {
       id: agentId,
       name: input.name,
-      role: input.role ?? "AI teammate",
+      role,
       avatar: input.avatar ?? agentAvatar(input.name),
       color: input.color ?? pickColor(input.name),
       provider,
       model,
+      providerMode: input.providerMode ?? "any",
       reasoningEffort: input.reasoningEffort,
+      specializedTasks,
       instructions: input.instructions ?? "",
       workspacePath: input.workspacePath ?? "",
       instructionFile: input.instructionFile ?? instructionFileFor(provider),
@@ -221,9 +340,15 @@ export class AgentRuntime {
       acpArgs: input.acpArgs,
       env: input.env ?? {},
       fallback: input.fallback ?? null,
-      skills: input.skills ?? ["skill_code_review", "skill_browser"],
-      mcpServers: input.mcpServers ?? ["mcp_browser"],
+      skills,
+      mcpServers:
+        input.mcpServers ??
+        [
+          "mcp_browser",
+          ...["mcp_composio", "mcp_higgsfield", "mcp_photoshop"].filter((mcpId) => this.store.mcpServer(mcpId)?.enabled),
+        ],
       autoApprove: input.autoApprove ?? true,
+      teamOnly: input.teamOnly ?? false,
       status: "idle",
       pinned: input.pinned ?? false,
       createdAt: now(),
@@ -239,7 +364,9 @@ export class AgentRuntime {
       kind: "agent",
       online: true,
     });
-    this.ensureDm(agent.id);
+    if (!agent.teamOnly) {
+      this.ensureDm(agent.id);
+    }
     this.store.logActivity({ kind: "agent.created", agentId: agent.id, summary: `${agent.name} joined the crew` });
     return agent;
   }
@@ -310,7 +437,28 @@ export class AgentRuntime {
     this.store.upsertMessage(message);
     this.store.resetUnread(conversation.id);
 
-    for (const agentId of conversation.agentIds) {
+    const team = this.store.teams.find((t) => t.conversationId === conversation.id);
+    let targetAgentIds = conversation.agentIds;
+    if (team) {
+      const textLower = input.text.toLowerCase();
+      if (!/@(all|everyone|team)\b/.test(textLower)) {
+        const mentioned = conversation.agentIds.filter((aid) => {
+          const ag = this.store.agent(aid);
+          if (!ag) return false;
+          return textLower.includes(`@${ag.name.toLowerCase()}`);
+        });
+        if (mentioned.length > 0) {
+          targetAgentIds = mentioned;
+        } else {
+          const lead = team.members.find((m) => m.teamRole === "orchestrator") ?? team.members[0];
+          if (lead && conversation.agentIds.includes(lead.agentId)) {
+            targetAgentIds = [lead.agentId];
+          }
+        }
+      }
+    }
+
+    for (const agentId of targetAgentIds) {
       const agent = this.store.agent(agentId);
       if (!agent) continue;
       const busy = this.#active.has(agentId);
@@ -327,6 +475,81 @@ export class AgentRuntime {
       });
     }
     return message;
+  }
+
+  async enqueueTaskAndWait(input: {
+    agentId: string;
+    conversationId: string;
+    title: string;
+    prompt: string;
+    priority?: number;
+    messageId?: string;
+    timeoutMs?: number;
+  }): Promise<{ task: AgentTask; replyText: string; replyMessage?: Message; error?: string }> {
+    let settled = false;
+    let unsubscribe = () => {};
+    const taskPromise = new Promise<AgentTask>((resolve) => {
+      let targetTaskId = "";
+      const finish = (task: AgentTask) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsubscribe();
+        resolve(task);
+      };
+      const timer = setTimeout(() => {
+        const cur = targetTaskId ? this.store.task(targetTaskId) : undefined;
+        if (cur) {
+          cur.status = "failed";
+          cur.error = "Team step timed out";
+          cur.finishedAt = now();
+          this.store.upsertTask(cur);
+          finish(cur);
+        } else if (!settled) {
+          settled = true;
+          unsubscribe();
+          resolve({
+            id: id("task"),
+            agentId: input.agentId,
+            conversationId: input.conversationId,
+            title: input.title,
+            prompt: input.prompt,
+            status: "failed",
+            priority: input.priority ?? 0,
+            createdAt: now(),
+            finishedAt: now(),
+            error: "Team step timed out",
+            continuations: 0,
+            noProgressTurns: 0,
+          });
+        }
+      }, input.timeoutMs ?? 240_000);
+
+      unsubscribe = this.store.bus.subscribe((event) => {
+        if (event.type !== "task.upsert") return;
+        if (!targetTaskId || event.task.id !== targetTaskId) return;
+        if (event.task.status === "done" || event.task.status === "failed" || event.task.status === "cancelled") {
+          finish(event.task);
+        }
+      });
+
+      void this.enqueueTask(input).then((queued) => {
+        targetTaskId = queued.id;
+        const latest = this.store.task(queued.id);
+        if (latest && (latest.status === "done" || latest.status === "failed" || latest.status === "cancelled")) {
+          finish(latest);
+        }
+      });
+    });
+
+    const finalTask = await taskPromise;
+    const replyMessage = finalTask.resultMessageId ? this.store.message(finalTask.resultMessageId) : undefined;
+    return {
+      task: finalTask,
+      replyText: replyMessage?.text ?? "",
+      replyMessage,
+      error: finalTask.error,
+    };
   }
 
   async enqueueTask(input: {

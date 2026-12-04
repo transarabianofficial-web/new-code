@@ -1,18 +1,17 @@
 # OpenCrew architecture notes
 
-These notes record what was learned from the reference projects and how it maps to OpenCrew.
+These notes describe the core OpenCrew workspace, runtime, and orchestration architecture.
 
-## Reference analysis
+## Core design pillars
 
-### OpenBot (nightly-labs/openbot)
+### OpenCrew Desktop & Workspace Core
 
-- Electron + SolidJS desktop app, Bun workspaces, Effect for services.
-- Product invariants: local SQLite is the source of truth; agents keep workspace, thread and identity across provider switches; secrets are redacted on every log/export/send path; PolyForm Noncommercial license.
-- Provider descriptors carry `authKind`, `workspaceEnforcement`, `steer`, `concurrentTurns`, `reportsUsage`, and instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`).
-- OpenCode free models are a first-class onboarding path (`OPENCODE_RECOMMENDED_FREE_MODELS`, `isFreeOpencodeModel`).
+- Local-first JSON store as the source of truth; agents keep workspace, thread, memory, and identity across provider switches; secrets are redacted on every log, export, and send path.
+- Provider descriptors carry `authKind`, `workspaceEnforcement`, `steer`, `concurrentTurns`, `reportsUsage`, and universal instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`).
+- OpenCode free models are a first-class onboarding path (`OPENCODE_RECOMMENDED_FREE_MODELS`, `isFreeOpencodeModel`) alongside persistent `opencode acp` JSON-RPC connections and SHA-256 verified binary provisioning.
 - Account pool: up to 100 accounts per provider, `fill-first` and `spread` strategies.
 - Long requests: continue while progress, stop after 3 no-progress turns or 30 continuations; "Keep working" button.
-- Joined servers: every feature works on a server, not only locally; capabilities are negotiated.
+- Multi-agent teams: Context Engineering (`CONTEXT.md`), Orchestrator-Workers & Evaluator-Optimizer loops, Trial-and-Error recovery, and independent Quality Gates.
 
 ### OpenComputer (diggerhq/opencomputer)
 

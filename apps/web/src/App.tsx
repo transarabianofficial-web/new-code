@@ -5,6 +5,8 @@ import {
   ArrowRight,
   Bookmark,
   Check,
+  ChevronDown,
+  ChevronRight,
   CircleDot,
   Hash,
   PanelLeft,
@@ -16,9 +18,9 @@ import {
   Star,
   X,
 } from "lucide-react";
-import type { Conversation } from "@opencrew/contracts";
+import { TEAM_CATEGORIES, type Conversation } from "@opencrew/contracts";
 import { Avatar, Button, Input, Modal, StatusDot } from "./components/ui";
-import { Section3DIcon, type SectionIconId } from "./components/Bevel3DIcons";
+import { Section3DIcon, SubSectionIcon, type SectionIconId } from "./components/Bevel3DIcons";
 import { MotionPopover, MotionViewShell, triggerAnimePop } from "./components/MotionStudio";
 import {
   BuyCreditsModal,
@@ -28,7 +30,7 @@ import {
   WhatsNewModal,
 } from "./components/CommandPalette";
 import { cx, timeAgo } from "./lib/format";
-import { StoreProvider, useAgentTasks, useStore } from "./lib/store";
+import { StoreProvider, isTeamOnlyAgent, useAgentTasks, useStandaloneAgents, useStore } from "./lib/store";
 import { AgentsView } from "./views/AgentsView";
 import { BrowserView } from "./views/BrowserView";
 import { ChatView } from "./views/ChatView";
@@ -37,7 +39,9 @@ import { LibraryView } from "./views/LibraryView";
 import { NewAgentModal } from "./views/NewAgentModal";
 import { ReaView } from "./views/ReaView";
 import { SettingsView } from "./views/SettingsView";
+import { SkillsView } from "./views/SkillsView";
 import { TasksView } from "./views/TasksView";
+import { TeamsView } from "./views/TeamsView";
 import { ThreadsView } from "./views/ThreadsView";
 import { UsageView } from "./views/UsageView";
 import { WorkflowsView } from "./views/WorkflowsView";
@@ -51,8 +55,10 @@ interface RailItemDef {
 }
 
 const PINNABLE_ITEMS: RailItemDef[] = [
+  { id: "teams", label: "Teams", icon3d: "teams", isActive: (k) => k === "teams", go: (s) => s.setView({ kind: "teams" }) },
   { id: "workflows", label: "Workflows", icon3d: "workflows", isActive: (k, t) => k === "workflows" && t !== "schedule", go: (s) => s.setView({ kind: "workflows", tab: "canvas" }) },
   { id: "threads", label: "Threads", icon3d: "threads", isActive: (k) => k === "threads", go: (s) => s.setView({ kind: "threads" }) },
+  { id: "skills", label: "Skill Factory", icon3d: "skills", isActive: (k) => k === "skills", go: (s) => s.setView({ kind: "skills" }) },
   { id: "composio", label: "Composio Apps", icon3d: "composio", isActive: (k) => k === "composio", go: (s) => s.setView({ kind: "composio" }) },
   { id: "schedule", label: "Schedule", icon3d: "schedule", isActive: (k, t) => k === "workflows" && t === "schedule", go: (s) => s.setView({ kind: "workflows", tab: "schedule" }) },
   { id: "usage", label: "Usage", icon3d: "usage", isActive: (k) => k === "usage", go: (s) => s.setView({ kind: "usage" }) },
@@ -87,13 +93,22 @@ function Shell() {
   const [addServerOpen, setAddServerOpen] = useState(false);
   const [chatSearchTrigger, setChatSearchTrigger] = useState(0);
   const [promoDismissed, setPromoDismissed] = useState(() => localStorage.getItem("opencrew.promoDismissed") === "1");
+  const [teamsSectionOpen, setTeamsSectionOpen] = useState(true);
+  const [collapsedSidebarCats, setCollapsedSidebarCats] = useState<Record<string, boolean>>({});
+  const standaloneAgents = useStandaloneAgents();
 
   useEffect(() => {
     if (!store.activeConversationId && store.conversations.length > 0) {
-      const firstDm = store.conversations.find((c) => c.kind === "dm") ?? store.conversations[0]!;
+      const teamConvIds = new Set(store.teams.map((t) => t.conversationId));
+      const standaloneDm = store.conversations.find((c) => {
+        if (c.kind !== "dm" || c.teamId || teamConvIds.has(c.id)) return false;
+        const ag = store.agents.find((a) => a.id === c.agentIds[0]);
+        return !isTeamOnlyAgent(ag);
+      });
+      const firstDm = standaloneDm ?? store.conversations.find((c) => c.kind === "dm") ?? store.conversations[0]!;
       store.setActiveConversationId(firstDm.id);
     }
-  }, [store.conversations, store.activeConversationId]);
+  }, [store.conversations, store.activeConversationId, store.teams, store.agents]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("no-blur", !store.settings.blurEffects);
@@ -177,7 +192,16 @@ function Shell() {
   }, [store]);
 
   const sortedConversations = useMemo(() => {
-    const list = [...store.conversations].filter((c) => !c.archived);
+    const teamChannelIds = new Set(store.teams.map((t) => t.conversationId));
+    const list = [...store.conversations].filter((c) => {
+      if (c.archived) return false;
+      if (c.teamId || teamChannelIds.has(c.id)) return false;
+      if (c.kind === "dm" && c.agentIds.length === 1) {
+        const ag = store.agents.find((a) => a.id === c.agentIds[0]);
+        if (isTeamOnlyAgent(ag)) return false;
+      }
+      return true;
+    });
     const tabFiltered =
       chatTab === "unread"
         ? list.filter((c) => c.unread > 0)
@@ -196,12 +220,12 @@ function Shell() {
       return filtered.sort((a, b) => Number(b.unread > 0) - Number(a.unread > 0) || (b.lastMessageAt ?? "").localeCompare(a.lastMessageAt ?? ""));
     }
     return filtered.sort((a, b) => (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt));
-  }, [store.conversations, query, chatTab, store.settings.chatSort]);
+  }, [store.conversations, store.teams, store.agents, query, chatTab, store.settings.chatSort]);
 
   const savedCount = store.conversations.filter((c) => !c.archived && (c.starred || c.saved)).length;
   const pinnedIds = store.settings.pinnedNavItems?.length
-    ? Array.from(new Set([...store.settings.pinnedNavItems, "composio"]))
-    : ["workflows", "threads", "composio", "usage", "library", "browser"];
+    ? store.settings.pinnedNavItems
+    : ["teams", "workflows", "threads", "skills", "usage", "library", "browser"];
   const pinnedRailItems = PINNABLE_ITEMS.filter((item) => pinnedIds.includes(item.id));
   const unreadConvs = sortedConversations.filter((c) => c.unread > 0);
   const readConvs = sortedConversations.filter((c) => c.unread === 0);
@@ -352,7 +376,10 @@ function Shell() {
                 />
 
                 <MotionPopover open={helpMenuOpen} className="absolute left-14 bottom-0 z-50 w-72 rounded-2xl glass-popover p-2.5 space-y-2">
-                  <div className="px-2 py-1 text-[11px] font-semibold text-ink-400">What's new</div>
+                  <div className="px-2 py-1 flex items-center gap-2 text-[11px] font-semibold text-ink-300">
+                    <SubSectionIcon name="changelog" size="xs" />
+                    <span>What's new</span>
+                  </div>
                   <div className="space-y-1">
                     {CHANGELOG_ENTRIES.map((c) => (
                       <button
@@ -373,28 +400,32 @@ function Shell() {
                       setHelpMenuOpen(false);
                       setChangelogOpen(true);
                     }}
-                    className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-xs text-[var(--color-accent-soft)] text-left"
+                    className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-xs text-[var(--color-accent-soft)] text-left flex items-center gap-2"
                   >
-                    Full changelog →
+                    <SubSectionIcon name="sparkles" size="xs" />
+                    <span>Full changelog →</span>
                   </button>
                   <div className="border-t border-[var(--line-subtle)] pt-1.5 space-y-0.5 text-xs">
                     <button
                       onClick={() => { setHelpMenuOpen(false); setShortcutsOpen(true); }}
-                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left text-ink-200"
+                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left text-ink-200 flex items-center gap-2"
                     >
-                      Keyboard shortcuts
+                      <SubSectionIcon name="shortcuts" size="xs" />
+                      <span>Keyboard shortcuts</span>
                     </button>
                     <button
                       onClick={() => { setHelpMenuOpen(false); store.setView({ kind: "settings", scope: "user", tab: "billing" }); }}
-                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left text-ink-200"
+                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left text-ink-200 flex items-center gap-2"
                     >
-                      What are credits?
+                      <SubSectionIcon name="credits" size="xs" />
+                      <span>What are credits?</span>
                     </button>
                     <button
                       onClick={() => { setHelpMenuOpen(false); store.setView({ kind: "settings", scope: "user", tab: "computer-use" }); }}
-                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left text-ink-200"
+                      className="w-full px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-left text-ink-200 flex items-center gap-2"
                     >
-                      Computer Use &amp; Virtual Browser
+                      <SubSectionIcon name="computer-use" size="xs" />
+                      <span>Computer Use &amp; Virtual Browser</span>
                     </button>
                   </div>
                 </MotionPopover>
@@ -423,7 +454,10 @@ function Shell() {
 
                 <MotionPopover open={serverMenuOpen} className="absolute left-14 bottom-0 z-50 w-64 rounded-2xl glass-popover p-2.5 space-y-2">
                   <div className="px-2 py-1.5 flex items-center justify-between text-xs">
-                    <span className="text-ink-400">Your credits</span>
+                    <span className="flex items-center gap-2 text-ink-300">
+                      <SubSectionIcon name="credits" size="xs" />
+                      <span>Your credits</span>
+                    </span>
                     <span className="font-semibold text-ink-100 flex items-center gap-1">
                       <Sparkles size={11} className="text-[var(--color-accent-soft)]" />
                       {store.profile.credits}
@@ -440,7 +474,10 @@ function Shell() {
                   </div>
 
                   <div className="border-t border-[var(--line-subtle)] pt-2">
-                    <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-500">Servers</div>
+                    <div className="px-2 pb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-ink-400">
+                      <SubSectionIcon name="server" size="xs" />
+                      <span>Servers</span>
+                    </div>
                     {store.servers.map((srv) => (
                       <div key={srv.id} className="flex items-center gap-2 px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-xs">
                         <span
@@ -457,7 +494,8 @@ function Shell() {
                       onClick={() => { setServerMenuOpen(false); setAddServerOpen(true); }}
                       className="w-full flex items-center gap-2 px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-xs text-ink-300 text-left mt-0.5"
                     >
-                      <Plus size={13} /> Add a server
+                      <SubSectionIcon name="add-skill" size="xs" />
+                      <span>Add a server</span>
                     </button>
                   </div>
 
@@ -469,7 +507,10 @@ function Shell() {
                       }}
                       className="w-full flex items-center justify-between px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-ink-200"
                     >
-                      <span>Server settings</span>
+                      <span className="flex items-center gap-2">
+                        <SubSectionIcon name="server-general" size="xs" />
+                        <span>Server settings</span>
+                      </span>
                       <span className="text-ink-500">›</span>
                     </button>
                     <button
@@ -479,7 +520,10 @@ function Shell() {
                       }}
                       className="w-full flex items-center justify-between px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-ink-200"
                     >
-                      <span>Manage teammates</span>
+                      <span className="flex items-center gap-2">
+                        <SubSectionIcon name="teammates" size="xs" />
+                        <span>Manage teammates</span>
+                      </span>
                       <span className="text-ink-500">›</span>
                     </button>
                   </div>
@@ -524,34 +568,140 @@ function Shell() {
               </button>
             </div>
 
-            <div className="px-3 pb-2 flex items-center gap-1">
+            <div className="px-2.5 pb-2 flex items-center gap-0.5">
               {(
                 [
-                  { id: "all", label: "All" },
-                  { id: "unread", label: "Unread" },
-                  { id: "saved", label: savedCount > 0 ? `Saved (${savedCount})` : "Saved" },
+                  { id: "all", label: "All", icon: "all" as const },
+                  { id: "unread", label: "Unread", icon: "unread" as const },
+                  { id: "saved", label: savedCount > 0 ? `Saved (${savedCount})` : "Saved", icon: "saved" as const },
                 ] as const
               ).map((t) => (
                 <button
                   key={t.id}
                   onClick={() => setChatTab(t.id)}
                   className={cx(
-                    "px-2.5 h-7 rounded-xl text-[11px] transition-all whitespace-nowrap",
+                    "px-1.5 h-7 rounded-xl text-[10.5px] transition-all whitespace-nowrap inline-flex items-center gap-1",
                     chatTab === t.id ? "bevel-pill text-ink-100 font-semibold" : "text-ink-400 hover:text-ink-200",
                   )}
                 >
-                  {t.label}
+                  <SubSectionIcon name={t.icon} size="xs" active={chatTab === t.id} />
+                  <span>{t.label}</span>
                 </button>
               ))}
               <button
                 onClick={() => store.setView({ kind: "agents" })}
-                className="ml-auto text-[11px] text-ink-300 hover:text-ink-100 px-2 h-7 rounded-xl hover:bg-[var(--chip-hover)] font-medium"
+                className="ml-auto text-[10.5px] text-ink-300 hover:text-ink-100 px-1.5 h-7 rounded-xl hover:bg-[var(--chip-hover)] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0"
               >
-                Crew ({store.agents.length})
+                <SubSectionIcon name="teammates" size="xs" />
+                <span>Crew ({standaloneAgents.length})</span>
               </button>
             </div>
 
             <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-1">
+              {/* Teams main section -> Team Categories -> Individual Teams */}
+              {chatTab === "all" && store.teams.length > 0 && (
+                <div className="pb-2 mb-1 border-b border-[var(--line-subtle)]/70">
+                  <div className="flex items-center justify-between px-1.5 py-1">
+                    <button
+                      type="button"
+                      onClick={() => setTeamsSectionOpen((v) => !v)}
+                      className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-300 hover:text-ink-100"
+                    >
+                      {teamsSectionOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                      <span>Teams</span>
+                      <span className="text-[10px] font-normal text-ink-500">({store.teams.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => store.setView({ kind: "teams" })}
+                      className="text-[10px] text-[var(--color-accent-soft)] hover:underline font-medium"
+                    >
+                      Studio →
+                    </button>
+                  </div>
+                  {teamsSectionOpen && (
+                    <div className="mt-1 space-y-1.5 pl-1">
+                      {TEAM_CATEGORIES.map((cat) => {
+                        const catTeams = store.teams.filter((t) => {
+                          const catMatch =
+                            t.category === cat.label ||
+                            (cat.id === "software-engineering" && t.domain === "software-engineering") ||
+                            (cat.id === "data-analysis" && t.domain === "data-analysis") ||
+                            (cat.id === "accounting" && t.domain === "accounting") ||
+                            (cat.id === "graphic-design" && t.domain === "graphic-design") ||
+                            (cat.id === "custom" && t.domain === "custom" && !TEAM_CATEGORIES.slice(0, 4).some((c) => c.label === t.category));
+                          if (!catMatch) return false;
+                          if (!query) return true;
+                          return (
+                            t.name.toLowerCase().includes(query.toLowerCase()) ||
+                            cat.label.toLowerCase().includes(query.toLowerCase())
+                          );
+                        });
+                        if (catTeams.length === 0) return null;
+                        const catCollapsed = Boolean(collapsedSidebarCats[cat.id]);
+                        return (
+                          <div key={cat.id} className="space-y-0.5">
+                            <div className="w-full flex items-center justify-between px-1 py-0.5 rounded-lg hover:bg-[var(--chip-hover)]">
+                              <button
+                                type="button"
+                                aria-label={`Toggle ${cat.label}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setCollapsedSidebarCats((prev) => ({ ...prev, [cat.id]: !prev[cat.id] }));
+                                }}
+                                className="p-0.5 rounded text-ink-400 hover:text-ink-100 shrink-0"
+                              >
+                                {catCollapsed ? <ChevronRight size={10} /> : <ChevronDown size={10} />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCollapsedSidebarCats((prev) => ({ ...prev, [cat.id]: false }));
+                                  if (catTeams[0]) store.setView({ kind: "teams", teamId: catTeams[0].id });
+                                }}
+                                className="flex-1 flex items-center justify-between px-1 text-[10.5px] font-medium text-ink-400 hover:text-ink-100 min-w-0 text-left"
+                              >
+                                <span className="truncate">{cat.label}</span>
+                                <span className="text-[9.5px] text-ink-500 ml-1 shrink-0">{catTeams.length}</span>
+                              </button>
+                            </div>
+                            {!catCollapsed && (
+                              <div className="pl-2.5 space-y-0.5">
+                                {catTeams.map((team) => {
+                                  const isSelected =
+                                    store.view.kind === "teams" && store.view.teamId === team.id;
+                                  return (
+                                    <button
+                                      key={team.id}
+                                      type="button"
+                                      onClick={() => store.setView({ kind: "teams", teamId: team.id })}
+                                      className={cx(
+                                        "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl text-xs transition-all text-left",
+                                        isSelected
+                                          ? "bevel-card text-ink-100 font-medium"
+                                          : "text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-hover)]",
+                                      )}
+                                    >
+                                      <span className="flex items-center gap-1.5 min-w-0">
+                                        <span className="text-xs shrink-0">{team.icon}</span>
+                                        <span className="truncate">{team.name}</span>
+                                      </span>
+                                      <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-[var(--chip-bg)] text-ink-400 shrink-0">
+                                        {team.members.length}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {showUnreadGroup && (
                 <>
                   <div className="px-2 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-400">
@@ -673,8 +823,10 @@ function Shell() {
             <main className="flex-1 min-h-0 overflow-hidden">
               <MotionViewShell viewKey={viewKey}>
                 {store.view.kind === "chat" && <ChatView searchTrigger={chatSearchTrigger} />}
+                {store.view.kind === "teams" && <TeamsView />}
                 {store.view.kind === "workflows" && <WorkflowsView />}
                 {store.view.kind === "threads" && <ThreadsView />}
+                {store.view.kind === "skills" && <SkillsView />}
                 {store.view.kind === "composio" && <ComposioView />}
                 {store.view.kind === "usage" && <UsageView />}
                 {store.view.kind === "library" && <LibraryView />}
@@ -738,10 +890,11 @@ function ConversationRow({ conversation, active, onClick }: { conversation: Conv
   const store = useStore();
   const agent = store.agents.find((a) => a.id === conversation.agentIds[0]);
   const tasks = useAgentTasks(agent?.id);
-  const running = tasks.some((t) => t.status === "running");
+  const running = tasks.some((t) => t.status === "running" || t.status === "queued") || agent?.status === "working" || agent?.status === "queued";
 
   return (
     <button
+      data-agent-track="1"
       onClick={onClick}
       className={cx(
         "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-2xl text-left transition-all border",
@@ -752,11 +905,11 @@ function ConversationRow({ conversation, active, onClick }: { conversation: Conv
     >
       <div className="relative shrink-0">
         {conversation.kind === "channel" ? (
-          <div className="h-9 w-9 rounded-xl bevel-tile bg-ink-800 flex items-center justify-center text-ink-100">
-            <Hash size={15} />
+          <div className="h-11 w-11 rounded-xl bevel-tile bg-ink-800 flex items-center justify-center text-ink-100">
+            <Hash size={17} />
           </div>
         ) : (
-          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={38} color={agent?.color} />
+          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={48} color={agent?.color} status={running ? "working" : agent?.status} />
         )}
         {running && <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full bg-amber-400 border-2 border-ink-900 pulse-dot" />}
       </div>
@@ -772,7 +925,7 @@ function ConversationRow({ conversation, active, onClick }: { conversation: Conv
         </div>
         <div className="flex items-center gap-1.5 mt-0.5">
           <span className="text-[11px] text-ink-400 truncate">
-            {conversation.lastMessagePreview ?? (agent ? `${agent.provider}/${agent.model}` : "No messages yet")}
+            {conversation.lastMessagePreview ?? (agent ? `${agent.role} · ${agent.skills.length} skills` : "No messages yet")}
           </span>
           {conversation.unread > 0 && (
             <span className="ml-auto h-4 min-w-4 px-1 rounded-full btn-primary-sheen text-white text-[10px] flex items-center justify-center shrink-0">
@@ -787,6 +940,7 @@ function ConversationRow({ conversation, active, onClick }: { conversation: Conv
 
 function DynamicIslandOverlay() {
   const store = useStore();
+  const standaloneAgents = useStandaloneAgents();
   const workingAgent = store.agents.find((a) => a.status === "working" || a.status === "queued");
   if (!workingAgent && !store.settings.dynamicIslandIdle) return null;
   const widthPx = Math.round(220 * ((store.settings.dynamicIslandWidth || 100) / 100));
@@ -795,6 +949,11 @@ function DynamicIslandOverlay() {
     <button
       onClick={() => {
         if (workingAgent) {
+          const team = store.teams.find((t) => t.members.some((m) => m.agentId === workingAgent.id));
+          if (team && isTeamOnlyAgent(workingAgent)) {
+            store.setView({ kind: "teams", teamId: team.id });
+            return;
+          }
           const dm = store.conversations.find((c) => c.agentIds[0] === workingAgent.id);
           if (dm) {
             store.setActiveConversationId(dm.id);
@@ -807,7 +966,7 @@ function DynamicIslandOverlay() {
     >
       <span className={cx("h-2 w-2 rounded-full shrink-0", workingAgent ? "bg-amber-400 pulse-dot" : "bg-emerald-400")} />
       <span className="truncate">
-        {workingAgent ? `${workingAgent.name} · ${workingAgent.statusMessage || "Working"}` : `OpenCrew · ${store.agents.length} ready`}
+        {workingAgent ? `${workingAgent.name} · ${workingAgent.statusMessage || "Working"}` : `OpenCrew · ${standaloneAgents.length} ready`}
       </span>
     </button>
   );
@@ -815,6 +974,7 @@ function DynamicIslandOverlay() {
 
 function AgentDockOverlay() {
   const store = useStore();
+  const standaloneAgents = useStandaloneAgents();
   const scale = (store.settings.agentDockSize || 100) / 100;
   return (
     <div
@@ -824,7 +984,7 @@ function AgentDockOverlay() {
         store.settings.agentDockEdge === "left" ? "left-18" : "right-3",
       )}
     >
-      {store.agents.slice(0, 8).map((agent) => {
+      {standaloneAgents.slice(0, 8).map((agent) => {
         const unread = store.conversations.some((c) => c.agentIds.includes(agent.id) && c.unread > 0);
         return (
           <button
@@ -839,7 +999,7 @@ function AgentDockOverlay() {
             title={`${agent.name} · ${agent.status}`}
             className="relative rounded-xl hover:scale-105 transition-transform"
           >
-            <Avatar value={agent.avatar} size={32} color={agent.color} />
+            <Avatar value={agent.avatar} size={40} color={agent.color} status={agent.status} />
             {agent.status === "working" && <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-amber-400 border border-ink-900 pulse-dot" />}
             {unread && store.settings.agentDockShowUnread && <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[var(--color-accent)] border border-ink-900" />}
           </button>

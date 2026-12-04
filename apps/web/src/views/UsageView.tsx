@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshCw, Loader2 } from "lucide-react";
 import type { UsageReport } from "@opencrew/contracts";
+import { SubSectionIcon } from "../components/Bevel3DIcons";
 import { Avatar, Card, SectionHeader, Select } from "../components/ui";
 import { cx, formatCost, formatTokens } from "../lib/format";
 import { useStore } from "../lib/store";
@@ -253,7 +254,10 @@ export function UsageView() {
 
             {/* Totals KPI Grid */}
             <section className="space-y-2.5">
-              <h2 className="text-xs font-medium text-ink-300">Totals</h2>
+              <h2 className="text-xs font-medium text-ink-300 flex items-center gap-2">
+                <SubSectionIcon name="insights" size="xs" />
+                <span>Totals</span>
+              </h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
                 <KpiCard label="Tokens without cache reads" value={formatTokens(report.totals.tokensWithoutCacheReads)} />
                 <KpiCard label="Processed tokens with cache reads" value={formatTokens(report.totals.processedWithCacheReads)} />
@@ -269,18 +273,29 @@ export function UsageView() {
             {/* Breakdown Table */}
             <section className="space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="text-xs font-medium text-ink-300">Breakdown</h2>
+                <h2 className="text-xs font-medium text-ink-300 flex items-center gap-2">
+                  <SubSectionIcon name="activity" size="xs" />
+                  <span>Breakdown</span>
+                </h2>
                 <div className="inline-flex rounded-lg border border-ink-800 bg-ink-900 p-0.5 text-xs">
-                  {(["model", "agent", "day", "skill"] as const).map((tab) => (
+                  {(
+                    [
+                      { id: "model", icon: "model" as const },
+                      { id: "agent", icon: "agent" as const },
+                      { id: "day", icon: "day" as const },
+                      { id: "skill", icon: "skills-mcp" as const },
+                    ] as const
+                  ).map((tab) => (
                     <button
-                      key={tab}
-                      onClick={() => setBreakdownTab(tab)}
+                      key={tab.id}
+                      onClick={() => setBreakdownTab(tab.id)}
                       className={cx(
-                        "px-3 h-7 rounded-md capitalize transition-colors",
-                        breakdownTab === tab ? "bg-ink-800 text-ink-100 font-medium" : "text-ink-400 hover:text-ink-200",
+                        "px-2.5 h-7 rounded-md capitalize transition-colors inline-flex items-center gap-1.5",
+                        breakdownTab === tab.id ? "bg-ink-800 text-ink-100 font-medium" : "text-ink-400 hover:text-ink-200",
                       )}
                     >
-                      {tab}
+                      <SubSectionIcon name={tab.icon} size="xs" active={breakdownTab === tab.id} />
+                      <span>{tab.id}</span>
                     </button>
                   ))}
                 </div>

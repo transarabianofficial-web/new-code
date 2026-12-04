@@ -1,22 +1,13 @@
 import { useMemo, useState } from "react";
 import {
-  Archive,
-  BarChart3,
-  Bot,
-  CheckSquare,
-  Globe,
   Hash,
-  Keyboard,
   MessageSquare,
   Plus,
   Search,
-  Settings,
-  Sparkles,
-  Workflow,
-  Zap,
 } from "lucide-react";
 import { Badge, Button, Input, Modal } from "./ui";
-import { useStore, type View } from "../lib/store";
+import { Section3DIcon } from "./Bevel3DIcons";
+import { isTeamOnlyAgent, useStore } from "../lib/store";
 import { cx } from "../lib/format";
 
 export const KEYBOARD_SHORTCUTS: { label: string; keys: string[]; action?: string }[] = [
@@ -36,7 +27,7 @@ export const KEYBOARD_SHORTCUTS: { label: string; keys: string[]; action?: strin
 export const CHANGELOG_ENTRIES: { date: string; title: string; items: string[] }[] = [
   {
     date: "Dec 2, 2026",
-    title: "OpenBot-grade Workspace, Usage & Library",
+    title: "OpenCrew Workspace, Usage & Library",
     items: [
       "Added Usage analytics with stacked provider-colored cost & token bars, cache-aware totals, and Model / Agent / Day / Skill breakdown.",
       "Added Library file manager indexing agent workspaces and chat attachments with live image previews and Smart Views.",
@@ -85,20 +76,29 @@ export function CommandPaletteModal({
   const items = useMemo(() => {
     const q = query.trim().toLowerCase();
     const entries: { id: string; group: string; label: string; sub?: string; icon: React.ReactNode; run: () => void }[] = [
-      { id: "nav-workflows", group: "Views", label: "Workflows", sub: "Templates, canvas & schedules", icon: <Workflow size={15} />, run: () => store.setView({ kind: "workflows" }) },
-      { id: "nav-threads", group: "Views", label: "Threads", sub: "Triage & quick dispatch", icon: <CheckSquare size={15} />, run: () => store.setView({ kind: "threads" }) },
-      { id: "nav-usage", group: "Views", label: "Usage", sub: "Cost & token analytics", icon: <BarChart3 size={15} />, run: () => store.setView({ kind: "usage" }) },
-      { id: "nav-library", group: "Views", label: "Library", sub: "Workspace files & attachments", icon: <Archive size={15} />, run: () => store.setView({ kind: "library" }) },
-      { id: "nav-browser", group: "Views", label: "Virtual Browser", sub: "Live Chromium & Computer Use", icon: <Globe size={15} />, run: () => store.setView({ kind: "browser" }) },
-      { id: "nav-agents", group: "Views", label: "Agents", sub: "Manage AI teammates", icon: <Bot size={15} />, run: () => store.setView({ kind: "agents" }) },
-      { id: "nav-tasks", group: "Views", label: "Tasks", sub: "Queue & running turns", icon: <Zap size={15} />, run: () => store.setView({ kind: "tasks" }) },
-      { id: "nav-rea", group: "Views", label: "REA Lab", sub: "Reverse engineering analysis", icon: <Sparkles size={15} />, run: () => store.setView({ kind: "rea" }) },
-      { id: "nav-settings", group: "Views", label: "Your settings", sub: "Appearance, voice, profile, notifications", icon: <Settings size={15} />, run: () => store.setView({ kind: "settings", scope: "user", tab: "general" }) },
-      { id: "nav-server-settings", group: "Views", label: "Local server settings", sub: "Providers, privacy, account pool, skills", icon: <Settings size={15} />, run: () => store.setView({ kind: "settings", scope: "server", tab: "server-general" }) },
+      { id: "nav-teams", group: "Views", label: "Agent Teams", sub: "Multi-agent crews & Create -> Trial -> Validate -> Recheck quality loops", icon: <Section3DIcon name="teams" size="xs" />, run: () => store.setView({ kind: "teams" }) },
+      { id: "nav-workflows", group: "Views", label: "Workflows", sub: "Templates, canvas & schedules", icon: <Section3DIcon name="workflows" size="xs" />, run: () => store.setView({ kind: "workflows" }) },
+      { id: "nav-threads", group: "Views", label: "Threads", sub: "Triage & quick dispatch", icon: <Section3DIcon name="threads" size="xs" />, run: () => store.setView({ kind: "threads" }) },
+      { id: "nav-skills", group: "Views", label: "Skill Factory", sub: "Create, auto-generate & assign skills to any agent", icon: <Section3DIcon name="skills" size="xs" />, run: () => store.setView({ kind: "skills" }) },
+      { id: "nav-composio", group: "Views", label: "Composio Apps", sub: "1,176+ apps, Higgsfield MCP, YouTube, TikTok & Social", icon: <Section3DIcon name="composio" size="xs" />, run: () => store.setView({ kind: "composio" }) },
+      { id: "nav-usage", group: "Views", label: "Usage", sub: "Cost & token analytics", icon: <Section3DIcon name="usage" size="xs" />, run: () => store.setView({ kind: "usage" }) },
+      { id: "nav-library", group: "Views", label: "Library", sub: "Workspace files & attachments", icon: <Section3DIcon name="library" size="xs" />, run: () => store.setView({ kind: "library" }) },
+      { id: "nav-browser", group: "Views", label: "Virtual Browser", sub: "Live Chromium & Computer Use", icon: <Section3DIcon name="browser" size="xs" />, run: () => store.setView({ kind: "browser" }) },
+      { id: "nav-agents", group: "Views", label: "Agents", sub: "Manage AI teammates", icon: <Section3DIcon name="agents" size="xs" />, run: () => store.setView({ kind: "agents" }) },
+      { id: "nav-tasks", group: "Views", label: "Tasks", sub: "Queue & running turns", icon: <Section3DIcon name="tasks" size="xs" />, run: () => store.setView({ kind: "tasks" }) },
+      { id: "nav-rea", group: "Views", label: "REA Lab", sub: "Reverse engineering analysis", icon: <Section3DIcon name="rea" size="xs" />, run: () => store.setView({ kind: "rea" }) },
+      { id: "nav-settings", group: "Views", label: "Your settings", sub: "Appearance, voice, profile, notifications", icon: <Section3DIcon name="settings" size="xs" />, run: () => store.setView({ kind: "settings", scope: "user", tab: "general" }) },
+      { id: "nav-server-settings", group: "Views", label: "Local server settings", sub: "Providers, privacy, account pool, skills", icon: <Section3DIcon name="providers" size="xs" />, run: () => store.setView({ kind: "settings", scope: "server", tab: "server-general" }) },
       { id: "act-new-agent", group: "Actions", label: "New AI teammate", sub: "Create an agent", icon: <Plus size={15} />, run: onNewAgent },
     ];
 
+    const teamChannelIds = new Set(store.teams.map((t) => t.conversationId));
     for (const conv of store.conversations) {
+      if (conv.archived || conv.teamId || teamChannelIds.has(conv.id)) continue;
+      if (conv.kind === "dm" && conv.agentIds.length === 1) {
+        const ag = store.agents.find((a) => a.id === conv.agentIds[0]);
+        if (isTeamOnlyAgent(ag)) continue;
+      }
       entries.push({
         id: `conv-${conv.id}`,
         group: "Chats",
@@ -118,8 +118,19 @@ export function CommandPaletteModal({
         group: "Workflows",
         label: wf.name,
         sub: wf.description,
-        icon: <Workflow size={15} />,
+        icon: <Section3DIcon name="workflows" size="xs" />,
         run: () => store.setView({ kind: "workflows", workflowId: wf.id }),
+      });
+    }
+
+    for (const tm of store.teams) {
+      entries.push({
+        id: `team-${tm.id}`,
+        group: "Teams",
+        label: `${tm.icon} ${tm.name}`,
+        sub: `${tm.members.length} members · ${tm.principles.loopMode}`,
+        icon: <Section3DIcon name="teams" size="xs" />,
+        run: () => store.setView({ kind: "teams", teamId: tm.id }),
       });
     }
 

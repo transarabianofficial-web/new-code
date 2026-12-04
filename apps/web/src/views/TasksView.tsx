@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import { Ban, CheckSquare, RotateCcw } from "lucide-react";
+import { Ban, RotateCcw } from "lucide-react";
 import { Avatar, Badge, Button, Card, EmptyState, SectionHeader, SectionTitle, StatusDot } from "../components/ui";
+import { Section3DIcon, SubSectionIcon } from "../components/Bevel3DIcons";
 import { useStore } from "../lib/store";
 import { clock, cx, timeAgo, usd } from "../lib/format";
 
@@ -29,7 +30,8 @@ export function TasksView() {
             <>
               {(["all", "active", "done"] as const).map((key) => (
                 <Button key={key} size="sm" variant={filter === key ? "primary" : "secondary"} onClick={() => setFilter(key)}>
-                  {key[0]!.toUpperCase() + key.slice(1)}
+                  <SubSectionIcon name={key} size="xs" active={filter === key} />
+                  <span>{key[0]!.toUpperCase() + key.slice(1)}</span>
                 </Button>
               ))}
             </>
@@ -43,7 +45,7 @@ export function TasksView() {
         </div>
 
         {tasks.length === 0 ? (
-          <EmptyState icon={<CheckSquare size={36} />} title="No tasks yet" body="Send a message to an agent and it will appear here." />
+          <EmptyState icon={<Section3DIcon name="tasks" size="lg" active />} title="No tasks yet" body="Send a message to an agent and it will appear here." />
         ) : (
           <Card>
             <div className="divide-y divide-ink-800">
@@ -56,7 +58,7 @@ export function TasksView() {
                       <div className="text-sm text-ink-100 truncate">{task.title}</div>
                       <div className="text-xs text-ink-400 flex items-center gap-2 mt-0.5">
                         <span className="inline-flex items-center gap-1.5">
-                          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={16} color={agent?.color} />
+                          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={22} color={agent?.color} status={task.status === "running" || task.status === "queued" ? "working" : agent?.status} />
                           {agent?.name ?? task.agentId}
                         </span>
                         <span>·</span>

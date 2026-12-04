@@ -42,8 +42,10 @@ import {
   Zap,
 } from "lucide-react";
 import type { Agent, AgentStep, Attachment, Message, ProviderId, Skill, WorkspaceFile } from "@opencrew/contracts";
-import { PROVIDERS, modelsForProvider } from "@opencrew/contracts";
-import { Avatar, Badge, Button, EmptyState, IconButton, Input, Modal, Textarea, StatusDot } from "../components/ui";
+import { PROVIDERS, defaultSpecializedTasksForRole, modelsForProvider } from "@opencrew/contracts";
+import { SubSectionIcon } from "../components/Bevel3DIcons";
+import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
+import { AgentStage3D, Avatar, Badge, Button, EmptyState, IconButton, Input, Modal, Textarea, StatusDot } from "../components/ui";
 import { MotionFade, MotionPopover, VoiceOrbCanvas, triggerAnimePop } from "../components/MotionStudio";
 import { Markdown } from "../lib/markdown";
 import { useStore, useConversationMessages } from "../lib/store";
@@ -91,6 +93,10 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   // Voice conversation modal
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
 
+  // Inline agent rename state in chat header
+  const [renamingAgent, setRenamingAgent] = useState(false);
+  const [renameInput, setRenameInput] = useState(agent?.name ?? "");
+
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -111,6 +117,23 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   useEffect(() => {
     if (agent?.provider) setBrowseProvider(agent.provider);
   }, [agent?.id, agent?.provider]);
+
+  useEffect(() => {
+    setRenamingAgent(false);
+    setRenameInput(agent?.name ?? "");
+  }, [agent?.id, agent?.name]);
+
+  const commitAgentRename = async () => {
+    if (!agent) return;
+    const clean = renameInput.trim();
+    setRenamingAgent(false);
+    if (!clean || clean === agent.name) {
+      setRenameInput(agent.name);
+      return;
+    }
+    await store.request({ type: "agent.update", id: agent.id, patch: { name: clean } });
+    store.pushToast("success", `Renamed agent to "${clean}"`);
+  };
 
   const agentThreads = useMemo(
     () =>
@@ -199,7 +222,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   if (!conversation) {
     return (
       <EmptyState
-        icon={<Avatar value="/avatars/atlas.png" size={72} />}
+        icon={<AgentStage3D value="/avatars/atlas.png" size={140} color="#6c5ce7" />}
         title="Welcome to OpenCrew"
         body="Create your first AI teammate. It runs on OpenCode's free & GLM models by default — no account needed."
         action={<Button variant="primary" onClick={() => store.setView({ kind: "agents" })}>Create an agent</Button>}
@@ -437,14 +460,53 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
       <div className={cx("flex-1 min-w-0 flex flex-col relative", store.settings.chatBackground === "subtle-grid" && "dotted-canvas")}>
         {/* Top Bar */}
         <header
-          className="h-12 shrink-0 border-b bevel-panel px-4 flex items-center gap-2 z-20"
+          className="h-14 shrink-0 border-b bevel-panel px-4 flex items-center gap-2.5 z-20"
           onClick={(e) => e.stopPropagation()}
         >
-          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={30} color={agent?.color ?? "#7c6cff"} />
+          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={40} color={agent?.color ?? "#7c6cff"} status={agent?.status} />
 
-          <span className="text-xs font-semibold uppercase tracking-wide px-2.5 py-1 rounded-xl bevel-pill text-ink-100">
-            {agent?.name ?? conversation.title}
-          </span>
+          {agent && renamingAgent ? (
+            <form
+              className="flex items-center gap-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void commitAgentRename();
+              }}
+            >
+              <Input
+                value={renameInput}
+                onChange={(e) => setRenameInput(e.target.value)}
+                onBlur={() => void commitAgentRename()}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setRenamingAgent(false);
+                    setRenameInput(agent.name);
+                  }
+                }}
+                className="h-7 w-32 text-xs font-semibold uppercase tracking-wide"
+                autoFocus
+              />
+              <button
+                type="submit"
+                title="Save name"
+                className="h-7 w-7 rounded-lg bevel-btn flex items-center justify-center text-emerald-400"
+              >
+                <Check size={12} />
+              </button>
+            </form>
+          ) : (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => agent && setRenamingAgent(true)}
+                title={agent ? "Click to rename agent" : undefined}
+                className="text-xs font-semibold uppercase tracking-wide px-2.5 py-1 rounded-xl bevel-pill text-ink-100 hover:border-[var(--color-accent)] transition-colors inline-flex items-center gap-1.5"
+              >
+                <span>{agent?.name ?? conversation.title}</span>
+                {agent && <Pencil size={10} className="text-ink-400" />}
+              </button>
+            </div>
+          )}
 
           {/* Thread switcher */}
           <div className="relative flex items-center gap-1 min-w-0">
@@ -526,9 +588,19 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                     setBrowseProvider(agent.provider);
                     setModelDropdownOpen((v) => !v);
                   }}
+                  title={
+                    agent.providerMode === "pinned"
+                      ? `Pinned to ${agent.provider} — click to switch`
+                      : "Universal agent — switch across any model provider & model anytime"
+                  }
                   className="h-7 px-2.5 rounded-full bevel-pill flex items-center gap-1.5 text-xs text-ink-100 font-medium transition-all"
                 >
                   <Monitor size={12} className="text-[var(--color-accent-soft)]" />
+                  {agent.providerMode !== "pinned" && (
+                    <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-500/18 text-emerald-300 font-semibold">
+                      Any
+                    </span>
+                  )}
                   <span className="max-w-[135px] truncate">{agent.model}</span>
                   <ChevronDown size={11} className="text-ink-400" />
                 </button>
@@ -541,8 +613,11 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                   {/* Left Attached Side Panel: Model Providers */}
                   <div className="w-44 shrink-0 border-r border-[var(--line-subtle)] bg-ink-950/55 p-2 flex flex-col justify-between">
                     <div className="space-y-0.5">
-                      <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-400">
-                        Providers
+                      <div className="px-2 py-1 flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-400">
+                          Providers
+                        </span>
+                        <span className="text-[9.5px] text-emerald-300 font-medium whitespace-nowrap">Switch any</span>
                       </div>
                       {SWITCHER_PROVIDERS.map((pid) => {
                         const info = PROVIDERS.find((p) => p.id === pid);
@@ -734,33 +809,67 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
           <div className="max-w-3xl mx-auto px-5 py-6 space-y-5">
             {visibleMessages.length === 0 ? (
-              <MotionFade className="text-center py-14">
-                <div className="flex justify-center">
-                  <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={76} color={agent?.color} />
-                </div>
-                <h2 className="mt-4 text-xl font-semibold tracking-tight">{agent?.name ?? conversation.title}</h2>
+              <MotionFade className="text-center py-10">
+                <div data-agent-track="1" className="py-2">
+                  <div className="flex justify-center">
+                    <AgentStage3D
+                      value={agent?.avatar ?? "/avatars/atlas.png"}
+                      size={188}
+                      color={agent?.color}
+                      status={agent?.status}
+                    />
+                  </div>
+                  <h2 className="mt-2 text-2xl font-semibold tracking-tight">{agent?.name ?? conversation.title}</h2>
                 <p className="text-sm text-ink-400 mt-1 max-w-md mx-auto">
-                  {agent?.role ?? "AI teammate"}. Persistent cross-chat memory, Virtual Browser & Composio apps are ready.
+                  {agent?.role ?? "AI teammate"} · Works with any model provider, with persistent memory, Virtual Browser &amp; Composio apps.
                 </p>
+                {agent && (
+                  <div className="mt-3 flex flex-wrap justify-center gap-1.5 max-w-xl mx-auto">
+                    <Badge tone="green">
+                      {agent.providerMode === "pinned" ? `Pinned · ${agent.provider}` : "Universal · Works with any provider"}
+                    </Badge>
+                    {agent.skills
+                      .map((sid) => store.skills.find((s) => s.id === sid))
+                      .filter((s): s is Skill => Boolean(s))
+                      .map((sk) => (
+                        <Badge key={sk.id} tone="purple">
+                          {sk.name}
+                        </Badge>
+                      ))}
+                  </div>
+                )}
                 {agentMemories.length > 0 && (
                   <div className="mt-4 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--badge-purple-bg)] border border-[var(--badge-purple-border)] text-[var(--badge-purple-fg)] text-xs">
                     <Brain size={12} /> {agentMemories.length} remembered context {agentMemories.length === 1 ? "item" : "items"} active
                   </div>
                 )}
-                <div className="mt-5 flex flex-wrap justify-center gap-2">
-                  {[
-                    "What do you remember from our last chat?",
-                    "Open a website in Virtual Browser",
-                    "Create a plan for my project",
-                  ].map((suggestion) => (
+                <div className="mt-5 flex flex-wrap justify-center gap-2 max-w-xl mx-auto">
+                  {(agent
+                    ? agent.specializedTasks && agent.specializedTasks.length > 0
+                      ? agent.specializedTasks
+                      : defaultSpecializedTasksForRole(agent.role, agent.skills)
+                    : [
+                        "What do you remember from our last chat?",
+                        "Open a website in Virtual Browser",
+                        "Create a plan for my project",
+                      ]
+                  ).map((taskLabel) => (
                     <button
-                      key={suggestion}
-                      onClick={() => setText(suggestion)}
-                      className="px-3.5 h-8 rounded-full border border-[var(--line-strong)] bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] text-xs text-ink-200 hover:text-ink-100 transition-all"
+                      key={taskLabel}
+                      onClick={() =>
+                        setText(
+                          agent
+                            ? `Run specialized task "${taskLabel}" for this workspace.`
+                            : taskLabel,
+                        )
+                      }
+                      className="px-3.5 h-8 rounded-full border border-[var(--line-strong)] bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] text-xs text-ink-200 hover:text-ink-100 transition-all inline-flex items-center gap-1.5"
                     >
-                      {suggestion}
+                      <Zap size={11} className="text-amber-400" />
+                      <span>{taskLabel}</span>
                     </button>
                   ))}
+                </div>
                 </div>
               </MotionFade>
             ) : (
@@ -838,7 +947,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
             >
               <div className="space-y-0.5">
                 <ComposerMenuRow
-                  icon={<Paperclip size={15} />}
+                  icon={<SubSectionIcon name="attach" size="xs" />}
                   label="Attach files"
                   onClick={() => {
                     setPlusMenuOpen(false);
@@ -847,7 +956,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                 />
                 <div className="relative">
                   <ComposerMenuRow
-                    icon={<Zap size={15} />}
+                    icon={<SubSectionIcon name="skills-mcp" size="xs" />}
                     label="Use a skill"
                     trailing={<ChevronRight size={13} className="text-ink-400" />}
                     onClick={() => setSkillMenuOpen((v) => !v)}
@@ -871,7 +980,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                   )}
                 </div>
                 <ComposerMenuRow
-                  icon={<GraduationCap size={15} />}
+                  icon={<SubSectionIcon name="teach" size="xs" />}
                   label="Teach a task"
                   onClick={() => {
                     setPlusMenuOpen(false);
@@ -879,7 +988,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                   }}
                 />
                 <ComposerMenuRow
-                  icon={<HelpCircle size={15} />}
+                  icon={<SubSectionIcon name="side-question" size="xs" />}
                   label={sideQuestionActive ? "Side question (active)" : "Side question"}
                   onClick={() => {
                     setSideQuestionActive((v) => !v);
@@ -888,7 +997,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                   }}
                 />
                 <ComposerMenuRow
-                  icon={<AudioLines size={15} />}
+                  icon={<SubSectionIcon name="voice" size="xs" />}
                   label="Voice"
                   onClick={() => {
                     setPlusMenuOpen(false);
@@ -897,7 +1006,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                 />
                 <div className="my-1 border-t border-[var(--line-subtle)]" />
                 <ComposerMenuRow
-                  icon={<MessageSquarePlus size={15} />}
+                  icon={<SubSectionIcon name="new-chat" size="xs" />}
                   label="New chat"
                   onClick={() => {
                     setPlusMenuOpen(false);
@@ -991,9 +1100,9 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
             <button onClick={() => setInspectorOpen(false)} className="text-ink-400 hover:text-ink-100"><X size={14} /></button>
           </div>
 
-          <div className="flex items-center gap-3">
-            <Avatar value={agent.avatar} size={38} color={agent.color} />
-            <div className="min-w-0">
+          <div data-agent-track="1" className="flex flex-col items-center text-center gap-1.5 p-3 rounded-2xl bg-[var(--chip-bg)] border border-[var(--line-subtle)]">
+            <AgentStage3D value={agent.avatar} size={116} color={agent.color} status={agent.status} />
+            <div className="min-w-0 w-full">
               <div className="text-sm font-semibold truncate">{agent.name}</div>
               <div className="text-xs text-ink-400 truncate">{agent.role}</div>
             </div>
@@ -1001,7 +1110,13 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
 
           <div className="space-y-1.5 text-xs">
             <div className="flex justify-between text-ink-400">
-              <span>Provider</span>
+              <span>Runtime</span>
+              <span className="text-emerald-400 font-medium">
+                {agent.providerMode === "pinned" ? "Pinned provider" : "Universal (any provider)"}
+              </span>
+            </div>
+            <div className="flex justify-between text-ink-400">
+              <span>Active Engine</span>
               <span className="text-ink-200">{agent.provider}</span>
             </div>
             <div className="flex justify-between text-ink-400">
@@ -1024,10 +1139,81 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
             </div>
           </div>
 
+          {/* Specialization: Skills & Specialized Tasks in Inspector */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-300">
+                <SubSectionIcon name="skills-mcp" size="xs" />
+                <span>Skills &amp; Specialties</span>
+              </span>
+              <button onClick={() => store.setView({ kind: "skills" })} className="text-[11px] text-[var(--color-accent-soft)] hover:underline">
+                Skill Factory
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {agent.skills
+                .map((sid) => store.skills.find((s) => s.id === sid))
+                .filter((s): s is Skill => Boolean(s))
+                .map((sk) => (
+                  <span
+                    key={sk.id}
+                    className="px-2 py-0.5 rounded-lg bg-[var(--color-accent)]/15 border border-[var(--color-accent)]/35 text-[10.5px] text-ink-100"
+                  >
+                    {sk.name}
+                  </span>
+                ))}
+            </div>
+            <div className="space-y-1 pt-0.5">
+              {(agent.specializedTasks && agent.specializedTasks.length > 0
+                ? agent.specializedTasks
+                : defaultSpecializedTasksForRole(agent.role, agent.skills)
+              ).map((taskLabel) => (
+                <button
+                  key={taskLabel}
+                  onClick={() => setText(`Run specialized task "${taskLabel}" for this workspace.`)}
+                  className="w-full text-left px-2 py-1.5 rounded-lg bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] border border-[var(--line-subtle)] text-[11px] text-ink-200 flex items-center gap-1.5"
+                >
+                  <Zap size={10} className="text-amber-400 shrink-0" />
+                  <span className="truncate">{taskLabel}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {store.composio.toolkits.some((t) => t.connected && t.enabled) && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-300">
+                  <SubSectionIcon name="connected" size="xs" />
+                  <span>Composio apps ({store.composio.toolkits.filter((t) => t.connected && t.enabled).length})</span>
+                </span>
+                <button onClick={() => store.setView({ kind: "composio" })} className="text-[11px] text-[var(--color-accent-soft)] hover:underline">
+                  Manage
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {store.composio.toolkits
+                  .filter((t) => t.connected && t.enabled)
+                  .slice(0, 10)
+                  .map((app) => (
+                    <button
+                      key={app.slug}
+                      onClick={() => store.setView({ kind: "composio" })}
+                      className="inline-flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-lg bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] border border-[var(--line-subtle)] text-[11px] text-ink-200"
+                    >
+                      <ComposioBrandLogo slug={app.slug} name={app.name} category={app.category} size={16} className="rounded-md" />
+                      <span className="truncate max-w-[100px]">{app.name}</span>
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
+
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">
-                Browser tabs ({agentTabs.length})
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-300">
+                <SubSectionIcon name="browser-tabs" size="xs" />
+                <span>Browser tabs ({agentTabs.length})</span>
               </span>
               <button onClick={() => store.setView({ kind: "browser" })} className="text-[11px] text-[var(--color-accent-soft)] hover:underline">
                 Open preview
@@ -1039,7 +1225,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                 onClick={() => store.setView({ kind: "browser" })}
                 className="w-full text-left px-2.5 py-2 rounded-xl bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] border border-[var(--line-subtle)] text-xs flex items-center gap-2 transition-colors"
               >
-                <Avatar value={agent.avatar} size={18} color={agent.color} />
+                <Avatar value={agent.avatar} size={18} color={agent.color} status={agent.status} />
                 <span className="truncate">{tab.title || tab.url}</span>
               </button>
             ))}
@@ -1047,7 +1233,10 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">Workspace files</span>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-300">
+                <SubSectionIcon name="workspace" size="xs" />
+                <span>Workspace files</span>
+              </span>
               <button onClick={() => store.setView({ kind: "library" })} className="text-[11px] text-[var(--color-accent-soft)] hover:underline">
                 Library
               </button>
@@ -1281,7 +1470,7 @@ function VoiceConversationModal({
 
         <div>
           <div className="text-sm font-semibold text-ink-100 flex items-center justify-center gap-2">
-            <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={24} color={agent?.color} />
+            <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={34} color={agent?.color} status={agent?.status} />
             <span>{agent?.name ?? "Agent"}</span>
             <Badge tone={phase === "listening" ? "green" : phase === "speaking" ? "purple" : phase === "thinking" ? "yellow" : "neutral"}>
               {phase}
@@ -1417,7 +1606,7 @@ function MessageBlock({
     <div className={cx("group flex gap-3 fade-in", isUser && "flex-row-reverse")}>
       {!isUser && (
         <div className="shrink-0 mt-0.5">
-          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={30} color={agent?.color} />
+          <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={40} color={agent?.color} status={agent?.status} />
         </div>
       )}
       <div className={cx("min-w-0 max-w-[85%]", isUser && "flex flex-col items-end")}>

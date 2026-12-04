@@ -1,9 +1,98 @@
-import React from "react";
+import {
+  Activity,
+  ArrowUpRight,
+  BarChart3,
+  Bell,
+  BellRing,
+  Bookmark,
+  Bot,
+  Brain,
+  CalendarClock,
+  CalendarDays,
+  CheckCircle2,
+  CheckSquare,
+  Clock,
+  Code2,
+  Coins,
+  Command,
+  Cpu,
+  CreditCard,
+  Database,
+  Download,
+  Droplets,
+  EyeOff,
+  FileCode2,
+  FileText,
+  Film,
+  FolderOpen,
+  Gift,
+  GitBranch,
+  Globe,
+  GraduationCap,
+  HelpCircle,
+  Image,
+  KeyRound,
+  Keyboard,
+  Languages,
+  Laptop,
+  Layers,
+  LayoutTemplate,
+  Lock,
+  Maximize2,
+  MessageCircle,
+  MessageSquarePlus,
+  MessagesSquare,
+  Mic,
+  Monitor,
+  Palette,
+  PanelBottom,
+  Paperclip,
+  PlayCircle,
+  Plug,
+  PlugZap,
+  PlusCircle,
+  Power,
+  Repeat,
+  Server,
+  Share2,
+  ShieldCheck,
+  ShoppingBag,
+  SlidersHorizontal,
+  Smartphone,
+  Sparkles,
+  Table2,
+  Terminal,
+  UserRound,
+  Users,
+  Volume2,
+  Wand2,
+  Zap,
+  type LucideIcon,
+} from "lucide-react";
 import { cx } from "../lib/format";
+import agentsIcon from "../assets/icons3d/agents.png";
+import browserIcon from "../assets/icons3d/browser.png";
+import chatIcon from "../assets/icons3d/chat.png";
+import composioIcon from "../assets/icons3d/composio.png";
+import creditsIcon from "../assets/icons3d/credits.png";
+import helpIcon from "../assets/icons3d/help.png";
+import libraryIcon from "../assets/icons3d/library.png";
+import moreIcon from "../assets/icons3d/more.png";
+import providersIcon from "../assets/icons3d/providers.png";
+import reaIcon from "../assets/icons3d/rea.png";
+import scheduleIcon from "../assets/icons3d/schedule.png";
+import settingsIcon from "../assets/icons3d/settings.png";
+import skillsIcon from "../assets/icons3d/skills.png";
+import tasksIcon from "../assets/icons3d/tasks.png";
+import teamsIcon from "../assets/icons3d/teams.png";
+import threadsIcon from "../assets/icons3d/threads.png";
+import usageIcon from "../assets/icons3d/usage.png";
+import workflowsIcon from "../assets/icons3d/workflows.png";
 
 export type SectionIconId =
   | "chat"
   | "agents"
+  | "teams"
   | "workflows"
   | "threads"
   | "composio"
@@ -20,35 +109,55 @@ export type SectionIconId =
   | "more"
   | "credits";
 
-interface ThemeStop {
-  top: string;
-  bottom: string;
+const ICON_URLS: Record<SectionIconId, string> = {
+  chat: chatIcon,
+  agents: agentsIcon,
+  teams: teamsIcon,
+  workflows: workflowsIcon,
+  threads: threadsIcon,
+  composio: composioIcon,
+  schedule: scheduleIcon,
+  usage: usageIcon,
+  library: libraryIcon,
+  providers: providersIcon,
+  browser: browserIcon,
+  tasks: tasksIcon,
+  rea: reaIcon,
+  skills: skillsIcon,
+  help: helpIcon,
+  settings: settingsIcon,
+  more: moreIcon,
+  credits: creditsIcon,
+};
+
+interface ThemeGlow {
   glow: string;
 }
 
-const THEMES: Record<SectionIconId, ThemeStop> = {
-  chat: { top: "#818cf8", bottom: "#4338ca", glow: "rgba(99,102,241,0.5)" },
-  agents: { top: "#34d399", bottom: "#047857", glow: "rgba(16,185,129,0.5)" },
-  workflows: { top: "#e879f9", bottom: "#7e22ce", glow: "rgba(192,38,211,0.5)" },
-  threads: { top: "#38bdf8", bottom: "#0369a1", glow: "rgba(14,165,233,0.5)" },
-  composio: { top: "#60a5fa", bottom: "#4f46e5", glow: "rgba(79,70,229,0.55)" },
-  schedule: { top: "#fbbf24", bottom: "#d97706", glow: "rgba(245,158,11,0.5)" },
-  usage: { top: "#2dd4bf", bottom: "#0f766e", glow: "rgba(20,184,166,0.5)" },
-  library: { top: "#fb7185", bottom: "#be123c", glow: "rgba(244,63,94,0.5)" },
-  providers: { top: "#facc15", bottom: "#ca8a04", glow: "rgba(234,179,8,0.5)" },
-  browser: { top: "#38bdf8", bottom: "#1d4ed8", glow: "rgba(37,99,235,0.55)" },
-  tasks: { top: "#fb923c", bottom: "#c2410c", glow: "rgba(249,115,22,0.5)" },
-  rea: { top: "#c084fc", bottom: "#6d28d9", glow: "rgba(139,92,246,0.55)" },
-  skills: { top: "#a78bfa", bottom: "#5b21b6", glow: "rgba(124,58,237,0.55)" },
-  help: { top: "#22d3ee", bottom: "#0e7490", glow: "rgba(6,182,212,0.5)" },
-  settings: { top: "#94a3b8", bottom: "#334155", glow: "rgba(100,116,139,0.45)" },
-  more: { top: "#64748b", bottom: "#1e293b", glow: "rgba(71,85,105,0.45)" },
-  credits: { top: "#f472b6", bottom: "#7c3aed", glow: "rgba(168,85,247,0.55)" },
+const GLOWS: Record<SectionIconId, ThemeGlow> = {
+  chat: { glow: "rgba(99,102,241,0.48)" },
+  agents: { glow: "rgba(56,189,248,0.48)" },
+  teams: { glow: "rgba(139,92,246,0.52)" },
+  workflows: { glow: "rgba(139,92,246,0.48)" },
+  threads: { glow: "rgba(99,102,241,0.48)" },
+  composio: { glow: "rgba(124,58,237,0.48)" },
+  schedule: { glow: "rgba(239,68,68,0.45)" },
+  usage: { glow: "rgba(168,85,247,0.48)" },
+  library: { glow: "rgba(245,158,11,0.48)" },
+  providers: { glow: "rgba(148,163,184,0.45)" },
+  browser: { glow: "rgba(56,189,248,0.48)" },
+  tasks: { glow: "rgba(45,212,191,0.48)" },
+  rea: { glow: "rgba(192,38,211,0.48)" },
+  skills: { glow: "rgba(250,204,21,0.48)" },
+  help: { glow: "rgba(34,211,238,0.48)" },
+  settings: { glow: "rgba(249,115,22,0.45)" },
+  more: { glow: "rgba(99,102,241,0.46)" },
+  credits: { glow: "rgba(250,204,21,0.50)" },
 };
 
 /**
- * Tactile 3D beveled squircle section icon with multi-layered specular lighting,
- * cast inner drop shadow, and extruded 3D geometry per OpenCrew section.
+ * Renders 3dicons.co-matched dynamic-color transparent 3D icon renders
+ * using Vite content-hashed asset URLs inside a 3D perspective stage.
  */
 export function Section3DIcon({
   name,
@@ -61,190 +170,280 @@ export function Section3DIcon({
   active?: boolean;
   className?: string;
 }) {
-  const t = THEMES[name];
   const dims =
     size === "xs"
-      ? "h-6 w-6 rounded-lg"
+      ? "h-7 w-7"
       : size === "sm"
-        ? "h-8 w-8 rounded-xl"
+        ? "h-9 w-9"
         : size === "md"
-          ? "h-10 w-10 rounded-xl"
-          : "h-11 w-11 rounded-2xl";
-  const glyphSize = size === "xs" ? 14 : size === "sm" ? 17 : size === "md" ? 21 : 23;
+          ? "h-11 w-11"
+          : "h-13 w-13";
+  const glow = GLOWS[name].glow;
 
   return (
     <span
       className={cx(
-        "bevel-tile inline-flex items-center justify-center shrink-0 overflow-hidden select-none transition-transform duration-150",
+        "icon3d-stage relative inline-flex items-center justify-center shrink-0 select-none transition-transform duration-150",
         dims,
-        active && "ring-2 ring-white/40",
+        active && "scale-105",
         className,
       )}
-      style={{
-        background: `linear-gradient(155deg, ${t.top} 0%, ${t.bottom} 100%)`,
-        boxShadow: active
-          ? `inset 0 1.5px 0 rgba(255,255,255,0.45), inset 0 -2.5px 0 rgba(0,0,0,0.4), 0 8px 20px -4px ${t.glow}`
-          : undefined,
-      }}
     >
-      {/* Top glossy bevel crescent */}
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0.5 top-0.5 h-[42%] rounded-t-[inherit] bg-gradient-to-b from-white/35 to-transparent"
+      {active && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-full blur-md opacity-70"
+          style={{ background: `radial-gradient(circle, ${glow} 0%, transparent 72%)` }}
+        />
+      )}
+      <img
+        src={ICON_URLS[name]}
+        alt=""
+        draggable={false}
+        className="icon3d-img relative z-10 w-full h-full object-contain"
+        style={{
+          filter: active
+            ? `drop-shadow(0 5px 10px rgba(0,0,0,0.55)) drop-shadow(0 0 8px ${glow})`
+            : "drop-shadow(0 4px 7px rgba(0,0,0,0.42))",
+        }}
       />
-      <svg
-        width={glyphSize}
-        height={glyphSize}
-        viewBox="0 0 24 24"
-        fill="none"
-        className="relative z-10 drop-shadow-[0_2px_2px_rgba(0,0,0,0.42)]"
-      >
-        <defs>
-          <linearGradient id={`g-${name}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="1" />
-            <stop offset="100%" stopColor="#dbeafe" stopOpacity="0.86" />
-          </linearGradient>
-        </defs>
-        {render3DGlyph(name, `url(#g-${name})`)}
-      </svg>
     </span>
   );
 }
 
-function render3DGlyph(name: SectionIconId, fill: string): React.ReactNode {
-  switch (name) {
-    case "chat":
-      return (
-        <>
-          <path d="M5 6.5C5 5.12 6.12 4 7.5 4h9C17.88 4 19 5.12 19 6.5v6c0 1.38-1.12 2.5-2.5 2.5h-5.3l-3.9 3.1c-.45.36-1.1.04-1.1-.54V15C5.53 14.72 5 13.7 5 12.5v-6Z" fill={fill} />
-          <circle cx="9.2" cy="9.5" r="1.15" fill="#4338ca" />
-          <circle cx="12.2" cy="9.5" r="1.15" fill="#4338ca" />
-          <circle cx="15.2" cy="9.5" r="1.15" fill="#4338ca" />
-        </>
-      );
-    case "agents":
-      return (
-        <>
-          <rect x="6.5" y="3" width="11" height="2" rx="1" fill="white" fillOpacity="0.7" />
-          <rect x="4" y="6.5" width="16" height="12" rx="4.5" fill={fill} />
-          <circle cx="9.2" cy="12" r="1.7" fill="#065f46" />
-          <circle cx="14.8" cy="12" r="1.7" fill="#065f46" />
-          <rect x="9.5" y="15" width="5" height="1.4" rx="0.7" fill="#065f46" fillOpacity="0.75" />
-        </>
-      );
-    case "workflows":
-      return (
-        <>
-          <rect x="3.5" y="4" width="6.5" height="6.5" rx="2" fill={fill} />
-          <rect x="14" y="13.5" width="6.5" height="6.5" rx="2" fill={fill} />
-          <rect x="14" y="4" width="6.5" height="6.5" rx="2" fill="white" fillOpacity="0.72" />
-          <path d="M10 7.2h4M6.8 10.5v4.8c0 .8.65 1.45 1.45 1.45H14" stroke="white" strokeWidth="2.1" strokeLinecap="round" />
-        </>
-      );
-    case "threads":
-      return (
-        <>
-          <rect x="4" y="4" width="16" height="16" rx="4" fill={fill} />
-          <path d="M8 9.2h8M8 12.8h8M8 16.2h5" stroke="#0369a1" strokeWidth="2" strokeLinecap="round" />
-        </>
-      );
-    case "composio":
-      return (
-        <>
-          <path d="M9 4v3.5M15 4v3.5" stroke="white" strokeWidth="2.3" strokeLinecap="round" />
-          <path d="M6.5 7.5h11v4.2a5.5 5.5 0 0 1-11 0V7.5Z" fill={fill} />
-          <path d="M12 17.2V21" stroke="white" strokeWidth="2.4" strokeLinecap="round" />
-          <circle cx="12" cy="11.5" r="1.6" fill="#4338ca" />
-        </>
-      );
-    case "schedule":
-      return (
-        <>
-          <rect x="4" y="5.5" width="16" height="14.5" rx="3.5" fill={fill} />
-          <rect x="4" y="5.5" width="16" height="4.2" rx="2" fill="#92400e" fillOpacity="0.45" />
-          <circle cx="12" cy="14" r="3.4" fill="#b45309" fillOpacity="0.55" />
-          <path d="M12 12.2v2l1.4.9" stroke="white" strokeWidth="1.7" strokeLinecap="round" />
-        </>
-      );
-    case "usage":
-      return (
-        <>
-          <rect x="4.5" y="13" width="4" height="7" rx="1.5" fill="white" fillOpacity="0.82" />
-          <rect x="10" y="9" width="4" height="11" rx="1.5" fill={fill} />
-          <rect x="15.5" y="4.5" width="4" height="15.5" rx="1.5" fill="white" />
-        </>
-      );
-    case "library":
-      return (
-        <>
-          <path d="M4 7.5C4 6.12 5.12 5 6.5 5H10l1.8 2H17.5C18.88 7 20 8.12 20 9.5v7C20 17.88 18.88 19 17.5 19h-11C5.12 19 4 17.88 4 16.5v-9Z" fill={fill} />
-          <rect x="7" y="10.5" width="10" height="5" rx="1.5" fill="#9f1239" fillOpacity="0.4" />
-        </>
-      );
-    case "providers":
-      return (
-        <>
-          <circle cx="8.8" cy="12" r="4.2" fill={fill} />
-          <circle cx="8.8" cy="12" r="1.5" fill="#a16207" />
-          <path d="M12.5 12h7v3M16.8 12v2.2" stroke="white" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
-        </>
-      );
-    case "browser":
-      return (
-        <>
-          <circle cx="12" cy="12" r="7.5" fill={fill} />
-          <ellipse cx="12" cy="12" rx="3.4" ry="7.3" stroke="#1d4ed8" strokeWidth="1.6" />
-          <path d="M4.8 12h14.4M6.2 8.2h11.6M6.2 15.8h11.6" stroke="#1d4ed8" strokeWidth="1.4" />
-        </>
-      );
-    case "tasks":
-      return (
-        <path d="M13.5 3.5L6.2 13h5.1l-.8 7.5L17.8 11h-5.1l.8-7.5Z" fill={fill} stroke="white" strokeWidth="0.6" strokeLinejoin="round" />
-      );
-    case "rea":
-      return (
-        <>
-          <path d="M12 3.5L19.5 8v8L12 20.5 4.5 16V8L12 3.5Z" fill={fill} />
-          <path d="M12 3.5V12l7.5-4M12 12l-7.5-4M12 12v8.5" stroke="#5b21b6" strokeWidth="1.5" strokeLinejoin="round" />
-        </>
-      );
-    case "skills":
-    case "credits":
-      return (
-        <path
-          d="M12 3.5l2.2 5.4 5.8.6-4.4 3.9 1.3 5.7-4.9-3-4.9 3 1.3-5.7L4 9.5l5.8-.6L12 3.5Z"
-          fill={fill}
-          stroke="white"
-          strokeWidth="0.6"
-          strokeLinejoin="round"
-        />
-      );
-    case "help":
-      return (
-        <>
-          <circle cx="12" cy="12" r="7.5" fill={fill} />
-          <path d="M9.7 9.6a2.3 2.3 0 1 1 3.5 2c-.8.5-1.2 1-1.2 1.9" stroke="#0e7490" strokeWidth="2.1" strokeLinecap="round" />
-          <circle cx="12" cy="16.5" r="1.1" fill="#0e7490" />
-        </>
-      );
-    case "settings":
-      return (
-        <>
-          <path
-            d="M12 4.2l1.6 1.7 2.3-.4.8 2.2 2.2.9-.4 2.3 1.7 1.6-1.7 1.6.4 2.3-2.2.9-.8 2.2-2.3-.4L12 19.8l-1.6-1.7-2.3.4-.8-2.2-2.2-.9.4-2.3L3.8 12l1.7-1.6-.4-2.3 2.2-.9.8-2.2 2.3.4L12 4.2Z"
-            fill={fill}
-          />
-          <circle cx="12" cy="12" r="2.8" fill="#334155" />
-        </>
-      );
-    case "more":
-      return (
-        <>
-          <rect x="4.5" y="4.5" width="6.2" height="6.2" rx="1.8" fill={fill} />
-          <rect x="13.3" y="4.5" width="6.2" height="6.2" rx="1.8" fill="white" fillOpacity="0.72" />
-          <rect x="4.5" y="13.3" width="6.2" height="6.2" rx="1.8" fill="white" fillOpacity="0.72" />
-          <rect x="13.3" y="13.3" width="6.2" height="6.2" rx="1.8" fill={fill} />
-        </>
-      );
-  }
+export type SubIconId =
+  | "general"
+  | "appearance"
+  | "notifications"
+  | "voice"
+  | "keyboard"
+  | "profile"
+  | "billing"
+  | "invite"
+  | "mobile"
+  | "app-behavior"
+  | "dynamic-island"
+  | "agent-dock"
+  | "computer-use"
+  | "updates"
+  | "server-general"
+  | "providers"
+  | "skills-mcp"
+  | "server"
+  | "conversations"
+  | "permissions"
+  | "privacy"
+  | "automation"
+  | "colors"
+  | "language"
+  | "alerts"
+  | "device"
+  | "speech"
+  | "shortcuts"
+  | "insights"
+  | "teammates"
+  | "activity"
+  | "devices"
+  | "power"
+  | "layout"
+  | "mcp"
+  | "sparkles"
+  | "pool"
+  | "opensource"
+  | "data"
+  | "terminal"
+  | "add-skill"
+  | "all"
+  | "unread"
+  | "saved"
+  | "recent"
+  | "unfoldered"
+  | "image"
+  | "document"
+  | "spreadsheet"
+  | "code"
+  | "media"
+  | "templates"
+  | "workflows"
+  | "schedule"
+  | "runs"
+  | "model"
+  | "agent"
+  | "day"
+  | "active"
+  | "done"
+  | "used"
+  | "added"
+  | "design"
+  | "productivity"
+  | "engineering"
+  | "communication"
+  | "social"
+  | "commerce"
+  | "connected"
+  | "credits"
+  | "changelog"
+  | "attach"
+  | "teach"
+  | "side-question"
+  | "new-chat"
+  | "memory"
+  | "browser-tabs"
+  | "workspace"
+  | "triggers"
+  | "brand"
+  | "teams"
+  | "loop"
+  | "harness"
+  | "principles"
+  | "online";
+
+interface SubIconSpec {
+  Icon: LucideIcon;
+  from: string;
+  to: string;
+  glow: string;
+}
+
+const SUB_ICON_SPECS: Record<SubIconId, SubIconSpec> = {
+  general: { Icon: SlidersHorizontal, from: "#6366f1", to: "#4338ca", glow: "rgba(99,102,241,0.45)" },
+  appearance: { Icon: Palette, from: "#ec4899", to: "#a21caf", glow: "rgba(236,72,153,0.45)" },
+  notifications: { Icon: Bell, from: "#f59e0b", to: "#dc2626", glow: "rgba(245,158,11,0.45)" },
+  voice: { Icon: Mic, from: "#f43f5e", to: "#be123c", glow: "rgba(244,63,94,0.45)" },
+  keyboard: { Icon: Keyboard, from: "#38bdf8", to: "#2563eb", glow: "rgba(56,189,248,0.45)" },
+  profile: { Icon: UserRound, from: "#14b8a6", to: "#059669", glow: "rgba(20,184,166,0.45)" },
+  billing: { Icon: CreditCard, from: "#facc15", to: "#ea580c", glow: "rgba(234,179,8,0.45)" },
+  invite: { Icon: Gift, from: "#f472b6", to: "#e11d48", glow: "rgba(244,114,182,0.45)" },
+  mobile: { Icon: Smartphone, from: "#38bdf8", to: "#4f46e5", glow: "rgba(56,189,248,0.45)" },
+  "app-behavior": { Icon: Laptop, from: "#60a5fa", to: "#4338ca", glow: "rgba(96,165,250,0.45)" },
+  "dynamic-island": { Icon: Sparkles, from: "#a855f7", to: "#6d28d9", glow: "rgba(168,85,247,0.48)" },
+  "agent-dock": { Icon: PanelBottom, from: "#22d3ee", to: "#0284c7", glow: "rgba(34,211,238,0.45)" },
+  "computer-use": { Icon: Globe, from: "#0ea5e9", to: "#0d9488", glow: "rgba(14,165,233,0.45)" },
+  updates: { Icon: Download, from: "#22c55e", to: "#047857", glow: "rgba(34,197,94,0.45)" },
+  "server-general": { Icon: ShieldCheck, from: "#6366f1", to: "#1d4ed8", glow: "rgba(99,102,241,0.45)" },
+  providers: { Icon: KeyRound, from: "#06b6d4", to: "#4f46e5", glow: "rgba(6,182,212,0.45)" },
+  "skills-mcp": { Icon: Wand2, from: "#f59e0b", to: "#ca8a04", glow: "rgba(245,158,11,0.48)" },
+  server: { Icon: Server, from: "#f97316", to: "#dc2626", glow: "rgba(249,115,22,0.45)" },
+  conversations: { Icon: MessagesSquare, from: "#6366f1", to: "#7c3aed", glow: "rgba(99,102,241,0.4)" },
+  permissions: { Icon: Lock, from: "#10b981", to: "#0f766e", glow: "rgba(16,185,129,0.4)" },
+  privacy: { Icon: EyeOff, from: "#8b5cf6", to: "#4338ca", glow: "rgba(139,92,246,0.4)" },
+  automation: { Icon: Repeat, from: "#f97316", to: "#d97706", glow: "rgba(249,115,22,0.4)" },
+  colors: { Icon: Droplets, from: "#ec4899", to: "#7c3aed", glow: "rgba(236,72,153,0.4)" },
+  language: { Icon: Languages, from: "#0ea5e9", to: "#0891b2", glow: "rgba(14,165,233,0.4)" },
+  alerts: { Icon: BellRing, from: "#fb923c", to: "#e11d48", glow: "rgba(251,146,60,0.4)" },
+  device: { Icon: Monitor, from: "#60a5fa", to: "#334155", glow: "rgba(96,165,250,0.38)" },
+  speech: { Icon: Volume2, from: "#ec4899", to: "#9333ea", glow: "rgba(236,72,153,0.4)" },
+  shortcuts: { Icon: Command, from: "#3b82f6", to: "#4f46e5", glow: "rgba(59,130,246,0.4)" },
+  insights: { Icon: BarChart3, from: "#8b5cf6", to: "#0284c7", glow: "rgba(139,92,246,0.4)" },
+  teammates: { Icon: Users, from: "#38bdf8", to: "#4f46e5", glow: "rgba(56,189,248,0.4)" },
+  activity: { Icon: Activity, from: "#10b981", to: "#0284c7", glow: "rgba(16,185,129,0.4)" },
+  devices: { Icon: Smartphone, from: "#2563eb", to: "#0d9488", glow: "rgba(37,99,235,0.4)" },
+  power: { Icon: Power, from: "#22c55e", to: "#0d9488", glow: "rgba(34,197,94,0.4)" },
+  layout: { Icon: Maximize2, from: "#a855f7", to: "#db2777", glow: "rgba(168,85,247,0.4)" },
+  mcp: { Icon: PlugZap, from: "#84cc16", to: "#059669", glow: "rgba(132,204,22,0.42)" },
+  sparkles: { Icon: Sparkles, from: "#a855f7", to: "#ec4899", glow: "rgba(168,85,247,0.42)" },
+  pool: { Icon: Layers, from: "#3b82f6", to: "#0891b2", glow: "rgba(59,130,246,0.4)" },
+  opensource: { Icon: Cpu, from: "#10b981", to: "#0369a1", glow: "rgba(16,185,129,0.4)" },
+  data: { Icon: Database, from: "#f59e0b", to: "#c2410c", glow: "rgba(245,158,11,0.4)" },
+  terminal: { Icon: Terminal, from: "#06b6d4", to: "#059669", glow: "rgba(6,182,212,0.4)" },
+  "add-skill": { Icon: PlusCircle, from: "#6366f1", to: "#0284c7", glow: "rgba(99,102,241,0.4)" },
+  all: { Icon: Layers, from: "#6366f1", to: "#2563eb", glow: "rgba(99,102,241,0.4)" },
+  unread: { Icon: BellRing, from: "#f59e0b", to: "#ea580c", glow: "rgba(245,158,11,0.42)" },
+  saved: { Icon: Bookmark, from: "#0ea5e9", to: "#0284c7", glow: "rgba(14,165,233,0.42)" },
+  recent: { Icon: Clock, from: "#8b5cf6", to: "#4f46e5", glow: "rgba(139,92,246,0.42)" },
+  unfoldered: { Icon: FolderOpen, from: "#f59e0b", to: "#b45309", glow: "rgba(245,158,11,0.4)" },
+  image: { Icon: Image, from: "#ec4899", to: "#e11d48", glow: "rgba(236,72,153,0.42)" },
+  document: { Icon: FileText, from: "#38bdf8", to: "#1d4ed8", glow: "rgba(56,189,248,0.42)" },
+  spreadsheet: { Icon: Table2, from: "#22c55e", to: "#15803d", glow: "rgba(34,197,94,0.42)" },
+  code: { Icon: FileCode2, from: "#8b5cf6", to: "#4338ca", glow: "rgba(139,92,246,0.42)" },
+  media: { Icon: Film, from: "#f43f5e", to: "#ea580c", glow: "rgba(244,63,94,0.42)" },
+  templates: { Icon: LayoutTemplate, from: "#8b5cf6", to: "#c026d3", glow: "rgba(139,92,246,0.42)" },
+  workflows: { Icon: GitBranch, from: "#8b5cf6", to: "#6d28d9", glow: "rgba(139,92,246,0.45)" },
+  schedule: { Icon: CalendarClock, from: "#ef4444", to: "#d97706", glow: "rgba(239,68,68,0.42)" },
+  runs: { Icon: PlayCircle, from: "#10b981", to: "#0f766e", glow: "rgba(16,185,129,0.42)" },
+  model: { Icon: Cpu, from: "#06b6d4", to: "#4f46e5", glow: "rgba(6,182,212,0.42)" },
+  agent: { Icon: Bot, from: "#38bdf8", to: "#2563eb", glow: "rgba(56,189,248,0.42)" },
+  day: { Icon: CalendarDays, from: "#f59e0b", to: "#ea580c", glow: "rgba(245,158,11,0.42)" },
+  active: { Icon: Zap, from: "#f59e0b", to: "#dc2626", glow: "rgba(245,158,11,0.42)" },
+  done: { Icon: CheckCircle2, from: "#22c55e", to: "#059669", glow: "rgba(34,197,94,0.42)" },
+  used: { Icon: ArrowUpRight, from: "#f43f5e", to: "#ea580c", glow: "rgba(244,63,94,0.4)" },
+  added: { Icon: PlusCircle, from: "#10b981", to: "#0d9488", glow: "rgba(16,185,129,0.4)" },
+  design: { Icon: Palette, from: "#d946ef", to: "#db2777", glow: "rgba(217,70,239,0.42)" },
+  productivity: { Icon: CheckSquare, from: "#3b82f6", to: "#4338ca", glow: "rgba(59,130,246,0.42)" },
+  engineering: { Icon: Code2, from: "#06b6d4", to: "#1d4ed8", glow: "rgba(6,182,212,0.42)" },
+  communication: { Icon: MessageCircle, from: "#10b981", to: "#0284c7", glow: "rgba(16,185,129,0.42)" },
+  social: { Icon: Share2, from: "#f43f5e", to: "#a21caf", glow: "rgba(244,63,94,0.45)" },
+  commerce: { Icon: ShoppingBag, from: "#84cc16", to: "#15803d", glow: "rgba(132,204,22,0.42)" },
+  connected: { Icon: Plug, from: "#22c55e", to: "#047857", glow: "rgba(34,197,94,0.42)" },
+  credits: { Icon: Coins, from: "#eab308", to: "#d97706", glow: "rgba(234,179,8,0.45)" },
+  changelog: { Icon: Sparkles, from: "#8b5cf6", to: "#7c3aed", glow: "rgba(139,92,246,0.42)" },
+  attach: { Icon: Paperclip, from: "#38bdf8", to: "#1d4ed8", glow: "rgba(56,189,248,0.4)" },
+  teach: { Icon: GraduationCap, from: "#f59e0b", to: "#c2410c", glow: "rgba(245,158,11,0.4)" },
+  "side-question": { Icon: HelpCircle, from: "#06b6d4", to: "#0f766e", glow: "rgba(6,182,212,0.4)" },
+  "new-chat": { Icon: MessageSquarePlus, from: "#6366f1", to: "#7c3aed", glow: "rgba(99,102,241,0.4)" },
+  memory: { Icon: Brain, from: "#d946ef", to: "#6d28d9", glow: "rgba(217,70,239,0.42)" },
+  "browser-tabs": { Icon: Globe, from: "#38bdf8", to: "#0369a1", glow: "rgba(56,189,248,0.4)" },
+  workspace: { Icon: FolderOpen, from: "#f59e0b", to: "#b45309", glow: "rgba(245,158,11,0.4)" },
+  triggers: { Icon: Zap, from: "#f97316", to: "#ca8a04", glow: "rgba(249,115,22,0.42)" },
+  brand: { Icon: Sparkles, from: "#8b5cf6", to: "#db2777", glow: "rgba(139,92,246,0.42)" },
+  teams: { Icon: Users, from: "#6366f1", to: "#a855f7", glow: "rgba(99,102,241,0.45)" },
+  loop: { Icon: Repeat, from: "#10b981", to: "#0284c7", glow: "rgba(16,185,129,0.45)" },
+  harness: { Icon: ShieldCheck, from: "#38bdf8", to: "#2563eb", glow: "rgba(56,189,248,0.45)" },
+  principles: { Icon: Brain, from: "#ec4899", to: "#7c3aed", glow: "rgba(236,72,153,0.45)" },
+  online: { Icon: Globe, from: "#14b8a6", to: "#0369a1", glow: "rgba(20,184,166,0.45)" },
+};
+
+const SUB_ICON_SIZES = {
+  xs: { box: "h-4 w-4 rounded-[5px]", iconSize: 10 },
+  pill: { box: "h-[18px] w-[18px] rounded-[5px]", iconSize: 11 },
+  sm: { box: "h-[22px] w-[22px] rounded-[6.5px]", iconSize: 12.5 },
+  md: { box: "h-7 w-7 rounded-[8px]", iconSize: 15 },
+} as const;
+
+/**
+ * Compact 3D-beveled glossy icon tile for all app sub-menus, sub-tabs, and sub-section headers.
+ */
+export function SubSectionIcon({
+  name,
+  size = "sm",
+  active = false,
+  className,
+}: {
+  name: SubIconId;
+  size?: "xs" | "pill" | "sm" | "md";
+  active?: boolean;
+  className?: string;
+}) {
+  const spec = SUB_ICON_SPECS[name];
+  const dims = SUB_ICON_SIZES[size];
+  const IconComp = spec.Icon;
+
+  return (
+    <span
+      aria-hidden="true"
+      className={cx(
+        "relative inline-flex items-center justify-center shrink-0 overflow-hidden select-none transition-transform duration-150",
+        dims.box,
+        active && "scale-105",
+        className,
+      )}
+      style={{
+        background: `linear-gradient(145deg, ${spec.from} 0%, ${spec.to} 100%)`,
+        boxShadow: active
+          ? `inset 0 1px 0 rgba(255,255,255,0.45), inset 0 -1px 0 rgba(0,0,0,0.35), 0 3px 10px ${spec.glow}`
+          : `inset 0 1px 0 rgba(255,255,255,0.35), inset 0 -1px 0 rgba(0,0,0,0.32), 0 1.5px 4px rgba(0,0,0,0.35)`,
+      }}
+    >
+      <span
+        className="pointer-events-none absolute inset-x-0 top-0 h-1/2 opacity-35"
+        style={{ background: "linear-gradient(180deg, rgba(255,255,255,0.75) 0%, transparent 100%)" }}
+      />
+      <IconComp
+        size={dims.iconSize}
+        strokeWidth={2.25}
+        className="relative z-10 text-white"
+        style={{ filter: "drop-shadow(0 1px 1px rgba(0,0,0,0.4))" }}
+      />
+    </span>
+  );
 }

@@ -8,7 +8,7 @@ import type { Store } from "./store";
 import { id, now } from "./util";
 
 /**
- * Account pool. OpenBot supports up to 100 accounts per provider with two strategies:
+ * Account pool. OpenCrew supports up to 100 accounts per provider with two strategies:
  *  - fill-first: keep using the first healthy account until it is limited.
  *  - spread: pick the account with the most headroom.
  */

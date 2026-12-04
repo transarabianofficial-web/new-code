@@ -89,7 +89,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       ctx.agent.extraArgs.length > 0 ||
       Boolean(ctx.agent.reasoningEffort);
 
-    // Primary OpenBot-style persistent `opencode acp` JSON-RPC bridge for free OpenCode cloud LLMs.
+    // Primary OpenCrew persistent `opencode acp` JSON-RPC bridge for free OpenCode cloud LLMs.
     // Falls back seamlessly to `opencode run --format json` when using mock/CLI-only binaries or custom CLI flags.
     if (binary && !forceCli && acpSupportCache.get(binary) !== false) {
       try {

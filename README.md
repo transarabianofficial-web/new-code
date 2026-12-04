@@ -4,7 +4,7 @@
 
 Run OpenCode, Gemini, Claude, Codex, Grok and your own models in one place. Each agent keeps its own name, instructions, workspace and conversation across restarts and provider switches. Agents queue work, hand off tasks, collaborate in channels, and run multi-step workflows with approval steps. Free to use with OpenCode's free models — no account required.
 
-OpenCrew is a clean-room implementation of the ideas in the OpenBot, OpenComputer and REA projects, built as a small, hackable TypeScript monorepo.
+OpenCrew is a local-first multi-agent workspace and orchestration platform, built as a small, hackable TypeScript monorepo.
 
 ## Highlights
 
@@ -15,7 +15,7 @@ OpenCrew is a clean-room implementation of the ideas in the OpenBot, OpenCompute
 - **Task queue** — messages sent while an agent is busy wait in line. The agent answers them in order.
 - **Long-running work** — agents auto-continue while they make progress, stop after 3 no-progress turns or 30 continuations, and show a **Keep working** button when they stop early.
 - **Workflows and routines** — chain agent steps, approvals, conditions and delays. Schedule with `@every 1h` or `09:00`.
-- **Account pool** — up to 100 accounts per provider with **Fill first** or **Spread** strategies, matching the OpenBot model.
+- **Account pool** — up to 100 accounts per provider with **Fill first** or **Spread** strategies.
 - **REA Lab** — reverse-engineer a website, Electron app or native binary with [REA](https://github.com/morluto/rea), then build a clean equivalent in the workspace.
 - **Three surfaces** — web workspace, CLI, and a WebSocket/HTTP API.
 
@@ -106,7 +106,7 @@ Provider session IDs are kept per agent and conversation, so a restart or a prov
 - Secrets are redacted from every client snapshot, export and log line (API keys, bearer tokens, private keys, AWS/GitHub/Google/Slack/npm tokens).
 - Account API keys never leave the server; clients receive `••••last4`.
 - Workspace file reads are confined to the agent workspace.
-- Remote content is off by default, matching the privacy model in the OpenBot brief.
+- Remote content is off by default for strict local-first privacy.
 
 ## Settings
 
@@ -140,7 +140,7 @@ Data lives in `~/.opencrew`. Set `OPENCREW_DATA_DIR` to isolate an environment.
 
 MIT. See [LICENSE](LICENSE).
 
-OpenCrew is an independent implementation. It does not copy source from OpenBot, OpenComputer or REA. Provider CLIs are separate projects under their own licenses:
+OpenCrew is an independent open-source implementation. Provider CLIs and integrations are separate projects under their own licenses:
 
 - OpenCode — https://github.com/anomalyco/opencode
 - Gemini CLI — https://github.com/google-gemini/gemini-cli

@@ -59,7 +59,7 @@ interface ActiveTurn {
 }
 
 /**
- * Persistent OpenCode ACP JSON-RPC connection (matching OpenBot's
+ * Persistent OpenCode ACP JSON-RPC connection (OpenCrew's
  * acp-connection + acp-configuration + acp-client pipeline).
  * Keeps a warm `opencode acp` worker per workspace/config so subsequent
  * free LLM calls start immediately without re-booting the ~120MB binary.

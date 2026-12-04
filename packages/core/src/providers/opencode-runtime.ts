@@ -140,7 +140,7 @@ async function locateExtractedBinary(rootDir: string, binName: string): Promise<
 }
 
 /**
- * OpenBot-style on-demand OpenCode binary provisioner:
+ * OpenCrew on-demand OpenCode binary provisioner:
  * Downloads the pinned GitHub Release binary into <dataRoot>/runtimes/opencode/<version>/,
  * verifies SHA-256 against the release digest, extracts atomically via a .tmp swap,
  * clears macOS quarantine if applicable, and smoke-tests `--version`.

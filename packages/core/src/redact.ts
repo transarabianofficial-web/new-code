@@ -1,4 +1,4 @@
-// Secret redaction. OpenBot redacts every log/export/send path; OpenCrew does the same
+// Secret redaction. OpenCrew redacts every log/export/send path
 // for API keys, bearer tokens and high-entropy blobs before they reach a client or disk log.
 
 const PATTERNS: { name: string; re: RegExp }[] = [

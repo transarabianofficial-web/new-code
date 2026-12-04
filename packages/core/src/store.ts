@@ -3,6 +3,7 @@ import type {
   Agent,
   AgentMemoryEntry,
   AgentTask,
+  AgentTeam,
   AppSettings,
   ComposioState,
   ComposioToolkit,
@@ -14,6 +15,7 @@ import type {
   ProviderAccount,
   ServerConnection,
   Skill,
+  TeamRun,
   UserProfile,
   Workflow,
   WorkflowRun,
@@ -22,13 +24,16 @@ import { DEFAULT_SETTINGS } from "@opencrew/contracts";
 import { EventBus } from "./events";
 import { dataPaths } from "./paths";
 import { readJsonFile, writeJsonAtomic, debounced, now, id, agentAvatar, isLegacyEmojiAvatar } from "./util";
-import { BUILTIN_SKILLS } from "./catalog";
+import { BUILTIN_SKILLS, defaultSpecializedTasksForRole } from "./catalog";
+import { ENGINEERING_ROLE_SKILLS } from "./engineering-roles";
+import { TEAM_DOMAIN_SKILLS, TEAM_MCP_PRESETS, TEAM_PRINCIPLE_SKILLS } from "./team-catalog";
 import {
   BUILTIN_COMPOSIO_TOOLKITS,
   COMPOSIO_HEADER_NAME,
   COMPOSIO_HOSTED_MCP_URL,
   COMPOSIO_META_TOOLS_FALLBACK,
   DEFAULT_COMPOSIO_API_KEY,
+  isDefaultConnectedSocialOrHiggsfield,
   mergeComposioToolkits,
   validateComposioConnectKey,
 } from "./composio";
@@ -40,6 +45,8 @@ interface DbShape {
   tasks: AgentTask[];
   workflows: Workflow[];
   workflowRuns: WorkflowRun[];
+  teams: AgentTeam[];
+  teamRuns: TeamRun[];
   members: Member[];
   skills: Skill[];
   mcpServers: McpServer[];
@@ -51,7 +58,7 @@ interface DbShape {
   profile: UserProfile;
   servers: ServerConnection[];
   activity: ActivityEvent[];
-  meta: { version: number; createdAt: string };
+  meta: { version: number; createdAt: string; catalogRevision?: number; teamsProvisioned?: boolean };
 }
 
 const DEFAULT_PROFILE: UserProfile = {
@@ -79,6 +86,8 @@ const EMPTY: DbShape = {
   tasks: [],
   workflows: [],
   workflowRuns: [],
+  teams: [],
+  teamRuns: [],
   members: [],
   skills: [],
   mcpServers: [],
@@ -90,7 +99,7 @@ const EMPTY: DbShape = {
   profile: DEFAULT_PROFILE,
   servers: DEFAULT_SERVERS,
   activity: [],
-  meta: { version: 1, createdAt: now() },
+  meta: { version: 1, createdAt: now(), catalogRevision: 7, teamsProvisioned: false },
 };
 
 const MAX_MESSAGES = 20_000;
@@ -131,10 +140,130 @@ export class Store {
       composioApiKey: loaded.composioApiKey || DEFAULT_COMPOSIO_API_KEY,
       composioToolkits: mergeComposioToolkits(loaded.composioToolkits),
       meta: { ...defaults.meta, ...(loaded.meta ?? {}) },
+      teams: Array.isArray(loaded.teams) ? loaded.teams : [],
+      teamRuns: Array.isArray(loaded.teamRuns) ? loaded.teamRuns : [],
     };
-    for (const builtin of BUILTIN_SKILLS) {
-      if (!this.#db.skills.some((s) => s.id === builtin.id)) {
-        this.#db.skills.push(builtin);
+    const prevRevision = loaded.meta?.catalogRevision ?? 1;
+    let rev = prevRevision;
+    if (rev < 2) {
+      const stamp = now();
+      for (const tk of this.#db.composioToolkits) {
+        if (isDefaultConnectedSocialOrHiggsfield(tk)) {
+          tk.connected = true;
+          tk.enabled = true;
+          tk.accountLabel ||= tk.slug === "higgsfield" ? "Higgsfield MCP" : "Composio Cloud";
+          tk.connectedAt ||= stamp;
+        }
+      }
+      rev = 2;
+      this.#db.meta.catalogRevision = 2;
+      this.#touch();
+    }
+    if (rev < 3) {
+      for (const agent of this.#db.agents) {
+        if (!agent.providerMode) agent.providerMode = "any";
+        if (!agent.specializedTasks || agent.specializedTasks.length === 0) {
+          agent.specializedTasks = defaultSpecializedTasksForRole(agent.role, agent.skills);
+        }
+      }
+      if (!this.#db.settings.pinnedNavItems.includes("skills")) {
+        const idx = this.#db.settings.pinnedNavItems.indexOf("threads");
+        const copy = [...this.#db.settings.pinnedNavItems];
+        copy.splice(idx >= 0 ? idx + 1 : copy.length, 0, "skills");
+        this.#db.settings.pinnedNavItems = copy;
+      }
+      rev = 3;
+      this.#db.meta.catalogRevision = 3;
+      this.#touch();
+    }
+    if (rev < 4) {
+      if (this.#db.settings.pinnedNavItems.includes("composio")) {
+        this.#db.settings.pinnedNavItems = this.#db.settings.pinnedNavItems.filter((item) => item !== "composio");
+      }
+      if (!this.#db.settings.pinnedNavItems.includes("skills")) {
+        const idx = this.#db.settings.pinnedNavItems.indexOf("threads");
+        const copy = [...this.#db.settings.pinnedNavItems];
+        copy.splice(idx >= 0 ? idx + 1 : copy.length, 0, "skills");
+        this.#db.settings.pinnedNavItems = copy;
+      }
+      rev = 4;
+      this.#db.meta.catalogRevision = 4;
+      this.#touch();
+    }
+    if (rev < 5) {
+      if (!this.#db.settings.pinnedNavItems.includes("teams")) {
+        this.#db.settings.pinnedNavItems = ["teams", ...this.#db.settings.pinnedNavItems];
+      }
+      rev = 5;
+      this.#db.meta.catalogRevision = 5;
+      this.#touch();
+    }
+    if (rev < 6) {
+      // Trigger idempotent prebuilt team merge so existing DBs gain all 14 SE roles & category tags
+      this.#db.meta.teamsProvisioned = false;
+      rev = 6;
+      this.#db.meta.catalogRevision = 6;
+      this.#touch();
+    }
+    if (rev < 7) {
+      // Scope builtin team agents strictly under Teams (teamOnly: true) and clean empty leaked DMs
+      const builtinTeamAgentPattern = /^agent_(se|da|acc|gd)_/;
+      for (const agent of this.#db.agents) {
+        if (builtinTeamAgentPattern.test(agent.id)) {
+          agent.teamOnly = true;
+        }
+      }
+      for (const team of this.#db.teams) {
+        const ch = this.#db.conversations.find((c) => c.id === team.conversationId);
+        if (ch && !ch.teamId) ch.teamId = team.id;
+      }
+      const msgConvIds = new Set(this.#db.messages.map((m) => m.conversationId));
+      const teamOnlyIds = new Set(this.#db.agents.filter((a) => a.teamOnly).map((a) => a.id));
+      this.#db.conversations = this.#db.conversations.filter((c) => {
+        if (c.kind === "dm" && !c.teamId && c.agentIds.length === 1 && teamOnlyIds.has(c.agentIds[0]!)) {
+          return msgConvIds.has(c.id);
+        }
+        return true;
+      });
+      this.#db.meta.teamsProvisioned = false;
+      this.#db.meta.catalogRevision = 7;
+      this.#touch();
+    }
+    for (const builtin of [...BUILTIN_SKILLS, ...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS]) {
+      const existing = this.#db.skills.find((s) => s.id === builtin.id);
+      if (!existing) {
+        this.#db.skills.push(structuredClone(builtin));
+      } else {
+        if (!existing.category && builtin.category) existing.category = builtin.category;
+        if (!existing.tags && builtin.tags) existing.tags = builtin.tags;
+        if (builtin.roleSlug) existing.roleSlug = builtin.roleSlug;
+        if (builtin.knowledgeSites) existing.knowledgeSites = structuredClone(builtin.knowledgeSites);
+        if (existing.builtin && builtin.roleSlug) {
+          existing.description = builtin.description;
+          existing.instructions = builtin.instructions;
+        }
+      }
+    }
+    for (const team of this.#db.teams) {
+      if (!team.category) {
+        team.category =
+          team.domain === "software-engineering"
+            ? "Software Engineering"
+            : team.domain === "data-analysis"
+              ? "Data Analysis"
+              : team.domain === "accounting"
+                ? "Accounting & Finance"
+                : team.domain === "graphic-design"
+                  ? "Graphic Design & Brand"
+                  : "Custom Teams";
+      }
+    }
+    for (const preset of TEAM_MCP_PRESETS) {
+      const existing = this.#db.mcpServers.find((m) => m.id === preset.id);
+      if (!existing) {
+        this.#db.mcpServers.push(structuredClone(preset));
+      } else if (!existing.description && preset.description) {
+        existing.description = preset.description;
       }
     }
     if (this.#db.members.length === 0) {
@@ -190,6 +319,19 @@ export class Store {
   get workflowRuns(): WorkflowRun[] {
     return this.#db.workflowRuns;
   }
+  get teams(): AgentTeam[] {
+    return this.#db.teams;
+  }
+  get teamRuns(): TeamRun[] {
+    return this.#db.teamRuns;
+  }
+  get teamsProvisioned(): boolean {
+    return Boolean(this.#db.meta.teamsProvisioned);
+  }
+  markTeamsProvisioned(value = true): void {
+    this.#db.meta.teamsProvisioned = value;
+    this.#touch();
+  }
   get members(): Member[] {
     return this.#db.members;
   }
@@ -241,6 +383,12 @@ export class Store {
   }
   workflowRun(idValue: string): WorkflowRun | undefined {
     return this.#db.workflowRuns.find((r) => r.id === idValue);
+  }
+  team(idValue: string): AgentTeam | undefined {
+    return this.#db.teams.find((t) => t.id === idValue);
+  }
+  teamRun(idValue: string): TeamRun | undefined {
+    return this.#db.teamRuns.find((r) => r.id === idValue);
   }
   account(idValue: string): ProviderAccount | undefined {
     return this.#db.accounts.find((a) => a.id === idValue);
@@ -353,6 +501,31 @@ export class Store {
     return run;
   }
 
+  upsertTeam(team: AgentTeam): AgentTeam {
+    const index = this.#db.teams.findIndex((t) => t.id === team.id);
+    if (index >= 0) this.#db.teams[index] = team;
+    else this.#db.teams.push(team);
+    this.#touch();
+    this.bus.emit({ type: "team.upsert", team });
+    return team;
+  }
+
+  removeTeam(teamId: string): void {
+    this.#db.teams = this.#db.teams.filter((t) => t.id !== teamId);
+    this.#touch();
+    this.bus.emit({ type: "team.remove", id: teamId });
+  }
+
+  upsertTeamRun(run: TeamRun): TeamRun {
+    const index = this.#db.teamRuns.findIndex((r) => r.id === run.id);
+    if (index >= 0) this.#db.teamRuns[index] = run;
+    else this.#db.teamRuns.push(run);
+    this.#db.teamRuns = this.#db.teamRuns.slice(-150);
+    this.#touch();
+    this.bus.emit({ type: "teamRun.upsert", run });
+    return run;
+  }
+
   upsertSkill(skill: Skill): Skill {
     const index = this.#db.skills.findIndex((s) => s.id === skill.id);
     if (index >= 0) this.#db.skills[index] = skill;
@@ -364,6 +537,13 @@ export class Store {
 
   removeSkill(skillId: string): void {
     this.#db.skills = this.#db.skills.filter((s) => s.id !== skillId);
+    for (const agent of this.#db.agents) {
+      if (agent.skills.includes(skillId)) {
+        agent.skills = agent.skills.filter((id) => id !== skillId);
+        agent.updatedAt = now();
+        this.bus.emit({ type: "agent.upsert", agent });
+      }
+    }
     this.#touch();
     this.bus.emit({ type: "skill.remove", id: skillId });
   }
@@ -641,6 +821,8 @@ export class Store {
       tasks: this.#db.tasks.slice(-500),
       workflows: this.#db.workflows,
       workflowRuns: this.#db.workflowRuns.slice(-50),
+      teams: this.#db.teams,
+      teamRuns: this.#db.teamRuns.slice(-40),
       members: this.#db.members,
       skills: this.#db.skills,
       mcpServers: this.#db.mcpServers,

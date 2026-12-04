@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import type { LibraryFile, LibraryListing } from "@opencrew/contracts";
 import { Avatar, Badge, Button, Card, EmptyState, Input, Modal } from "../components/ui";
-import { Section3DIcon } from "../components/Bevel3DIcons";
+import { Section3DIcon, SubSectionIcon } from "../components/Bevel3DIcons";
 import { cx, formatBytes, timeAgo } from "../lib/format";
 import { useStore } from "../lib/store";
 
@@ -136,21 +136,21 @@ export function LibraryView() {
 
         <div className="space-y-0.5">
           <SidebarButton
-            icon={<Archive size={14} />}
+            icon={<SubSectionIcon name="all" size="sm" active={!selectedAgentId && smartFilter === "all"} />}
             label="All files"
             count={counts.all}
             active={!selectedAgentId && smartFilter === "all"}
             onClick={() => { setSelectedAgentId(""); setSmartFilter("all"); setCategoryFilter("all"); }}
           />
           <SidebarButton
-            icon={<Clock size={14} />}
+            icon={<SubSectionIcon name="recent" size="sm" active={!selectedAgentId && smartFilter === "recent"} />}
             label="Recent"
             count={counts.recent}
             active={!selectedAgentId && smartFilter === "recent"}
             onClick={() => { setSelectedAgentId(""); setSmartFilter("recent"); setCategoryFilter("all"); }}
           />
           <SidebarButton
-            icon={<FileText size={14} />}
+            icon={<SubSectionIcon name="unfoldered" size="sm" active={!selectedAgentId && smartFilter === "unfoldered"} />}
             label="Not in a folder"
             count={counts.unfoldered}
             active={!selectedAgentId && smartFilter === "unfoldered"}
@@ -159,8 +159,11 @@ export function LibraryView() {
         </div>
 
         <div className="flex-1 overflow-y-auto space-y-1">
-          <div className="px-2 py-1 flex items-center justify-between text-[11px] font-medium text-ink-400">
-            <span>Agents</span>
+          <div className="px-2 py-1 flex items-center justify-between text-[11px] font-medium text-ink-300">
+            <span className="inline-flex items-center gap-1.5">
+              <SubSectionIcon name="teammates" size="xs" />
+              <span>Agents</span>
+            </span>
             <button onClick={() => setFolderModalOpen(true)} className="hover:text-ink-100" title="New workspace folder">
               <FolderPlus size={13} />
             </button>
@@ -236,21 +239,22 @@ export function LibraryView() {
         {/* Category Filter Tabs matching Page 5 */}
         <div className="px-6 py-3 flex items-center gap-2 border-b border-ink-800/60 overflow-x-auto">
           {[
-            { id: "all", label: "All", count: counts.all },
-            { id: "image", label: "Images", count: counts.image },
-            { id: "document", label: "Documents", count: counts.document },
-            { id: "spreadsheet", label: "Spreadsheets", count: counts.spreadsheet },
-            { id: "code", label: "Code", count: counts.code },
-            { id: "media", label: "Media", count: counts.media },
+            { id: "all", label: "All", icon: "all" as const, count: counts.all },
+            { id: "image", label: "Images", icon: "image" as const, count: counts.image },
+            { id: "document", label: "Documents", icon: "document" as const, count: counts.document },
+            { id: "spreadsheet", label: "Spreadsheets", icon: "spreadsheet" as const, count: counts.spreadsheet },
+            { id: "code", label: "Code", icon: "code" as const, count: counts.code },
+            { id: "media", label: "Media", icon: "media" as const, count: counts.media },
           ].map((tab) => (
             <button
               key={tab.id}
               onClick={() => setCategoryFilter(tab.id)}
               className={cx(
-                "px-3 h-7 rounded-full text-xs flex items-center gap-1.5 transition-colors shrink-0",
+                "px-2.5 h-7 rounded-full text-xs flex items-center gap-1.5 transition-colors shrink-0",
                 categoryFilter === tab.id ? "bg-ink-800 text-ink-100 font-medium" : "text-ink-400 hover:text-ink-200 hover:bg-ink-900",
               )}
             >
+              <SubSectionIcon name={tab.icon} size="xs" active={categoryFilter === tab.id} />
               <span>{tab.label}</span>
               <span className="text-[11px] text-ink-500">{tab.count}</span>
             </button>
@@ -261,7 +265,7 @@ export function LibraryView() {
         <div className="flex-1 overflow-y-auto p-6">
           {files.length === 0 ? (
             <EmptyState
-              icon={<Archive size={34} />}
+              icon={<Section3DIcon name="library" size="lg" active />}
               title="No files here yet"
               body="Files and images created or attached in agent workspaces appear in your Library automatically."
             />
@@ -426,11 +430,11 @@ function SidebarButton({
     <button
       onClick={onClick}
       className={cx(
-        "w-full flex items-center gap-2.5 px-2.5 h-8 rounded-lg text-xs transition-colors",
+        "w-full flex items-center gap-2.5 px-2 h-8 rounded-lg text-xs transition-colors",
         active ? "bg-ink-800 text-ink-100 font-medium" : "text-ink-300 hover:bg-ink-800/50",
       )}
     >
-      <span className="text-ink-400">{icon}</span>
+      {icon}
       <span className="flex-1 text-left">{label}</span>
       <span className="text-[11px] text-ink-500">{count}</span>
     </button>

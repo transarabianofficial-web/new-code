@@ -223,6 +223,55 @@ check("DM title synced on rename", snapAfterRename.conversations.some((c) => c.i
 const genSkill = await req({ type: "skill.generate", goal: "Design banners in Canva and touch up in Photoshop", agentId: agent.id });
 check("auto skill generated & attached", Boolean(genSkill.id) && snapAfterRename.agents.some((a) => a.id === agent.id));
 
+// Skill Factory + Provider-Agnostic + Specialized Tasks E2E checks
+const agentRead = snapAfterRename.agents.find((a) => a.id === agent.id);
+check("agent defaults to universal providerMode=any", agentRead?.providerMode === "any", agentRead?.providerMode);
+check("agent defaults populated specializedTasks", Array.isArray(agentRead?.specializedTasks) && agentRead.specializedTasks.length > 0, JSON.stringify(agentRead?.specializedTasks));
+const claudeMd = await req({ type: "workspace.read", agentId: agent.id, path: "CLAUDE.md" });
+const geminiMd = await req({ type: "workspace.read", agentId: agent.id, path: "GEMINI.md" });
+check("universal agent syncs CLAUDE.md and GEMINI.md alongside AGENTS.md", Boolean(claudeMd?.content.includes("Nova Studio")) && Boolean(geminiMd?.content.includes("Nova Studio")));
+const customManualSkill = await req({
+  type: "skill.upsert",
+  skill: { name: "SQL Audit Factory", description: "Check queries for injection", instructions: "Inspect parameterized SQL queries.", category: "security", tags: ["sql", "security"] },
+});
+check("Skill Factory manual skill stored", Boolean(customManualSkill.id) && customManualSkill.category === "security");
+const assigned = await req({ type: "skill.assign", skillId: customManualSkill.id, agentIds: [agent.id, gem.id] });
+check("Skill Factory multi-agent skill.assign works", assigned.ok === true && assigned.agentIds.includes(agent.id) && assigned.agentIds.includes(gem.id));
+const genAllSkill = await req({ type: "skill.generate", goal: "Verify deployment endpoints automatically", assignToAll: true });
+const snapAfterAssignAll = await req({ type: "snapshot" });
+check("skill.generate assignToAll attaches across crew", snapAfterAssignAll.agents.every((a) => a.skills.includes(genAllSkill.id)));
+check("Composio Apps unpinned from main rail into More views", !snapAfterAssignAll.settings.pinnedNavItems.includes("composio") && snapAfterAssignAll.settings.pinnedNavItems.includes("skills"));
+
+const importedMd = await req({
+  type: "skill.importFile",
+  name: "release-runbook.md",
+  mime: "text/markdown",
+  dataBase64: Buffer.from("---\nname: Release Runbook\ndescription: Ship builds safely\ncategory: engineering\ntags: [release, qa]\n---\nRun typecheck and E2E smoke.\n", "utf8").toString("base64"),
+  agentIds: [agent.id],
+});
+check("Skill Factory imports .md file as structured skill", importedMd.name === "Release Runbook" && importedMd.sourceFormat === "md" && (importedMd.files?.length ?? 0) === 1);
+
+const exportPdfRes = await fetch(`${baseHttpUrl}/api/skills/${encodeURIComponent(importedMd.id)}/export?format=pdf`);
+const exportPdfBuf = Buffer.from(await exportPdfRes.arrayBuffer());
+check("Skill Factory exports skill as valid PDF", exportPdfRes.status === 200 && exportPdfBuf.toString("latin1").startsWith("%PDF-1.4"));
+
+const importedPdf = await req({
+  type: "skill.importFile",
+  name: "release-runbook.pdf",
+  mime: "application/pdf",
+  dataBase64: exportPdfBuf.toString("base64"),
+});
+check("Skill Factory imports .pdf file and extracts instructions", importedPdf.sourceFormat === "pdf" && importedPdf.instructions.includes("Release Runbook"));
+
+const attachedFileRes = await fetch(`${baseHttpUrl}${importedMd.files[0].url}`);
+check("Skill attached file downloads over HTTP", attachedFileRes.status === 200 && (await attachedFileRes.text()).includes("Run typecheck"));
+
+const syncedSkillFile = await req({ type: "workspace.read", agentId: agent.id, path: "skill-files/release-runbook/release-runbook.md" });
+check("Attached skill file synced to teammate workspace", Boolean(syncedSkillFile?.content.includes("Release Runbook")));
+
+const afterRemove = await req({ type: "skill.removeFile", skillId: importedMd.id, fileId: importedMd.files[0].id });
+check("skill.removeFile detaches stored file", (afterRemove.files?.length ?? 0) === 0);
+
 const compStatus = await req({ type: "composio.status" });
 check("Composio hosted MCP URL configured", compStatus.mcpUrl === "https://connect.composio.dev/mcp" && compStatus.mcpHeaderName === "x-consumer-api-key");
 check("Composio Tool Router meta-tools listed", compStatus.mcpTools?.some((t) => t.name === "COMPOSIO_MANAGE_CONNECTIONS"));
@@ -247,6 +296,13 @@ check("Composio submitAuth connects API-key app", compShopifySubmit.composio?.to
 
 const compPs = await req({ type: "composio.connect", slug: "adobe-photoshop" });
 check("Composio Adobe Photoshop MCP connected", compPs.composio?.toolkits?.some((t) => t.slug === "adobe-photoshop" && t.connected));
+check("Higgsfield AI MCP connected in catalog", compPs.composio?.toolkits?.some((t) => t.slug === "higgsfield" && t.connected && t.enabled));
+check("YouTube connected by default", compPs.composio?.toolkits?.some((t) => t.slug === "youtube" && t.connected && t.enabled));
+check("TikTok connected by default", compPs.composio?.toolkits?.some((t) => t.slug === "tiktok" && t.connected && t.enabled));
+const snapSocial = await req({ type: "hello" }).then(() => fetch(`${baseHttpUrl}/api/health`)).then((r) => r.json());
+check("Server healthy with social & higgsfield MCP", snapSocial.ok === true);
+const compSocial = await req({ type: "composio.connectAll", category: "social" });
+check("Composio social media apps bulk connect works", compSocial.count >= 60);
 const compBulk = await req({ type: "composio.connectAll", category: "design" });
 check("Composio bulk connect works", compBulk.count > 20);
 
@@ -256,6 +312,65 @@ for (const name of ["atlas", "scout", "gem", "forge", "nova", "cipher"]) {
   const r = await fetch(`${baseHttpUrl}/avatars/${name}.png`);
   check(`Uploaded agent avatar ${name}.png served`, r.status === 200 && (r.headers.get("content-type") ?? "").startsWith("image/"));
 }
+for (const sec of ["chat", "agents", "teams", "workflows", "threads", "composio", "schedule", "usage", "library", "providers", "browser", "tasks", "rea", "skills", "help", "settings", "more", "credits"]) {
+  const r = await fetch(`${baseHttpUrl}/icons/3d/${sec}.png`);
+  check(`3dicons.co section icon ${sec}.png served`, r.status === 200 && (r.headers.get("content-type") ?? "").startsWith("image/"));
+}
+
+// Agent Teams & AI Quality Loop E2E
+const snapTeams = await req({ type: "snapshot" });
+check("4 prebuilt domain teams provisioned on startup", ["software-engineering", "data-analysis", "accounting", "graphic-design"].every((d) => snapTeams.teams.some((t) => t.domain === d)));
+check("all 4 prebuilt teams assigned to Team Categories", snapTeams.teams.every((t) => Boolean(t.category)));
+const seTeamE2E = snapTeams.teams.find((t) => t.id === "team_software_eng");
+check("Software Engineering Team expanded with all 14 specialized role agents", seTeamE2E?.members.length === 14);
+const roleCatalogRes = await req({ type: "team.roleCatalog" });
+check("team.roleCatalog returns 14 roles + W3Schools/Tpoint Tech/roadmap.sh platforms", roleCatalogRes.roles?.length === 14 && roleCatalogRes.sharedPlatforms?.some((p) => p.url.includes("w3schools.com")) && roleCatalogRes.sharedPlatforms?.some((p) => p.url.includes("tpointtech.com")));
+check("team agents strictly separated as teamOnly (not mixed with standalone crew)", snapTeams.agents.filter((a) => /^agent_(se|da|acc|gd)_/.test(a.id)).every((a) => a.teamOnly === true) && !agent.teamOnly);
+const memberChatRes = await req({ type: "team.openMemberChat", teamId: "team_software_eng", agentId: "agent_se_frontend" });
+check("team.openMemberChat opens dedicated team-scoped 1-on-1 DM", memberChatRes.conversation?.teamId === "team_software_eng" && memberChatRes.conversation?.agentIds?.[0] === "agent_se_frontend");
+const discussRes = await req({ type: "team.discuss", teamId: "team_data_analysis", problem: "Revenue KPI tie-out mismatch across Q3 cohorts", mode: "all" });
+check("team.discuss starts interconnected all-member huddle", discussRes.started === true && discussRes.participants?.length === 4);
+const roleKnowledgeRes = await req({
+  type: "team.fetchRoleKnowledge",
+  skillId: "skill_se_role_frontend",
+  url: "https://github.com/nilbuild/developer-roadmap/tree/main/roadmaps/frontend/content",
+  teamId: "team_software_eng",
+});
+check("team.fetchRoleKnowledge fetches & attaches live Markdown to role skill", Boolean(roleKnowledgeRes.attachment?.path) && roleKnowledgeRes.skill?.files?.length >= 2);
+check("teams view pinned in left rail by default", snapTeams.settings.pinnedNavItems.includes("teams"));
+check("AI principle skills & MCP presets seeded", snapTeams.skills.some((s) => s.id === "skill_ai_context") && snapTeams.mcpServers.some((m) => m.id === "mcp_github") && snapTeams.mcpServers.some((m) => m.id === "mcp_gitlab"));
+
+const onlineCat = await req({ type: "online.catalog", category: "engineering" });
+check("online.catalog lists curated engineering repos & GitLab/GitHub MCP", onlineCat.resources.some((r) => r.id === "res_mcp_gitlab"));
+
+const customTeam = await req({ type: "team.create", input: { name: "E2E QA Pod", domain: "custom", agentIds: [agent.id] } });
+check("team.create builds team & channel", Boolean(customTeam.id) && customTeam.members.length === 1);
+await req({ type: "team.addMember", teamId: customTeam.id, agentId: gem.id, teamRole: "validator", responsibility: "Independent test validation" });
+const afterMemberSnap = await req({ type: "snapshot" });
+const updatedCustomTeam = afterMemberSnap.teams.find((t) => t.id === customTeam.id);
+check("team.addMember adds existing agent to team & channel", updatedCustomTeam?.members.length === 2);
+
+const installedRes = await req({ type: "team.installResource", teamId: customTeam.id, resourceId: "res_mcp_duckdb" });
+check("team.installResource enables & equips MCP server", installedRes.enabledMcpId === "mcp_duckdb");
+
+const importedOnline = await req({
+  type: "skill.importFromUrl",
+  url: "https://github.com/obra/superpowers/blob/main/skills/test-driven-development/SKILL.md",
+  teamId: customTeam.id,
+});
+check("skill.importFromUrl imports live GitHub SKILL.md to team", importedOnline.skills.length === 1);
+
+const launchedTeamRun = await req({ type: "team.run", teamId: customTeam.id, goal: "Validate login endpoint & pass quality gate", maxRounds: 2 });
+check("team.run starts iterative quality loop", launchedTeamRun.status === "running");
+let finalTeamRun = launchedTeamRun;
+for (let i = 0; i < 40; i += 1) {
+  await new Promise((r) => setTimeout(r, 250));
+  const curSnap = await req({ type: "snapshot" });
+  finalTeamRun = curSnap.teamRuns.find((r) => r.id === launchedTeamRun.id) ?? finalTeamRun;
+  if (finalTeamRun.status !== "running") break;
+}
+check("team.run completed orchestrate -> create -> validate -> quality-gate loop", finalTeamRun.status === "passed" || finalTeamRun.status === "needs-attention", `${finalTeamRun.status} (${finalTeamRun.entries.length} entries)`);
+check("team.run executed both Orchestrator and Validator phases", finalTeamRun.entries.some((e) => e.phase === "orchestrate") && finalTeamRun.entries.some((e) => e.phase === "validate"));
 
 const memEntry = await req({ type: "memory.upsert", entry: { agentId: agent.id, topic: "Brand Colors", summary: "Always use cosmic indigo and mint", pinned: true } });
 check("agent memory persisted", Boolean(memEntry.id));
@@ -271,6 +386,35 @@ const pruned = await req({ type: "conversations.prune", keepConversationId: conv
 check("single-turn unstarred chat auto-pruned", pruned.removed.includes(singleConv.id));
 const snapFinal = await req({ type: "snapshot" });
 check("starred & saved chat preserved after prune", snapFinal.conversations.some((c) => c.id === starConv.id && c.starred && c.saved));
+
+const teamUploadRes = await fetch(`${baseHttpUrl}/api/upload`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({
+    name: "team-spec.txt",
+    mime: "text/plain",
+    dataBase64: Buffer.from("Team deployment checklist & specs", "utf8").toString("base64"),
+    teamId: "team_software_eng",
+  }),
+}).then((r) => r.json());
+check("/api/upload mirrors attachment into team member workspace", Boolean(teamUploadRes.id) && typeof teamUploadRes.path === "string" && teamUploadRes.path.includes("uploads"));
+const teamAttachMsg = await req({
+  type: "message.send",
+  conversationId: seTeamE2E.conversationId,
+  text: "Review attached spec and verify release readiness",
+  attachments: [
+    {
+      id: teamUploadRes.id,
+      name: teamUploadRes.name,
+      kind: "file",
+      mime: teamUploadRes.mime,
+      size: teamUploadRes.size,
+      path: teamUploadRes.path,
+      url: teamUploadRes.url,
+    },
+  ],
+});
+check("message.send on team channel preserves attachments", Array.isArray(teamAttachMsg.attachments) && teamAttachMsg.attachments.length === 1 && teamAttachMsg.attachments[0].name === "team-spec.txt");
 
 const failed = checks.filter((c) => !c.ok);
 console.log(`\n${checks.length - failed.length}/${checks.length} checks passed`);

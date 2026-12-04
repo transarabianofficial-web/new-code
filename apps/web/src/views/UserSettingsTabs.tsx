@@ -21,11 +21,12 @@ import {
   Volume2,
 } from "lucide-react";
 import type { AppSettings, UsageReport } from "@opencrew/contracts";
+import { SubSectionIcon } from "../components/Bevel3DIcons";
 import { Avatar, Badge, Button, Card, Input, Modal, SectionTitle, Select, Toggle } from "../components/ui";
 import { BuyCreditsModal, KEYBOARD_SHORTCUTS, WhatsNewModal } from "../components/CommandPalette";
 import { cx, formatTokens, timeAgo } from "../lib/format";
 import { playTone, sendBrowserNotification, speakReply } from "../lib/sound";
-import { useStore } from "../lib/store";
+import { useStandaloneAgents, useStore } from "../lib/store";
 
 const LOGO_COLORS = [
   "#ec4899",
@@ -78,13 +79,16 @@ export function AppearanceTab({ settings, update }: { settings: AppSettings; upd
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Appearance</h2>
-        <p className="text-xs text-ink-400 mt-1">Customize colors, bubbles, backdrops, and scale on this device.</p>
+      <div className="flex items-center gap-3">
+        <SubSectionIcon name="appearance" size="md" active />
+        <div>
+          <h2 className="text-base font-semibold">Appearance</h2>
+          <p className="text-xs text-ink-400 mt-0.5">Customize colors, bubbles, backdrops, and scale on this device.</p>
+        </div>
       </div>
 
       <Card className="p-4 space-y-4">
-        <SectionTitle>Colors</SectionTitle>
+        <SectionTitle icon="colors">Colors</SectionTitle>
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-sm text-ink-100">Theme</div>
@@ -187,7 +191,7 @@ export function AppearanceTab({ settings, update }: { settings: AppSettings; upd
       </Card>
 
       <Card className="p-4 space-y-4">
-        <SectionTitle>Language and text</SectionTitle>
+        <SectionTitle icon="language">Language and text</SectionTitle>
         <div className="flex items-center justify-between gap-4">
           <div className="text-sm text-ink-100">Language</div>
           <Select value={settings.language} onChange={(e) => update({ language: e.target.value })} className="w-44">
@@ -226,14 +230,17 @@ export function NotificationsTab({ settings, update }: { settings: AppSettings; 
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Notifications</h2>
-        <p className="text-xs text-ink-400 mt-1">Choose what notifies you across servers, agents, and this computer.</p>
+      <div className="flex items-center gap-3">
+        <SubSectionIcon name="notifications" size="md" active />
+        <div>
+          <h2 className="text-base font-semibold">Notifications</h2>
+          <p className="text-xs text-ink-400 mt-0.5">Choose what notifies you across servers, agents, and this computer.</p>
+        </div>
       </div>
 
       <Card className="p-4 space-y-4">
         <div className="flex items-center justify-between">
-          <SectionTitle>What you hear about</SectionTitle>
+          <SectionTitle icon="alerts">What you hear about</SectionTitle>
           <Badge tone="neutral">All my devices</Badge>
         </div>
 
@@ -302,7 +309,7 @@ export function NotificationsTab({ settings, update }: { settings: AppSettings; 
       </Card>
 
       <Card className="px-4 py-2 space-y-1">
-        <SectionTitle>This computer</SectionTitle>
+        <SectionTitle icon="device">This computer</SectionTitle>
         <Toggle
           label="Desktop notifications"
           description="Show system notifications when an agent finishes or needs you."
@@ -379,13 +386,16 @@ export function VoiceTab({ settings, update }: { settings: AppSettings; update: 
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Voice</h2>
-        <p className="text-xs text-ink-400 mt-1">Speech-to-text dictation and spoken replies.</p>
+      <div className="flex items-center gap-3">
+        <SubSectionIcon name="voice" size="md" active />
+        <div>
+          <h2 className="text-base font-semibold">Voice</h2>
+          <p className="text-xs text-ink-400 mt-0.5">Speech-to-text dictation and spoken replies.</p>
+        </div>
       </div>
 
       <Card className="p-4 space-y-4">
-        <SectionTitle>Dictation</SectionTitle>
+        <SectionTitle icon="voice">Dictation</SectionTitle>
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-sm text-ink-100">Model</div>
@@ -421,7 +431,7 @@ export function VoiceTab({ settings, update }: { settings: AppSettings; update: 
       </Card>
 
       <Card className="p-4 space-y-4">
-        <SectionTitle>Spoken replies</SectionTitle>
+        <SectionTitle icon="speech">Spoken replies</SectionTitle>
         <div className="flex items-center justify-between gap-4">
           <div className="text-sm text-ink-100">Model</div>
           <Select value={settings.spokenRepliesModel} onChange={(e) => update({ spokenRepliesModel: e.target.value })} className="w-48">
@@ -470,12 +480,15 @@ export function VoiceTab({ settings, update }: { settings: AppSettings; update: 
 export function KeyboardTab() {
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Keyboard</h2>
-        <p className="text-xs text-ink-400 mt-1">Global keyboard shortcuts across chats, threads, and navigation.</p>
+      <div className="flex items-center gap-3">
+        <SubSectionIcon name="keyboard" size="md" active />
+        <div>
+          <h2 className="text-base font-semibold">Keyboard</h2>
+          <p className="text-xs text-ink-400 mt-0.5">Global keyboard shortcuts across chats, threads, and navigation.</p>
+        </div>
       </div>
       <Card className="px-4 py-2">
-        <SectionTitle>Fixed shortcuts</SectionTitle>
+        <SectionTitle icon="shortcuts">Fixed shortcuts</SectionTitle>
         <div className="divide-y divide-ink-800/60">
           {KEYBOARD_SHORTCUTS.map((s) => (
             <div key={s.label} className="py-2.5 flex items-center justify-between">
@@ -605,7 +618,7 @@ export function ProfileTab() {
       {/* Insights + Most active teammates */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Card className="p-4 space-y-3">
-          <SectionTitle>Insights</SectionTitle>
+          <SectionTitle icon="insights">Insights</SectionTitle>
           <div className="space-y-2 text-xs">
             <div className="flex justify-between">
               <span className="text-ink-400">Most used provider</span>
@@ -625,7 +638,7 @@ export function ProfileTab() {
         </Card>
 
         <Card className="p-4 space-y-3">
-          <SectionTitle>Most active teammates</SectionTitle>
+          <SectionTitle icon="teammates">Most active teammates</SectionTitle>
           <div className="space-y-2">
             {(stats?.mostActiveTeammates ?? []).map((tm) => (
               <div key={tm.agentId} className="flex items-center gap-2 text-xs">
@@ -672,9 +685,12 @@ export function BillingTab() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Billing</h2>
-        <p className="text-xs text-ink-400 mt-1">Manage your license, workspace credits, and server plans.</p>
+      <div className="flex items-center gap-3">
+        <SubSectionIcon name="billing" size="md" active />
+        <div>
+          <h2 className="text-base font-semibold">Billing</h2>
+          <p className="text-xs text-ink-400 mt-0.5">Manage your license, workspace credits, and server plans.</p>
+        </div>
       </div>
 
       <Card className="p-4 flex items-center justify-between gap-4">
@@ -710,15 +726,16 @@ export function BillingTab() {
 
       <Card className="p-4 space-y-3">
         <div className="flex items-center justify-between">
-          <SectionTitle>Activity</SectionTitle>
+          <SectionTitle icon="activity">Activity</SectionTitle>
           <div className="inline-flex rounded-lg border border-ink-800 bg-ink-900 p-0.5 text-xs">
             {(["all", "used", "added"] as const).map((f) => (
               <button
                 key={f}
                 onClick={() => setFilter(f)}
-                className={cx("px-2.5 h-6 rounded capitalize", filter === f ? "bg-ink-800 text-ink-100" : "text-ink-400")}
+                className={cx("px-2.5 h-6 rounded capitalize inline-flex items-center gap-1.5", filter === f ? "bg-ink-800 text-ink-100" : "text-ink-400")}
               >
-                {f}
+                <SubSectionIcon name={f} size="xs" active={filter === f} />
+                <span>{f}</span>
               </button>
             ))}
           </div>
@@ -750,9 +767,12 @@ export function InviteFriendsTab() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Invite friends</h2>
-        <p className="text-xs text-ink-400 mt-1">Share your invite link so teammates can join your local or hosted OpenCrew workspace.</p>
+      <div className="flex items-center gap-3">
+        <SubSectionIcon name="invite" size="md" active />
+        <div>
+          <h2 className="text-base font-semibold">Invite friends</h2>
+          <p className="text-xs text-ink-400 mt-0.5">Share your invite link so teammates can join your local or hosted OpenCrew workspace.</p>
+        </div>
       </div>
 
       <Card className="p-4 space-y-3">
@@ -813,9 +833,12 @@ export function MobileConnectTab() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-base font-semibold">Mobile Connect</h2>
-          <p className="text-xs text-ink-400 mt-1">Open this OpenCrew server from your phone on the local network or via relay.</p>
+        <div className="flex items-center gap-3">
+          <SubSectionIcon name="mobile" size="md" active />
+          <div>
+            <h2 className="text-base font-semibold">Mobile Connect</h2>
+            <p className="text-xs text-ink-400 mt-0.5">Open this OpenCrew server from your phone on the local network or via relay.</p>
+          </div>
         </div>
         <Button size="sm" variant="primary" onClick={() => void openQr()}>
           <Plus size={13} /> Add phone
@@ -836,7 +859,7 @@ export function MobileConnectTab() {
       </Card>
 
       <Card className="p-4 space-y-2">
-        <SectionTitle>Your phones ({store.profile.mobileDevices.length})</SectionTitle>
+        <SectionTitle icon="devices">Your phones ({store.profile.mobileDevices.length})</SectionTitle>
         {store.profile.mobileDevices.map((d) => (
           <div key={d.id} className="flex items-center justify-between py-2 border-t border-ink-800/60 text-xs">
             <div className="flex items-center gap-2">
@@ -921,18 +944,21 @@ function QrPattern({ seed }: { seed: string }) {
 export function AppBehaviorTab({ settings, update }: { settings: AppSettings; update: (p: Partial<AppSettings>) => void }) {
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">App behavior</h2>
-        <p className="text-xs text-ink-400 mt-1">Startup, background keep-alive, and power settings for this computer.</p>
+      <div className="flex items-center gap-3">
+        <SubSectionIcon name="app-behavior" size="md" active />
+        <div>
+          <h2 className="text-base font-semibold">App behavior</h2>
+          <p className="text-xs text-ink-400 mt-0.5">Startup, background keep-alive, and power settings for this computer.</p>
+        </div>
       </div>
       <Card className="px-4 py-2">
-        <SectionTitle>Start and quit</SectionTitle>
+        <SectionTitle icon="power">Start and quit</SectionTitle>
         <Toggle label="Launch at login" description="Start OpenCrew automatically when you sign in." checked={settings.launchAtLogin} onChange={(v) => update({ launchAtLogin: v })} />
         <Toggle label="Restore the last workspace on launch" description="Reopen your active chat or workflow after restarting." checked={settings.restoreLastWorkspace} onChange={(v) => update({ restoreLastWorkspace: v })} />
         <Toggle label="Fast connection to servers" description="Keep WebSocket sessions warm in the background." checked={settings.fastServerConnect} onChange={(v) => update({ fastServerConnect: v })} />
       </Card>
       <Card className="px-4 py-2">
-        <SectionTitle>Background</SectionTitle>
+        <SectionTitle icon="device">Background</SectionTitle>
         <Toggle label="Keep running in the background" description="Continue running workflows and tasks when the window closes." checked={settings.keepRunningInBackground} onChange={(v) => update({ keepRunningInBackground: v })} />
         <Toggle label="Keep this computer awake" description="Prevent sleep while an agent is actively working." checked={settings.keepAwake} onChange={(v) => update({ keepAwake: v })} />
         <Toggle label="Also on battery" description="Keep awake even when running on laptop battery." checked={settings.keepAwakeOnBattery} onChange={(v) => update({ keepAwakeOnBattery: v })} />
@@ -945,18 +971,21 @@ export function DynamicIslandTab({ settings, update }: { settings: AppSettings; 
   const store = useStore();
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Dynamic Island</h2>
-        <p className="text-xs text-ink-400 mt-1">Show live agent activity in a compact floating pill at the top of your workspace.</p>
+      <div className="flex items-center gap-3">
+        <SubSectionIcon name="dynamic-island" size="md" active />
+        <div>
+          <h2 className="text-base font-semibold">Dynamic Island</h2>
+          <p className="text-xs text-ink-400 mt-0.5">Show live agent activity in a compact floating pill at the top of your workspace.</p>
+        </div>
       </div>
       <Card className="px-4 py-2">
-        <SectionTitle>Behavior</SectionTitle>
+        <SectionTitle icon="dynamic-island">Behavior</SectionTitle>
         <Toggle label="Show status at the top of the screen" checked={settings.dynamicIslandEnabled} onChange={(v) => update({ dynamicIslandEnabled: v })} />
         <Toggle label="Show idle island" description="Keep a subtle status pill visible even when all agents are idle." checked={settings.dynamicIslandIdle} onChange={(v) => update({ dynamicIslandIdle: v })} />
         <Toggle label="Show on additional displays" checked={settings.dynamicIslandMultiDisplay} onChange={(v) => update({ dynamicIslandMultiDisplay: v })} />
       </Card>
       <Card className="p-4 space-y-4">
-        <SectionTitle>Size</SectionTitle>
+        <SectionTitle icon="layout">Size</SectionTitle>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {["Built-in display", "External display"].map((disp) => (
             <div key={disp} className="rounded-xl border border-ink-800 bg-ink-950 p-3 flex flex-col items-center gap-3 h-28">
@@ -990,15 +1019,18 @@ export function DynamicIslandTab({ settings, update }: { settings: AppSettings; 
 }
 
 export function AgentDockTab({ settings, update }: { settings: AppSettings; update: (p: Partial<AppSettings>) => void }) {
-  const store = useStore();
+  const standaloneAgents = useStandaloneAgents();
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Agent dock</h2>
-        <p className="text-xs text-ink-400 mt-1">Pin a quick-switch strip of your teammates along the screen edge.</p>
+      <div className="flex items-center gap-3">
+        <SubSectionIcon name="agent-dock" size="md" active />
+        <div>
+          <h2 className="text-base font-semibold">Agent dock</h2>
+          <p className="text-xs text-ink-400 mt-0.5">Pin a quick-switch strip of your teammates along the screen edge.</p>
+        </div>
       </div>
       <Card className="px-4 py-2">
-        <SectionTitle>Behavior</SectionTitle>
+        <SectionTitle icon="agent-dock">Behavior</SectionTitle>
         <Toggle label="Show the agent dock" checked={settings.agentDockEnabled} onChange={(v) => update({ agentDockEnabled: v })} />
         <div className="py-2.5 flex items-center justify-between border-t border-ink-800/60">
           <span className="text-sm text-ink-100">Screen edge</span>
@@ -1026,8 +1058,8 @@ export function AgentDockTab({ settings, update }: { settings: AppSettings; upda
       </Card>
 
       <Card className="p-4 space-y-2">
-        <SectionTitle>Agents on the dock ({store.agents.length})</SectionTitle>
-        {store.agents.map((a) => (
+        <SectionTitle icon="teammates">Agents on the dock ({standaloneAgents.length})</SectionTitle>
+        {standaloneAgents.map((a) => (
           <div key={a.id} className="flex items-center gap-2.5 py-1.5 text-xs">
             <Avatar value={a.avatar} size={22} color={a.color} />
             <span className="font-medium text-ink-100 flex-1">{a.name}</span>
@@ -1044,9 +1076,12 @@ export function ComputerUseTab() {
   const ready = Boolean(store.browserStatus?.executable || store.browserStatus?.connected);
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Computer Use</h2>
-        <p className="text-xs text-ink-400 mt-1">Virtual Browser & Chromium automation powered by CDP and Electron WebContentsView.</p>
+      <div className="flex items-center gap-3">
+        <SubSectionIcon name="computer-use" size="md" active />
+        <div>
+          <h2 className="text-base font-semibold">Computer Use</h2>
+          <p className="text-xs text-ink-400 mt-0.5">Virtual Browser & Chromium automation powered by CDP and Electron WebContentsView.</p>
+        </div>
       </div>
       <Card className="p-5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
@@ -1084,9 +1119,12 @@ export function UpdatesTab({ settings, update }: { settings: AppSettings; update
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-base font-semibold">Updates</h2>
-          <p className="text-xs text-ink-400 mt-1">Release track, changelog, and automatic update preferences.</p>
+        <div className="flex items-center gap-3">
+          <SubSectionIcon name="updates" size="md" active />
+          <div>
+            <h2 className="text-base font-semibold">Updates</h2>
+            <p className="text-xs text-ink-400 mt-0.5">Release track, changelog, and automatic update preferences.</p>
+          </div>
         </div>
         <button onClick={() => setChangelogOpen(true)} className="text-xs text-[var(--color-accent-soft)] hover:underline">
           What's new in OpenCrew

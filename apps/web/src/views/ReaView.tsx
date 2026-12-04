@@ -1,17 +1,19 @@
 import { useState } from "react";
 import { Binary, ExternalLink, FileSearch, Globe, Play, ShieldCheck, Terminal } from "lucide-react";
+import { SubSectionIcon } from "../components/Bevel3DIcons";
 import { Avatar, Button, Card, Input, SectionHeader, Select, Textarea } from "../components/ui";
-import { useStore } from "../lib/store";
+import { useStandaloneAgents, useStore } from "../lib/store";
 
 const TARGETS = [
-  { id: "web", label: "Website / web app", icon: <Globe size={15} />, hint: "URL, routes, network calls, UI behavior" },
-  { id: "electron", label: "Electron / JS app", icon: <FileSearch size={15} />, hint: "ASAR or app directory" },
-  { id: "binary", label: "Native binary", icon: <Binary size={15} />, hint: "Ghidra, IDA, Hopper, LLDB" },
+  { id: "web", label: "Website / web app", icon: <SubSectionIcon name="computer-use" size="sm" active />, hint: "URL, routes, network calls, UI behavior" },
+  { id: "electron", label: "Electron / JS app", icon: <SubSectionIcon name="code" size="sm" active />, hint: "ASAR or app directory" },
+  { id: "binary", label: "Native binary", icon: <SubSectionIcon name="terminal" size="sm" active />, hint: "Ghidra, IDA, Hopper, LLDB" },
 ];
 
 export function ReaView() {
   const store = useStore();
-  const [agentId, setAgentId] = useState(store.agents[0]?.id ?? "");
+  const standaloneAgents = useStandaloneAgents();
+  const [agentId, setAgentId] = useState(standaloneAgents[0]?.id ?? "");
   const [target, setTarget] = useState("");
   const [question, setQuestion] = useState("");
   const [running, setRunning] = useState(false);
@@ -44,7 +46,7 @@ export function ReaView() {
           icon="rea"
           title="REA Lab"
           subtitle="Reverse-engineer any app, then build a clean equivalent in the workspace."
-          actions={<Avatar value={store.agents.find((a) => a.id === agentId)?.avatar ?? "/avatars/scout.png"} size={42} color="#8b5cf6" />}
+          actions={<Avatar value={store.agents.find((a) => a.id === agentId)?.avatar ?? "/avatars/scout.png"} size={56} color="#8b5cf6" status={store.agents.find((a) => a.id === agentId)?.status} />}
         />
 
         <Card className="p-5">
@@ -63,7 +65,7 @@ export function ReaView() {
                 <label className="text-xs font-medium text-ink-300">Agent</label>
                 <Select value={agentId} onChange={(e) => setAgentId(e.target.value)} className="mt-1.5 w-full">
                   <option value="">Select an agent</option>
-                  {store.agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+                  {standaloneAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
                 </Select>
               </div>
               <div>
@@ -88,7 +90,10 @@ export function ReaView() {
 
         <div className="grid grid-cols-2 gap-4 mt-5">
           <Card className="p-4">
-            <div className="flex items-center gap-2 text-sm font-medium"><Terminal size={15} /> REA MCP server</div>
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <SubSectionIcon name="mcp" size="xs" active />
+              <span>REA MCP server</span>
+            </div>
             <p className="text-xs text-ink-400 mt-1.5 leading-relaxed">
               {reaMcp ? `${reaMcp.name} · ${reaMcp.command} ${reaMcp.args.join(" ")}` : "Not configured"}
             </p>
@@ -100,7 +105,10 @@ export function ReaView() {
             </Button>
           </Card>
           <Card className="p-4">
-            <div className="flex items-center gap-2 text-sm font-medium"><ShieldCheck size={15} /> Evidence-first workflow</div>
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <SubSectionIcon name="server-general" size="xs" active />
+              <span>Evidence-first workflow</span>
+            </div>
             <ol className="text-xs text-ink-400 mt-1.5 space-y-1 list-decimal ml-4 leading-relaxed">
               <li>Observe the target with REA tools.</li>
               <li>Record EVIDENCE.md with modules, requests and strings.</li>
@@ -113,7 +121,10 @@ export function ReaView() {
 
         {reaSkill && (
           <Card className="p-4 mt-4">
-            <div className="flex items-center gap-2 text-sm font-medium"><FileSearch size={15} /> {reaSkill.name}</div>
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <SubSectionIcon name="skills-mcp" size="xs" active />
+              <span>{reaSkill.name}</span>
+            </div>
             <p className="text-xs text-ink-400 mt-1">{reaSkill.description}</p>
             <a href="https://github.com/morluto/rea" target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-xs text-[var(--color-accent-soft)] mt-2 hover:underline">
               morluto/rea on GitHub <ExternalLink size={11} />

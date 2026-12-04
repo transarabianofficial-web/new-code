@@ -1,7 +1,8 @@
 import React from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { cx } from "../lib/format";
-import { Section3DIcon, type SectionIconId } from "./Bevel3DIcons";
+import { Section3DIcon, SubSectionIcon, type SectionIconId, type SubIconId } from "./Bevel3DIcons";
+import { LivingEyesOverlay, useLivingAgent } from "./AgentLivingAvatar";
 import { triggerAnimePop } from "./MotionStudio";
 
 export interface AgentAvatarOption {
@@ -12,12 +13,12 @@ export interface AgentAvatarOption {
 }
 
 export const AGENT_AVATARS: readonly AgentAvatarOption[] = [
-  { id: "atlas", label: "Atlas · Headphones", path: "/avatars/atlas.png", accent: "#2563eb" },
-  { id: "scout", label: "Scout · Top Hat", path: "/avatars/scout.png", accent: "#84cc16" },
-  { id: "gem", label: "Gem · Glasses", path: "/avatars/gem.png", accent: "#eab308" },
-  { id: "forge", label: "Forge · Hard Hat", path: "/avatars/forge.png", accent: "#ef4444" },
-  { id: "nova", label: "Nova · Sunhat", path: "/avatars/nova.png", accent: "#ec4899" },
-  { id: "cipher", label: "Cipher · Beanie", path: "/avatars/cipher.png", accent: "#8b5cf6" },
+  { id: "01", label: "AGENT 01 · Headphones", path: "/avatars/atlas.png", accent: "#2563eb" },
+  { id: "02", label: "AGENT 02 · Top Hat", path: "/avatars/scout.png", accent: "#84cc16" },
+  { id: "03", label: "AGENT 03 · Glasses", path: "/avatars/gem.png", accent: "#eab308" },
+  { id: "04", label: "AGENT 04 · Hard Hat", path: "/avatars/forge.png", accent: "#ef4444" },
+  { id: "05", label: "AGENT 05 · Sunhat", path: "/avatars/nova.png", accent: "#ec4899" },
+  { id: "06", label: "AGENT 06 · Beanie", path: "/avatars/cipher.png", accent: "#8b5cf6" },
 ] as const;
 
 const LEGACY_EMOJI_AVATAR_MAP: Record<string, string> = {
@@ -209,10 +210,21 @@ export function SectionHeader({
   );
 }
 
-export function SectionTitle({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
+export function SectionTitle({
+  icon,
+  children,
+  action,
+}: {
+  icon?: SubIconId;
+  children: React.ReactNode;
+  action?: React.ReactNode;
+}) {
   return (
     <div className="flex items-center justify-between mb-3">
-      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">{children}</h3>
+      <h3 className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-ink-300">
+        {icon && <SubSectionIcon name={icon} size="xs" />}
+        <span>{children}</span>
+      </h3>
       {action}
     </div>
   );
@@ -347,42 +359,179 @@ export function Spinner({ className }: { className?: string }) {
 
 export function Avatar({
   value,
-  size = 32,
+  size = 36,
   color,
+  status,
+  interactive = true,
   className,
 }: {
   value: string;
   size?: number;
   color?: string;
+  status?: string;
+  interactive?: boolean;
   className?: string;
 }) {
   const { src, fallbackText } = resolveAvatarSrc(value);
   const accent = color || "#6c5ce7";
-  const radius = size >= 48 ? "rounded-2xl" : size >= 28 ? "rounded-xl" : "rounded-lg";
+  const living = useLivingAgent({ src, status, interactive, maxTiltDeg: 14 });
+
+  if (!src) {
+    return (
+      <div
+        className={cx(
+          "rounded-2xl relative flex items-center justify-center shrink-0 border border-[var(--line-strong)] bevel-pill select-none",
+          className,
+        )}
+        style={{ width: size, height: size, fontSize: Math.round(size * 0.5) }}
+      >
+        <span className="text-ink-100 font-semibold">{fallbackText}</span>
+      </div>
+    );
+  }
+
   return (
     <div
+      ref={living.rootRef}
+      data-agent-living="1"
+      data-blinking={living.blinking ? "1" : "0"}
+      data-working={living.working ? "1" : "0"}
+      data-gaze={`${living.gaze.nx.toFixed(2)},${living.gaze.ny.toFixed(2)}`}
       className={cx(
-        radius,
-        "relative flex items-center justify-center shrink-0 overflow-hidden border border-[var(--line-strong)] select-none",
+        "agent-3d-scene relative flex items-center justify-center shrink-0 select-none touch-none",
         className,
       )}
-      style={{
-        width: size,
-        height: size,
-        fontSize: Math.round(size * 0.5),
-        background: `linear-gradient(180deg, #eff6ff 0%, #dbeafe 100%)`,
-        boxShadow:
-          size >= 32
-            ? `inset 0 1.5px 0 rgba(255,255,255,0.85), inset 0 -2px 0 rgba(15,23,42,0.22), 0 6px 16px -6px ${accent}66`
-            : `inset 0 1px 0 rgba(255,255,255,0.75), inset 0 -1px 0 rgba(15,23,42,0.2)`,
-      }}
+      style={{ width: size, height: size }}
     >
-      {src ? (
-        <img src={src} alt="" className="w-full h-full object-cover" draggable={false} />
-      ) : (
-        <span className="text-ink-900 font-semibold">{fallbackText}</span>
+      <div
+        className="relative w-full h-full aspect-square transition-transform duration-150 ease-out"
+        style={{
+          transform: `perspective(520px) translate3d(${living.moveX.toFixed(2)}px, ${living.moveY.toFixed(2)}px, ${living.pointerActive ? 12 : 6}px) rotateX(${living.tiltRx.toFixed(2)}deg) rotateY(${living.tiltRy.toFixed(2)}deg) scale(${living.pointerActive ? 1.07 : 1})`,
+          filter: `drop-shadow(0 ${Math.max(4, Math.round(size * 0.13))}px ${Math.max(6, Math.round(size * 0.22))}px rgba(0,0,0,0.52)) drop-shadow(0 0 ${Math.max(5, Math.round(size * 0.16))}px ${accent}38)`,
+        }}
+      >
+        <img src={src} alt="" draggable={false} className="w-full h-full object-contain" />
+        {living.rig && (
+          <LivingEyesOverlay
+            rig={living.rig}
+            gaze={living.gaze}
+            blinking={living.blinking}
+            pointerActive={living.pointerActive}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Large interactive 3D perspective stage for transparent agent characters:
+ * cursor/touch gaze tracking, 3D tilt & lean toward pointer, natural & working eye blinks,
+ * ambient rim glow, Z-pop elevation, and ground shadow disc.
+ */
+export function AgentStage3D({
+  value,
+  size = 152,
+  color,
+  status,
+  className,
+  interactive = true,
+}: {
+  value: string;
+  size?: number;
+  color?: string;
+  status?: string;
+  className?: string;
+  interactive?: boolean;
+}) {
+  const { src, fallbackText } = resolveAvatarSrc(value);
+  const accent = color || "#6c5ce7";
+  const living = useLivingAgent({ src, status, interactive, maxTiltDeg: 17 });
+
+  return (
+    <div
+      ref={living.rootRef}
+      data-agent-living="1"
+      data-blinking={living.blinking ? "1" : "0"}
+      data-working={living.working ? "1" : "0"}
+      data-gaze={`${living.gaze.nx.toFixed(2)},${living.gaze.ny.toFixed(2)}`}
+      className={cx(
+        "agent-3d-scene relative flex items-center justify-center shrink-0 select-none touch-none cursor-grab active:cursor-grabbing",
+        className,
       )}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/[0.14] via-transparent to-black/15" />
+      style={{ width: size, height: Math.round(size * 1.06) }}
+    >
+      {/* Ambient 3D backdrop aura behind Z-plane (smooth non-blurred radial falloff prevents preserve-3d box clipping) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -inset-6 rounded-full opacity-75 transition-opacity duration-300"
+        style={{
+          background: `radial-gradient(circle at 50% 46%, ${accent}48 0%, ${accent}18 38%, transparent 66%)`,
+          transform: "translateZ(-28px)",
+        }}
+      />
+
+      {/* Orbital 3D ring */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-3 rounded-full border border-white/10"
+        style={{
+          transform: "translateZ(-16px) rotateX(68deg)",
+          boxShadow: `0 0 24px -4px ${accent}55, inset 0 0 18px ${accent}25`,
+        }}
+      />
+
+      {/* Ground perspective shadow */}
+      <div
+        aria-hidden="true"
+        className="agent-3d-shadow pointer-events-none absolute bottom-1 left-1/2 rounded-full blur-md"
+        style={{
+          width: Math.round(size * 0.62),
+          height: Math.round(size * 0.16),
+          background: `radial-gradient(ellipse at center, rgba(0,0,0,0.68) 0%, ${accent}33 55%, transparent 80%)`,
+        }}
+      />
+
+      {/* Floating 3D Character (exact 1:1 square inner stage so eye SVG aligns cleanly) */}
+      <div
+        className={cx("agent-3d-stage relative z-10 w-[90%] aspect-square flex items-center justify-center", !living.pointerActive && "agent-3d-float")}
+        style={
+          living.pointerActive
+            ? {
+                transform: `translate3d(${(living.moveX * 1.4).toFixed(2)}px, ${(living.moveY * 1.4).toFixed(2)}px, 34px) scale(1.06) rotateX(${living.tiltRx.toFixed(2)}deg) rotateY(${living.tiltRy.toFixed(2)}deg)`,
+              }
+            : undefined
+        }
+      >
+        {src ? (
+          <div className="relative w-full h-full aspect-square">
+            <img
+              src={src}
+              alt=""
+              draggable={false}
+              className="w-full h-full object-contain"
+            />
+            {living.rig && (
+              <LivingEyesOverlay
+                rig={living.rig}
+                gaze={living.gaze}
+                blinking={living.blinking}
+                pointerActive={living.pointerActive}
+              />
+            )}
+          </div>
+        ) : (
+          <span className="text-4xl font-semibold text-ink-100">{fallbackText}</span>
+        )}
+      </div>
+
+      {/* Live status pulse indicator on the 3D floor */}
+      {living.working && (
+        <span
+          aria-hidden="true"
+          className="absolute bottom-2 right-3 h-3.5 w-3.5 rounded-full bg-amber-400 border-2 border-ink-950 pulse-dot z-20"
+        />
+      )}
     </div>
   );
 }
@@ -396,7 +545,7 @@ export function AvatarPicker({
 }) {
   const resolved = resolveAvatarSrc(value).src;
   return (
-    <div className="grid grid-cols-6 gap-2">
+    <div className="grid grid-cols-6 gap-2.5">
       {AGENT_AVATARS.map((item) => {
         const active = resolved === item.path;
         return (
@@ -409,14 +558,14 @@ export function AvatarPicker({
             }}
             title={item.label}
             className={cx(
-              "group flex flex-col items-center gap-1 p-1.5 rounded-xl border transition-all",
+              "group flex flex-col items-center gap-1 p-2 rounded-2xl border transition-all",
               active
-                ? "bevel-card border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/35"
+                ? "bevel-card border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/40"
                 : "bevel-btn",
             )}
           >
-            <Avatar value={item.path} size={42} color={item.accent} className="group-hover:scale-105 transition-transform" />
-            <span className="text-[10px] text-ink-200 font-medium truncate max-w-full capitalize">{item.id}</span>
+            <Avatar value={item.path} size={54} color={item.accent} className="group-hover:scale-110 transition-transform" />
+            <span className="text-[10px] text-ink-200 font-semibold tracking-wider truncate max-w-full">AGENT {item.id}</span>
           </button>
         );
       })}

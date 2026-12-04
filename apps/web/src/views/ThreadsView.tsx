@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, CheckCircle2, ChevronDown, Clock, AlertCircle, Mic, MicOff, MessageSquare } from "lucide-react";
+import { ArrowUp, CheckCircle2, ChevronDown, Clock, AlertCircle, Mic, MicOff } from "lucide-react";
 import { Avatar, Badge, EmptyState, SectionHeader } from "../components/ui";
+import { Section3DIcon } from "../components/Bevel3DIcons";
 import { cx, timeAgo } from "../lib/format";
-import { useStore } from "../lib/store";
+import { isTeamOnlyAgent, useStandaloneAgents, useStore } from "../lib/store";
 
 export function ThreadsView() {
   const store = useStore();
-  const [selectedAgentId, setSelectedAgentId] = useState<string>(store.agents[0]?.id ?? "");
+  const standaloneAgents = useStandaloneAgents();
+  const [selectedAgentId, setSelectedAgentId] = useState<string>(standaloneAgents[0]?.id ?? "");
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [sending, setSending] = useState(false);
@@ -14,14 +16,20 @@ export function ThreadsView() {
   const recRef = useRef<{ stop: () => void } | null>(null);
 
   useEffect(() => {
-    if (!selectedAgentId && store.agents[0]) setSelectedAgentId(store.agents[0].id);
-  }, [selectedAgentId, store.agents]);
+    if (!selectedAgentId && standaloneAgents[0]) setSelectedAgentId(standaloneAgents[0].id);
+  }, [selectedAgentId, standaloneAgents]);
 
-  const selectedAgent = store.agents.find((a) => a.id === selectedAgentId) ?? store.agents[0];
+  const selectedAgent = standaloneAgents.find((a) => a.id === selectedAgentId) ?? standaloneAgents[0];
 
   const threads = useMemo(() => {
+    const teamChannelIds = new Set(store.teams.map((t) => t.conversationId));
     return store.conversations
-      .filter((c) => !c.archived)
+      .filter((c) => {
+        if (c.archived || c.teamId || teamChannelIds.has(c.id)) return false;
+        const ag = store.agents.find((a) => a.id === c.agentIds[0]);
+        if (c.kind === "dm" && isTeamOnlyAgent(ag)) return false;
+        return true;
+      })
       .map((conv) => {
         const agent = store.agents.find((a) => a.id === conv.agentIds[0]);
         const msgs = store.messages.filter((m) => m.conversationId === conv.id);
@@ -119,7 +127,7 @@ export function ThreadsView() {
             </button>
             {agentMenuOpen && (
               <div className="absolute left-0 top-10 z-30 w-60 rounded-xl border border-ink-700 glass-popover p-1.5 shadow-2xl">
-                {store.agents.map((agent) => (
+                {standaloneAgents.map((agent) => (
                   <button
                     key={agent.id}
                     onClick={() => {
@@ -131,7 +139,7 @@ export function ThreadsView() {
                       agent.id === selectedAgent?.id ? "bg-ink-700/70 text-ink-100" : "text-ink-300 hover:bg-ink-800",
                     )}
                   >
-                    <Avatar value={agent.avatar} size={22} color={agent.color} />
+                    <Avatar value={agent.avatar} size={22} color={agent.color} status={agent.status} />
                     <div className="min-w-0 flex-1">
                       <div className="font-medium truncate">{agent.name}</div>
                       <div className="text-[10px] text-ink-400 truncate">{agent.provider}/{agent.model}</div>
@@ -207,7 +215,7 @@ export function ThreadsView() {
                     {status === "needs-you" ? (conv.unread > 0 ? `${conv.unread} unread` : "Needs reply") : "Answered"}
                   </Badge>
                   <span className="text-[11px] text-ink-500 shrink-0 hidden sm:inline">{timeAgo(conv.lastMessageAt ?? conv.createdAt)}</span>
-                  {agent && <Avatar value={agent.avatar} size={22} color={agent.color} />}
+                  {agent && <Avatar value={agent.avatar} size={22} color={agent.color} status={agent.status} />}
                 </button>
               ))}
             </div>
@@ -235,12 +243,12 @@ export function ThreadsView() {
                   {status === "working" ? (
                     <Clock size={15} className="text-amber-400 animate-spin shrink-0" />
                   ) : (
-                    <MessageSquare size={15} className="text-ink-500 shrink-0" />
+                    <Section3DIcon name="threads" size="xs" />
                   )}
                   <span className="flex-1 text-sm text-ink-200 truncate">{conv.title}</span>
                   <Badge tone={status === "working" ? "yellow" : "neutral"}>{status === "working" ? "Working" : "Idle"}</Badge>
                   <span className="text-[11px] text-ink-500 shrink-0">{timeAgo(conv.lastMessageAt ?? conv.createdAt)}</span>
-                  {agent && <Avatar value={agent.avatar} size={22} color={agent.color} />}
+                  {agent && <Avatar value={agent.avatar} size={22} color={agent.color} status={agent.status} />}
                 </button>
               ))}
             </div>
@@ -249,7 +257,7 @@ export function ThreadsView() {
 
         {threads.length === 0 && (
           <EmptyState
-            icon={<MessageSquare size={34} />}
+            icon={<Section3DIcon name="threads" size="lg" active />}
             title="No threads yet"
             body="Ask any agent a question above to kick off your first thread."
           />

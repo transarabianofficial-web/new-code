@@ -2,34 +2,17 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
-  Bell,
   ChevronRight,
-  CreditCard,
-  Download,
   ExternalLink,
-  Gift,
-  KeyRound,
-  Keyboard,
-  Laptop,
-  Mic,
-  Monitor,
-  Palette,
   RefreshCw,
   Search,
-  Server,
-  Shield,
-  Sliders,
-  Smartphone,
-  Sparkles,
   Trash2,
-  User,
-  Wrench,
   X,
 } from "lucide-react";
 import type { AppSettings, ProviderId } from "@opencrew/contracts";
 import { BUILTIN_MODELS, PROVIDERS } from "@opencrew/contracts";
 import { Badge, Button, Card, Input, SectionTitle, Select, Toggle } from "../components/ui";
-import { Section3DIcon } from "../components/Bevel3DIcons";
+import { Section3DIcon, SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
 import { useStore } from "../lib/store";
 import { cx } from "../lib/format";
 import {
@@ -51,33 +34,33 @@ import {
 interface SettingsItem {
   id: string;
   label: string;
-  icon: React.ReactNode;
+  icon: SubIconId;
   group: "main" | "account" | "device";
   keywords: string;
 }
 
 const USER_TABS: SettingsItem[] = [
-  { id: "general", label: "General", icon: <Sliders size={14} />, group: "main", keywords: "enter send sort chats unread steps compact links analytics" },
-  { id: "appearance", label: "Appearance", icon: <Palette size={14} />, group: "main", keywords: "theme dark light color bubble background backdrop language size blur glass" },
-  { id: "notifications", label: "Notifications", icon: <Bell size={14} />, group: "main", keywords: "desktop preview sound test chime needs me" },
-  { id: "voice", label: "Voice", icon: <Mic size={14} />, group: "main", keywords: "dictation speech spoken replies tts speed" },
-  { id: "keyboard", label: "Keyboard", icon: <Keyboard size={14} />, group: "main", keywords: "shortcuts hotkeys ctrl k" },
-  { id: "profile", label: "Profile", icon: <User size={14} />, group: "account", keywords: "tokens streak heatmap handle share edit profile" },
-  { id: "billing", label: "Billing", icon: <CreditCard size={14} />, group: "account", keywords: "license credits buy packs activity plans" },
-  { id: "invite", label: "Invite friends", icon: <Gift size={14} />, group: "account", keywords: "referral link credit" },
-  { id: "mobile", label: "Mobile Connect", icon: <Smartphone size={14} />, group: "account", keywords: "qr phone pair code link" },
-  { id: "app-behavior", label: "App behavior", icon: <Laptop size={14} />, group: "device", keywords: "launch login restore background awake battery" },
-  { id: "dynamic-island", label: "Dynamic Island", icon: <Sparkles size={14} />, group: "device", keywords: "pill status width display" },
-  { id: "agent-dock", label: "Agent dock", icon: <Monitor size={14} />, group: "device", keywords: "edge dock size unread finished" },
-  { id: "computer-use", label: "Computer Use", icon: <Monitor size={14} />, group: "device", keywords: "chromium browser electron readiness" },
-  { id: "updates", label: "Updates", icon: <Download size={14} />, group: "device", keywords: "version track changelog restart" },
+  { id: "general", label: "General", icon: "general", group: "main", keywords: "enter send sort chats unread steps compact links analytics" },
+  { id: "appearance", label: "Appearance", icon: "appearance", group: "main", keywords: "theme dark light color bubble background backdrop language size blur glass" },
+  { id: "notifications", label: "Notifications", icon: "notifications", group: "main", keywords: "desktop preview sound test chime needs me" },
+  { id: "voice", label: "Voice", icon: "voice", group: "main", keywords: "dictation speech spoken replies tts speed" },
+  { id: "keyboard", label: "Keyboard", icon: "keyboard", group: "main", keywords: "shortcuts hotkeys ctrl k" },
+  { id: "profile", label: "Profile", icon: "profile", group: "account", keywords: "tokens streak heatmap handle share edit profile" },
+  { id: "billing", label: "Billing", icon: "billing", group: "account", keywords: "license credits buy packs activity plans" },
+  { id: "invite", label: "Invite friends", icon: "invite", group: "account", keywords: "referral link credit" },
+  { id: "mobile", label: "Mobile Connect", icon: "mobile", group: "account", keywords: "qr phone pair code link" },
+  { id: "app-behavior", label: "App behavior", icon: "app-behavior", group: "device", keywords: "launch login restore background awake battery" },
+  { id: "dynamic-island", label: "Dynamic Island", icon: "dynamic-island", group: "device", keywords: "pill status width display" },
+  { id: "agent-dock", label: "Agent dock", icon: "agent-dock", group: "device", keywords: "edge dock size unread finished" },
+  { id: "computer-use", label: "Computer Use", icon: "computer-use", group: "device", keywords: "chromium browser electron readiness" },
+  { id: "updates", label: "Updates", icon: "updates", group: "device", keywords: "version track changelog restart" },
 ];
 
-const SERVER_TABS = [
-  { id: "server-general", label: "General & Privacy", icon: <Shield size={14} /> },
-  { id: "providers", label: "Providers & Pool", icon: <KeyRound size={14} /> },
-  { id: "skills-mcp", label: "Skills & MCP", icon: <Wrench size={14} /> },
-  { id: "server", label: "Server & Export", icon: <Server size={14} /> },
+const SERVER_TABS: { id: string; label: string; icon: SubIconId }[] = [
+  { id: "server-general", label: "General & Privacy", icon: "server-general" },
+  { id: "providers", label: "Providers & Pool", icon: "providers" },
+  { id: "skills-mcp", label: "Skills & MCP", icon: "skills-mcp" },
+  { id: "server", label: "Server & Export", icon: "server" },
 ];
 
 export function SettingsView() {
@@ -182,11 +165,11 @@ export function SettingsView() {
                           key={item.id}
                           onClick={() => setTab(item.id)}
                           className={cx(
-                            "w-full flex items-center gap-2.5 px-2.5 h-8 rounded-lg text-xs transition-colors",
+                            "w-full flex items-center gap-2.5 px-2 h-8 rounded-lg text-xs transition-colors",
                             tab === item.id ? "bg-ink-800 text-ink-100 font-medium" : "text-ink-300 hover:bg-ink-800/60",
                           )}
                         >
-                          <span className={tab === item.id ? "text-[var(--color-accent-soft)]" : "text-ink-400"}>{item.icon}</span>
+                          <SubSectionIcon name={item.icon} size="sm" active={tab === item.id} />
                           <span>{item.label}</span>
                         </button>
                       ))}
@@ -200,9 +183,7 @@ export function SettingsView() {
                   onClick={() => switchToServer("server-general")}
                   className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl border border-ink-800 bg-ink-900 hover:bg-ink-800 transition-colors text-left"
                 >
-                  <span className="h-6 w-6 rounded-md bg-orange-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
-                    O
-                  </span>
+                  <SubSectionIcon name="server" size="sm" active />
                   <span className="text-xs font-medium text-ink-200 flex-1 truncate">Local server settings</span>
                   <ChevronRight size={14} className="text-ink-400" />
                 </button>
@@ -217,8 +198,8 @@ export function SettingsView() {
                 >
                   <ArrowLeft size={13} /> Back to your settings
                 </button>
-                <div className="flex items-center gap-2">
-                  <span className="h-6 w-6 rounded-md bg-orange-600 text-white text-xs font-bold flex items-center justify-center">O</span>
+                <div className="flex items-center gap-2.5">
+                  <SubSectionIcon name="server" size="sm" active />
                   <h1 className="text-sm font-semibold">Local server settings</h1>
                 </div>
               </div>
@@ -228,11 +209,11 @@ export function SettingsView() {
                     key={item.id}
                     onClick={() => setTab(item.id)}
                     className={cx(
-                      "w-full flex items-center gap-2.5 px-2.5 h-8 rounded-lg text-xs transition-colors",
+                      "w-full flex items-center gap-2.5 px-2 h-8 rounded-lg text-xs transition-colors",
                       tab === item.id ? "bg-ink-800 text-ink-100 font-medium" : "text-ink-300 hover:bg-ink-800/60",
                     )}
                   >
-                    <span className={tab === item.id ? "text-[var(--color-accent-soft)]" : "text-ink-400"}>{item.icon}</span>
+                    <SubSectionIcon name={item.icon} size="sm" active={tab === item.id} />
                     <span>{item.label}</span>
                   </button>
                 ))}
@@ -273,13 +254,16 @@ export function SettingsView() {
 function UserGeneralTab({ settings, update }: { settings: AppSettings; update: (patch: Partial<AppSettings>) => void }) {
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">General</h2>
-        <p className="text-xs text-ink-400 mt-1">Preferences for conversations, layout, and permissions on this device.</p>
+      <div className="flex items-center gap-3">
+        <SubSectionIcon name="general" size="md" active />
+        <div>
+          <h2 className="text-base font-semibold">General</h2>
+          <p className="text-xs text-ink-400 mt-0.5">Preferences for conversations, layout, and permissions on this device.</p>
+        </div>
       </div>
 
       <Card className="px-4 py-2">
-        <SectionTitle>Conversations</SectionTitle>
+        <SectionTitle icon="conversations">Conversations</SectionTitle>
         <div className="py-2.5 flex items-center justify-between gap-4">
           <div>
             <div className="text-sm text-ink-100">Send shortcut</div>
@@ -340,7 +324,7 @@ function UserGeneralTab({ settings, update }: { settings: AppSettings; update: (
       </Card>
 
       <Card className="px-4 py-2">
-        <SectionTitle>Permissions</SectionTitle>
+        <SectionTitle icon="permissions">Permissions</SectionTitle>
         <Toggle
           label="Link analytics to my account"
           description="Chats, files and prompts are never sent. Keep off for anonymous local install metrics only."
@@ -355,13 +339,16 @@ function UserGeneralTab({ settings, update }: { settings: AppSettings; update: (
 function ServerPrivacyAndGeneralTab({ settings, update }: { settings: AppSettings; update: (patch: Partial<AppSettings>) => void }) {
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">General & Privacy</h2>
-        <p className="text-xs text-ink-400 mt-1">Server-wide defaults, remote media blocking, and agent execution policies.</p>
+      <div className="flex items-center gap-3">
+        <SubSectionIcon name="server-general" size="md" active />
+        <div>
+          <h2 className="text-base font-semibold">General & Privacy</h2>
+          <p className="text-xs text-ink-400 mt-0.5">Server-wide defaults, remote media blocking, and agent execution policies.</p>
+        </div>
       </div>
 
       <Card className="px-4 py-2">
-        <SectionTitle>Privacy</SectionTitle>
+        <SectionTitle icon="privacy">Privacy</SectionTitle>
         <Toggle
           label="Load remote content in chats"
           description="Off by default. Chats will not fetch remote images from external websites until you click Load once."
@@ -389,7 +376,7 @@ function ServerPrivacyAndGeneralTab({ settings, update }: { settings: AppSetting
       </Card>
 
       <Card className="px-4 py-2">
-        <SectionTitle>Auto-continuation</SectionTitle>
+        <SectionTitle icon="automation">Auto-continuation</SectionTitle>
         <Toggle
           label="Keep working automatically"
           description="Continue long tasks automatically until done or no-progress cap is reached."
@@ -438,9 +425,12 @@ function ProvidersTab() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Providers & Account Pool</h2>
-        <p className="text-xs text-ink-400 mt-1">Bring up to 100 accounts per provider with automatic Fill first or Spread routing.</p>
+      <div className="flex items-center gap-3">
+        <Section3DIcon name="providers" size="md" active />
+        <div>
+          <h2 className="text-base font-semibold">Providers & Account Pool</h2>
+          <p className="text-xs text-ink-400 mt-0.5">Bring up to 100 accounts per provider with automatic Fill first or Spread routing.</p>
+        </div>
       </div>
 
       <CliInstaller />
@@ -484,7 +474,7 @@ function ProvidersTab() {
       </Card>
 
       <Card className="p-4">
-        <SectionTitle>Account pool</SectionTitle>
+        <SectionTitle icon="pool">Account pool</SectionTitle>
         <div className="py-2.5">
           <label className="text-sm text-ink-100">Pool strategy</label>
           <p className="text-xs text-ink-400 mt-0.5 mb-2">Fill first drains one account. Spread picks the account with the most headroom.</p>
@@ -587,7 +577,7 @@ function FreeModelsDirectory() {
     <Card className="p-4 space-y-3">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <SectionTitle>Free &amp; Open-Source Models ({combined.length})</SectionTitle>
+          <SectionTitle icon="opensource">Free &amp; Open-Source Models ({combined.length})</SectionTitle>
           <p className="text-xs text-ink-400 -mt-2">
             Zero-cost &amp; open-weight models integrated into OpenCode, Gemini, Claude, Codex (--oss), Qwen Code, OpenRouter &amp; Ollama.
           </p>
@@ -671,18 +661,28 @@ function SkillsAndMcpTab() {
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between gap-4">
-        <div>
-          <h2 className="text-base font-semibold">Skills &amp; MCP</h2>
-          <p className="text-xs text-ink-400 mt-1">Shared skills, Composio app integrations, and MCP servers with per-agent isolation.</p>
+        <div className="flex items-center gap-3">
+          <Section3DIcon name="skills" size="md" active />
+          <div>
+            <h2 className="text-base font-semibold">Skills &amp; MCP</h2>
+            <p className="text-xs text-ink-400 mt-0.5">Shared skills, Composio app integrations, and MCP servers with per-agent isolation.</p>
+          </div>
         </div>
-        <Button size="sm" variant="primary" onClick={() => store.setView({ kind: "composio" })}>
-          Open Composio Hub
-        </Button>
+        <div className="flex items-center gap-2 shrink-0">
+          <Button size="sm" variant="secondary" onClick={() => store.setView({ kind: "skills" })}>
+            <Section3DIcon name="skills" size="xs" />
+            Open Skill Factory
+          </Button>
+          <Button size="sm" variant="primary" onClick={() => store.setView({ kind: "composio" })}>
+            <Section3DIcon name="composio" size="xs" />
+            Open Composio Hub
+          </Button>
+        </div>
       </div>
 
       <Card className="px-4 py-2 divide-y divide-[var(--line-subtle)]">
         <div className="py-2">
-          <SectionTitle>MCP Servers ({store.mcpServers.length})</SectionTitle>
+          <SectionTitle icon="mcp">MCP Servers ({store.mcpServers.length})</SectionTitle>
         </div>
         {store.mcpServers.map((srv) => (
           <Toggle
@@ -701,7 +701,7 @@ function SkillsAndMcpTab() {
       </Card>
 
       <Card className="p-4 space-y-3">
-        <SectionTitle>Auto-Generate Skill</SectionTitle>
+        <SectionTitle icon="sparkles">Auto-Generate Skill</SectionTitle>
         <div className="flex gap-2">
           <Input
             value={goal}
@@ -716,7 +716,7 @@ function SkillsAndMcpTab() {
       </Card>
 
       <Card className="p-4 space-y-3">
-        <SectionTitle>Add Skill Manually</SectionTitle>
+        <SectionTitle icon="add-skill">Add Skill Manually</SectionTitle>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <Input value={manualName} onChange={(e) => setManualName(e.target.value)} placeholder="Skill name" />
           <Input value={manualDesc} onChange={(e) => setManualDesc(e.target.value)} placeholder="Short description" />
@@ -736,7 +736,7 @@ function SkillsAndMcpTab() {
       </Card>
 
       <Card className="p-4 space-y-2">
-        <SectionTitle>Skills ({store.skills.length})</SectionTitle>
+        <SectionTitle icon="skills-mcp">Skills ({store.skills.length})</SectionTitle>
         {store.skills.map((skill) => (
           <div key={skill.id} className="flex items-center justify-between py-2 border-t border-[var(--line-subtle)] text-xs gap-2">
             <div className="min-w-0 flex-1">
@@ -774,9 +774,12 @@ function ServerTab() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Server & Export</h2>
-        <p className="text-xs text-ink-400 mt-1">The local server hosts the workspace and streams agent activity.</p>
+      <div className="flex items-center gap-3">
+        <SubSectionIcon name="server" size="md" active />
+        <div>
+          <h2 className="text-base font-semibold">Server & Export</h2>
+          <p className="text-xs text-ink-400 mt-0.5">The local server hosts the workspace and streams agent activity.</p>
+        </div>
       </div>
       <Card className="p-4 space-y-3">
         <Row label="Status" value={<Badge tone={store.connected ? "green" : "red"}>{store.connected ? "connected" : "offline"}</Badge>} />
@@ -793,7 +796,7 @@ function ServerTab() {
         </div>
       </Card>
       <Card className="p-4">
-        <SectionTitle>Data</SectionTitle>
+        <SectionTitle icon="data">Data</SectionTitle>
         <div className="flex gap-2">
           <Button size="sm" variant="secondary" onClick={() => void exportData()}>
             <ExternalLink size={13} /> Export redacted JSON
@@ -857,7 +860,7 @@ function CliInstaller() {
     <Card className="p-4">
       <div className="flex items-center justify-between mb-3">
         <div>
-          <SectionTitle>Agent CLIs</SectionTitle>
+          <SectionTitle icon="terminal">Agent CLIs</SectionTitle>
           <p className="text-xs text-ink-400 -mt-2">Install the coding agents OpenCrew drives. They run on this computer.</p>
         </div>
         <Button size="sm" variant="primary" onClick={() => void installAll()} disabled={installing !== null}>

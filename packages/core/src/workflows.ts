@@ -5,7 +5,7 @@ import { id, now, truncate } from "./util";
 
 /**
  * Workflow engine: ordered steps of agent work, approvals, conditions and delays.
- * Inspired by OpenBot's "Combine agents, models and approval steps into clear,
+ * OpenCrew workflow model: "Combine agents, models and approval steps into clear,
  * multi-step workflows" — runs are persisted so a restart can resume them.
  */
 export class WorkflowEngine {

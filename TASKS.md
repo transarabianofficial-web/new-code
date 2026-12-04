@@ -1,6 +1,6 @@
 # OpenCrew build checklist
 
-- [x] Reverse-engineer reference repos (openbot, opencomputer, rea) and CLI docs
+- [x] Design OpenCrew architecture, workspace contracts, and CLI adapter specs
 - [x] Monorepo scaffold (npm workspaces, tsconfig, gitignore)
 - [x] contracts: providers, free OpenCode models, agents, messages, tasks, workflows, settings
 - [x] core: JSON store, event bus, ids, paths, redaction

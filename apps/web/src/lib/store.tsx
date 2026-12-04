@@ -3,6 +3,7 @@ import type {
   Agent,
   AgentMemoryEntry,
   AgentTask,
+  AgentTeam,
   AppSettings,
   BrowserFrame,
   BrowserStatus,
@@ -18,6 +19,7 @@ import type {
   ServerEvent,
   Skill,
   Snapshot,
+  TeamRun,
   UserProfile,
   Workflow,
   WorkflowRun,
@@ -46,6 +48,8 @@ interface State {
   tasks: AgentTask[];
   workflows: Workflow[];
   workflowRuns: WorkflowRun[];
+  teams: AgentTeam[];
+  teamRuns: TeamRun[];
   members: Snapshot["members"];
   skills: Skill[];
   mcpServers: McpServer[];
@@ -73,6 +77,8 @@ const initial: State = {
   tasks: [],
   workflows: [],
   workflowRuns: [],
+  teams: [],
+  teamRuns: [],
   members: [],
   skills: [],
   mcpServers: [],
@@ -121,6 +127,8 @@ function reducer(state: State, action: Action): State {
         tasks: action.snapshot.tasks,
         workflows: action.snapshot.workflows,
         workflowRuns: action.snapshot.workflowRuns,
+        teams: action.snapshot.teams ?? [],
+        teamRuns: action.snapshot.teamRuns ?? [],
         members: action.snapshot.members,
         skills: action.snapshot.skills,
         mcpServers: action.snapshot.mcpServers,
@@ -169,6 +177,12 @@ function reducer(state: State, action: Action): State {
           return { ...state, workflows: state.workflows.filter((w) => w.id !== event.id) };
         case "workflowRun.upsert":
           return { ...state, workflowRuns: upsert(state.workflowRuns, event.run) };
+        case "team.upsert":
+          return { ...state, teams: upsert(state.teams, event.team) };
+        case "team.remove":
+          return { ...state, teams: state.teams.filter((t) => t.id !== event.id) };
+        case "teamRun.upsert":
+          return { ...state, teamRuns: upsert(state.teamRuns, event.run) };
         case "settings.updated":
           return { ...state, settings: { ...DEFAULT_SETTINGS, ...event.settings } };
         case "profile.updated":
@@ -226,8 +240,10 @@ function reducer(state: State, action: Action): State {
 
 export type View =
   | { kind: "chat"; conversationId?: string }
+  | { kind: "teams"; teamId?: string }
   | { kind: "workflows"; workflowId?: string; tab?: "canvas" | "schedule" }
   | { kind: "threads" }
+  | { kind: "skills" }
   | { kind: "usage" }
   | { kind: "library" }
   | { kind: "tasks" }
@@ -470,6 +486,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 }
 
 // Convenience selectors -----------------------------------------------------
+
+export function isTeamOnlyAgent(agent?: Agent): boolean {
+  if (!agent) return false;
+  if (agent.teamOnly) return true;
+  return /^agent_(se|da|acc|gd)_/.test(agent.id);
+}
+
+export function useStandaloneAgents(): Agent[] {
+  const { agents } = useStore();
+  return useMemo(() => agents.filter((a) => !isTeamOnlyAgent(a)), [agents]);
+}
 
 export function useAgent(agentId?: string): Agent | undefined {
   const { agents } = useStore();

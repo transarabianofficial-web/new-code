@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import type { BrowserFrame, BrowserStatus, BrowserTab, ClientRequest } from "@opencrew/contracts";
 import { Avatar, Badge, Button, Card, EmptyState, IconButton, Input, SectionHeader } from "../components/ui";
-import { Section3DIcon } from "../components/Bevel3DIcons";
+import { Section3DIcon, SubSectionIcon } from "../components/Bevel3DIcons";
 import { useStore } from "../lib/store";
 import { cx, timeAgo } from "../lib/format";
 
@@ -241,8 +241,9 @@ winget install Hibbiki.Chromium # Windows</pre>
         {activeAgent ? (
           <Avatar
             value={activeAgent.avatar}
-            size={34}
+            size={42}
             color={activeAgent.color || "#0ea5e9"}
+            status={activeAgent.status}
           />
         ) : (
           <Section3DIcon name="browser" size="sm" active />
@@ -425,7 +426,7 @@ winget install Hibbiki.Chromium # Windows</pre>
               </button>
               {activeAgent && (
                 <span className="flex items-center gap-1.5 text-ink-200 pl-2 border-l border-[var(--line-subtle)]">
-                  <Avatar value={activeAgent.avatar} size={16} color={activeAgent.color} />
+                  <Avatar value={activeAgent.avatar} size={22} color={activeAgent.color} status={activeAgent.status} />
                   {activeAgent.name}
                 </span>
               )}
@@ -448,9 +449,11 @@ winget install Hibbiki.Chromium # Windows</pre>
         </div>
 
         <aside className="w-64 shrink-0 border-l border-[var(--line-subtle)] bg-ink-900/65 backdrop-blur-xl flex flex-col">
-          <div className="px-3.5 h-10 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-ink-400 border-b border-[var(--line-subtle)]">
-            <span>Tabs · {tabs.length}</span>
-            <Globe size={13} className="text-sky-400" />
+          <div className="px-3.5 h-10 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-ink-300 border-b border-[var(--line-subtle)]">
+            <span className="inline-flex items-center gap-2">
+              <SubSectionIcon name="browser-tabs" size="xs" />
+              <span>Tabs · {tabs.length}</span>
+            </span>
           </div>
           <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
             {tabs.map((tab) => {

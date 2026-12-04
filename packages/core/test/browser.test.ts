@@ -60,7 +60,7 @@ test("normalizeUrl handles urls, hosts and search queries", () => {
   assert.equal(normalizeUrl("https://example.com/a"), "https://example.com/a");
   assert.equal(normalizeUrl("example.com"), "https://example.com");
   assert.equal(normalizeUrl("data:text/html,<h1>Hi</h1>"), "data:text/html,<h1>Hi</h1>");
-  assert.equal(normalizeUrl("openbot release notes"), "https://www.google.com/search?q=openbot%20release%20notes");
+  assert.equal(normalizeUrl("opencrew release notes"), "https://www.google.com/search?q=opencrew%20release%20notes");
   assert.equal(normalizeUrl(""), "about:blank");
 });
 

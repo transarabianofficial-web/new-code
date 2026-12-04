@@ -5,6 +5,7 @@ import type {
   Agent,
   AgentMemoryEntry,
   AgentTask,
+  AgentTeam,
   AppSettings,
   Attachment,
   ComposioState,
@@ -15,6 +16,11 @@ import type {
   ProviderAccount,
   ServerConnection,
   Skill,
+  TeamAiPrinciples,
+  TeamDomain,
+  TeamMemberRole,
+  TeamOnlineResource,
+  TeamRun,
   UserProfile,
   Workflow,
   WorkflowRun,
@@ -88,7 +94,19 @@ export type ClientRequest =
   | { type: "workspace.files"; agentId: string; path?: string }
   | { type: "workspace.read"; agentId: string; path: string }
   | { type: "skill.upsert"; skill: Partial<Skill> & { name: string } }
-  | { type: "skill.generate"; goal: string; agentId?: string; targetApps?: string[] }
+  | { type: "skill.generate"; goal: string; agentId?: string; agentIds?: string[]; assignToAll?: boolean; targetApps?: string[] }
+  | { type: "skill.assign"; skillId: string; agentIds: string[] }
+  | {
+      type: "skill.importFile";
+      name: string;
+      mime?: string;
+      dataBase64: string;
+      skillId?: string;
+      category?: Skill["category"];
+      agentIds?: string[];
+      assignToAll?: boolean;
+    }
+  | { type: "skill.removeFile"; skillId: string; fileId: string }
   | { type: "skill.delete"; id: string }
   | { type: "mcp.upsert"; server: Partial<McpServer> & { name: string } }
   | { type: "mcp.delete"; id: string }
@@ -101,12 +119,60 @@ export type ClientRequest =
   | { type: "composio.setApiKey"; apiKey: string }
   | { type: "composio.connect"; slug: string }
   | { type: "composio.submitAuth"; slug: string; fields: Record<string, string> }
-  | { type: "composio.connectAll"; category?: "design" | "productivity" | "code" | "communication" | "commerce" | "media" }
+  | { type: "composio.connectAll"; category?: "design" | "productivity" | "code" | "communication" | "commerce" | "media" | "social" }
   | { type: "composio.disconnect"; slug: string }
   | { type: "composio.toggle"; slug: string; enabled: boolean }
   | { type: "composio.attachToAgents"; slug?: string }
   | { type: "rea.analyze"; agentId: string; target: string; question: string }
-  | { type: "keep-working"; messageId: string };
+  | { type: "keep-working"; messageId: string }
+  | {
+      type: "team.create";
+      input: {
+        name: string;
+        domain?: TeamDomain;
+        description?: string;
+        icon?: string;
+        color?: string;
+        agentIds?: string[];
+        principles?: Partial<TeamAiPrinciples>;
+        qualityChecklist?: string[];
+      };
+    }
+  | { type: "team.update"; id: string; patch: Partial<AgentTeam> }
+  | { type: "team.delete"; id: string }
+  | {
+      type: "team.addMember";
+      teamId: string;
+      agentId: string;
+      teamRole?: TeamMemberRole;
+      responsibility?: string;
+      connectors?: string[];
+      focusSkillIds?: string[];
+    }
+  | { type: "team.removeMember"; teamId: string; agentId: string }
+  | { type: "team.run"; teamId: string; goal: string; maxRounds?: number }
+  | { type: "team.cancelRun"; runId: string }
+  | {
+      type: "team.discuss";
+      teamId: string;
+      problem: string;
+      agentIds?: string[];
+      mode?: "relevant" | "all";
+      triggerAgentId?: string;
+    }
+  | { type: "team.openMemberChat"; teamId: string; agentId: string }
+  | { type: "team.seedBuiltins"; resetExisting?: boolean }
+  | { type: "team.installResource"; teamId: string; resourceId: string; agentIds?: string[] }
+  | { type: "team.fetchRoleKnowledge"; skillId: string; url: string; teamId?: string }
+  | { type: "team.roleCatalog" }
+  | {
+      type: "skill.importFromUrl";
+      url: string;
+      teamId?: string;
+      agentIds?: string[];
+      category?: Skill["category"];
+    }
+  | { type: "online.catalog"; query?: string; category?: TeamOnlineResource["category"] | "all" };
 
 export interface Snapshot {
   agents: Agent[];
@@ -115,6 +181,8 @@ export interface Snapshot {
   tasks: AgentTask[];
   workflows: Workflow[];
   workflowRuns: WorkflowRun[];
+  teams: AgentTeam[];
+  teamRuns: TeamRun[];
   members: Member[];
   skills: Skill[];
   mcpServers: McpServer[];
@@ -154,6 +222,9 @@ export type ServerEvent =
   | { type: "workflow.upsert"; workflow: Workflow }
   | { type: "workflow.remove"; id: string }
   | { type: "workflowRun.upsert"; run: WorkflowRun }
+  | { type: "team.upsert"; team: AgentTeam }
+  | { type: "team.remove"; id: string }
+  | { type: "teamRun.upsert"; run: TeamRun }
   | { type: "settings.updated"; settings: AppSettings }
   | { type: "profile.updated"; profile: UserProfile }
   | { type: "servers.updated"; servers: ServerConnection[] }

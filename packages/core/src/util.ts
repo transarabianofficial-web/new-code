@@ -136,6 +136,11 @@ export function isLegacyEmojiAvatar(value?: string): boolean {
 
 export function agentAvatar(seed: string): string {
   const lower = seed.trim().toLowerCase();
+  const numMatch = lower.match(/^agent[\s_-]*0*(\d+)$/);
+  if (numMatch) {
+    const idx = Math.max(0, Number(numMatch[1]) - 1);
+    return AGENT_AVATAR_PATHS[idx % AGENT_AVATAR_PATHS.length] ?? "/avatars/atlas.png";
+  }
   if (lower.includes("atlas")) return "/avatars/atlas.png";
   if (lower.includes("scout") || lower.includes("recon")) return "/avatars/scout.png";
   if (lower.includes("gem") || lower.includes("research")) return "/avatars/gem.png";
@@ -145,6 +150,18 @@ export function agentAvatar(seed: string): string {
   let hash = 0;
   for (let i = 0; i < seed.length; i += 1) hash = (hash * 17 + seed.charCodeAt(i)) >>> 0;
   return AGENT_AVATAR_PATHS[hash % AGENT_AVATAR_PATHS.length] ?? "/avatars/atlas.png";
+}
+
+export function formatDefaultAgentName(index: number): string {
+  const safe = Math.max(1, Math.floor(index));
+  return `AGENT ${String(safe).padStart(2, "0")}`;
+}
+
+export function nextDefaultAgentName(existingNames: string[]): string {
+  const used = new Set(existingNames.map((n) => n.trim().toUpperCase()));
+  let idx = 1;
+  while (used.has(formatDefaultAgentName(idx))) idx += 1;
+  return formatDefaultAgentName(idx);
 }
 
 export function joinPath(...parts: string[]): string {
