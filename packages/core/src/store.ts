@@ -25,6 +25,7 @@ import { EventBus } from "./events";
 import { dataPaths } from "./paths";
 import { readJsonFile, writeJsonAtomic, debounced, now, id, agentAvatar, isLegacyEmojiAvatar } from "./util";
 import { BUILTIN_SKILLS, defaultSpecializedTasksForRole } from "./catalog";
+import { DATA_ROLE_SKILLS } from "./data-roles";
 import { ENGINEERING_ROLE_SKILLS } from "./engineering-roles";
 import { TEAM_DOMAIN_SKILLS, TEAM_MCP_PRESETS, TEAM_PRINCIPLE_SKILLS } from "./team-catalog";
 import {
@@ -229,7 +230,14 @@ export class Store {
       this.#db.meta.catalogRevision = 7;
       this.#touch();
     }
-    for (const builtin of [...BUILTIN_SKILLS, ...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS]) {
+    if (rev < 8) {
+      // Trigger idempotent prebuilt team merge so Data Analysis Team gains all 8 Data Roles & Excel Ribbon Mastery
+      this.#db.meta.teamsProvisioned = false;
+      rev = 8;
+      this.#db.meta.catalogRevision = 8;
+      this.#touch();
+    }
+    for (const builtin of [...BUILTIN_SKILLS, ...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS, ...DATA_ROLE_SKILLS]) {
       const existing = this.#db.skills.find((s) => s.id === builtin.id);
       if (!existing) {
         this.#db.skills.push(structuredClone(builtin));

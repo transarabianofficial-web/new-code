@@ -7,6 +7,8 @@ import type { Agent, AgentTask, Message, RunResult } from "@opencrew/contracts";
 import {
   AgentRuntime,
   ALL_APPROVED_KNOWLEDGE_HOSTS,
+  DATA_APPROVED_KNOWLEDGE_HOSTS,
+  DATA_ROLE_DEFINITIONS,
   ENGINEERING_ROLE_DEFINITIONS,
   filterOnlineCatalog,
   importSkillsFromUrl,
@@ -69,10 +71,12 @@ test("TeamOrchestrator provisions 4 prebuilt domain teams, 14 software engineeri
 
     const seTeam = store.team("team_software_eng")!;
     assert.equal(seTeam.members.length, 14);
-    assert.equal(store.agents.length, 26);
+    const daTeam = store.team("team_data_analysis")!;
+    assert.equal(daTeam.members.length, 8);
+    assert.equal(store.agents.length, 30);
 
     // Every single one of the 14 engineering role definitions has its own agent, SKILL.md on disk, and role workspace copy
-    for (const def of ENGINEERING_ROLE_DEFINITIONS) {
+    for (const def of [...ENGINEERING_ROLE_DEFINITIONS, ...DATA_ROLE_DEFINITIONS]) {
       const ag = store.agent(def.agentId);
       assert.ok(ag, `Agent ${def.agentId} exists`);
       const sk = store.skill(def.skillId);
@@ -82,6 +86,21 @@ test("TeamOrchestrator provisions 4 prebuilt domain teams, 14 software engineeri
       assert.ok(sk!.files?.some((f) => f.name === "SKILL.md" && existsSync(f.path)), `${def.roleSlug} SKILL.md exists on disk`);
       const roleCopy = join(runtime.workspaceFor(ag!), "skill-files", def.roleSlug, "SKILL.md");
       assert.ok(existsSync(roleCopy), `${def.roleSlug} workspace copy exists at skill-files/${def.roleSlug}/SKILL.md`);
+    }
+
+    for (const dataHost of [
+      "exceljet.net",
+      "gorilla.bi",
+      "exceloffthegrid.com",
+      "goodly.co.in",
+      "sqlbi.com",
+      "duckdb.org",
+      "pymc-marketing.io",
+      "cvxpy.org",
+      "nngroup.com",
+      "amplitude.com",
+    ]) {
+      assert.ok(DATA_APPROVED_KNOWLEDGE_HOSTS.has(dataHost), `Data host ${dataHost} in DATA_APPROVED_KNOWLEDGE_HOSTS`);
     }
 
     // Approved hosts include W3Schools, Tpoint Tech, GeeksforGeeks, MDN, roadmap.sh, OWASP, PortSwigger, etc.
@@ -451,9 +470,9 @@ test("Team agents are strictly scoped (teamOnly), open 1-on-1 member chats clean
     const teams = new TeamOrchestrator(store, spyRuntime);
     await teams.ensurePrebuiltTeams();
 
-    // 1. Strict separation: ALL 26 prebuilt team agents are teamOnly: true & never get leaked standalone DMs
+    // 1. Strict separation: ALL 30 prebuilt team agents are teamOnly: true & never get leaked standalone DMs
     const prebuiltTeamAgents = store.agents.filter((a) => /^agent_(se|da|acc|gd)_/.test(a.id));
-    assert.equal(prebuiltTeamAgents.length, 26);
+    assert.equal(prebuiltTeamAgents.length, 30);
     assert.ok(prebuiltTeamAgents.every((a) => a.teamOnly === true));
     assert.equal(
       store.conversations.filter((c) => c.kind === "dm" && prebuiltTeamAgents.some((a) => a.id === c.agentIds[0])).length,
@@ -476,21 +495,38 @@ test("Team agents are strictly scoped (teamOnly), open 1-on-1 member chats clean
 
     // 4. Interconnected Problem Huddle: sequential context sharing + orchestrator consensus + memory
     const daTeam = store.team("team_data_analysis")!;
-    assert.equal(daTeam.members.length, 4);
+    assert.equal(daTeam.members.length, 8);
+    // Verify all 8 Data Role SKILL.md specs + Complete 10-Tab Excel Ribbon Mastery skill are synced
+    const excelSkill = store.skill("skill_da_excel_ribbon_mastery");
+    assert.ok(excelSkill && excelSkill.instructions.includes("Acrobat Tab") && excelSkill.instructions.includes("Power Query"));
+    for (const slug of [
+      "data-analyst-bi",
+      "product-data-scientist",
+      "growth-data-scientist",
+      "decision-scientist",
+      "applied-scientist",
+      "experimentation-scientist",
+      "operations-research-scientist",
+      "quant-ux-researcher",
+    ]) {
+      const sk = store.skills.find((s) => s.roleSlug === slug);
+      assert.ok(sk, `Expected Data role SKILL.md for ${slug}`);
+      assert.ok(sk.files?.some((f) => f.name === "SKILL.md"), `Expected synced SKILL.md attachment for ${slug}`);
+    }
     const huddle = await teams.discussProblem({
       teamId: daTeam.id,
       problem: "DuckDB revenue query drops null customer rows after left join",
       mode: "all",
     });
-    assert.equal(huddle.contributions.length, 4, "All 4 DA teammates joined the problem discussion");
+    assert.equal(huddle.contributions.length, 8, "All 8 DA teammates joined the problem discussion");
     assert.ok(huddle.consensus.includes("Agreed Root Cause"));
     // Second and later participants saw prior teammates' findings!
     const daPrompts = recordedPrompts.filter((p) => p.agentId.startsWith("agent_da_"));
-    assert.equal(daPrompts.length, 4);
+    assert.equal(daPrompts.length, 8);
     assert.ok(daPrompts[1]!.prompt.includes("What Your Teammates Already Said in This Huddle"));
-    assert.ok(daPrompts[3]!.prompt.includes("TEAM_PHASE: PROBLEM_HUDDLE_CONSENSUS"));
+    assert.ok(daPrompts[daPrompts.length - 1]!.prompt.includes("TEAM_PHASE: PROBLEM_HUDDLE_CONSENSUS"));
     assert.ok(
-      store.memories.some((m) => m.agentId === daPrompts[3]!.agentId && m.topic.includes("Team Huddle Consensus")),
+      store.memories.some((m) => m.agentId === daPrompts[daPrompts.length - 1]!.agentId && m.topic.includes("Team Huddle Consensus")),
       "Consensus saved into team persistent memory",
     );
   } finally {

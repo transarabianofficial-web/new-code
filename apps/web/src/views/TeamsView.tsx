@@ -131,6 +131,8 @@ interface RoleCatalogPayload {
   roles: RoleCatalogEntry[];
   sharedPlatforms: SkillKnowledgeSite[];
   githubRepos: SkillKnowledgeSite[];
+  dataRoles?: RoleCatalogEntry[];
+  excelPlatforms?: SkillKnowledgeSite[];
 }
 
 export function TeamsView() {
@@ -1716,7 +1718,8 @@ export function TeamsView() {
                       <div className="grid grid-cols-1 gap-1.5 max-h-[540px] overflow-y-auto pr-1">
                         {roleSkills.map((sk) => {
                           const isActive = activeRoleSkill?.id === sk.id;
-                          const def = roleCatalog?.roles.find((r) => r.skillId === sk.id);
+                          const allRoleDefs = [...(roleCatalog?.roles ?? []), ...(roleCatalog?.dataRoles ?? [])];
+                          const def = allRoleDefs.find((r) => r.skillId === sk.id);
                           const ownerAgent = def ? store.agents.find((a) => a.id === def.agentId) : undefined;
                           return (
                             <button
@@ -1895,14 +1898,19 @@ export function TeamsView() {
                   </div>
                 </div>
 
-                {/* Shared Engineering Learning Platforms & GitHub Skill/Prompt Repos */}
+                {/* Shared Domain Knowledge Platforms (Data/Excel vs Engineering) */}
                 {roleCatalog && (
                   <Card className="p-4 space-y-3">
                     <div className="text-sm font-semibold text-ink-100">
-                      Shared Engineering Knowledge Platforms &amp; GitHub Skill Sources
+                      {selectedTeam?.domain === "data-analysis"
+                        ? "Universal Excel & Automation Reference Sites (Shared Across Data Agents)"
+                        : "Shared Engineering Knowledge Platforms & GitHub Skill Sources"}
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                      {[...roleCatalog.githubRepos, ...roleCatalog.sharedPlatforms].map((src) => {
+                      {(selectedTeam?.domain === "data-analysis"
+                        ? (roleCatalog.excelPlatforms ?? [])
+                        : [...roleCatalog.githubRepos, ...roleCatalog.sharedPlatforms]
+                      ).map((src) => {
                         const targetUrl = src.rawMarkdownUrl || src.llmsTxtUrl || src.url;
                         const busy = fetchingSiteUrl === targetUrl || fetchingSiteUrl === src.url;
                         return (

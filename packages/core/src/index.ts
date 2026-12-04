@@ -6,6 +6,7 @@ export * from "./store";
 export * from "./catalog";
 export * from "./skill-files";
 export * from "./engineering-roles";
+export * from "./data-roles";
 export * from "./role-knowledge";
 export * from "./team-catalog";
 export * from "./online-skills";
