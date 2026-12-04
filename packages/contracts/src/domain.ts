@@ -50,6 +50,8 @@ export interface Agent {
   mcpServers: string[];
   /** Auto-approve tool calls instead of waiting for a human. */
   autoApprove: boolean;
+  /** When true, this specialist lives strictly under Agent Teams rather than the standalone Agents section. */
+  teamOnly?: boolean;
   status: AgentStatus;
   statusMessage?: string;
   pinned: boolean;
@@ -146,6 +148,8 @@ export interface Conversation {
   title: string;
   agentIds: Id[];
   memberIds: Id[];
+  /** When set, scopes this team channel or 1-on-1 member chat under Agent Teams. */
+  teamId?: Id;
   topic?: string;
   pinned: boolean;
   starred?: boolean;

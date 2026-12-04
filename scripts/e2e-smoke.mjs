@@ -325,6 +325,11 @@ const seTeamE2E = snapTeams.teams.find((t) => t.id === "team_software_eng");
 check("Software Engineering Team expanded with all 14 specialized role agents", seTeamE2E?.members.length === 14);
 const roleCatalogRes = await req({ type: "team.roleCatalog" });
 check("team.roleCatalog returns 14 roles + W3Schools/Tpoint Tech/roadmap.sh platforms", roleCatalogRes.roles?.length === 14 && roleCatalogRes.sharedPlatforms?.some((p) => p.url.includes("w3schools.com")) && roleCatalogRes.sharedPlatforms?.some((p) => p.url.includes("tpointtech.com")));
+check("team agents strictly separated as teamOnly (not mixed with standalone crew)", snapTeams.agents.filter((a) => /^agent_(se|da|acc|gd)_/.test(a.id)).every((a) => a.teamOnly === true) && !agent.teamOnly);
+const memberChatRes = await req({ type: "team.openMemberChat", teamId: "team_software_eng", agentId: "agent_se_frontend" });
+check("team.openMemberChat opens dedicated team-scoped 1-on-1 DM", memberChatRes.conversation?.teamId === "team_software_eng" && memberChatRes.conversation?.agentIds?.[0] === "agent_se_frontend");
+const discussRes = await req({ type: "team.discuss", teamId: "team_data_analysis", problem: "Revenue KPI tie-out mismatch across Q3 cohorts", mode: "all" });
+check("team.discuss starts interconnected all-member huddle", discussRes.started === true && discussRes.participants?.length === 4);
 const roleKnowledgeRes = await req({
   type: "team.fetchRoleKnowledge",
   skillId: "skill_se_role_frontend",

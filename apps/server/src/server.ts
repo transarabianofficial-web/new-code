@@ -9,6 +9,7 @@ import type {
   ClientRequest,
   Conversation,
   McpServer,
+  Message,
   ProviderAccount,
   RequestEnvelope,
   ResponseEnvelope,
@@ -386,8 +387,35 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
     case "server.remove": {
       return store.removeServer(request.id);
     }
-    case "message.send":
+    case "message.send": {
+      const teamForConv = store.teams.find((t) => t.conversationId === request.conversationId);
+      const trimmed = request.text.trim();
+      const huddleMatch = trimmed.match(/^\/(?:discuss|huddle)\s+([\s\S]+)$/i);
+      if (teamForConv && huddleMatch) {
+        const msg: Message = {
+          id: id("msg"),
+          conversationId: request.conversationId,
+          role: "user",
+          authorId: request.asUserId ?? "me",
+          authorName: store.member(request.asUserId ?? "me")?.name ?? "You",
+          text: request.text,
+          steps: [],
+          attachments: request.attachments ?? [],
+          replyTo: request.replyTo,
+          queued: false,
+          createdAt: now(),
+          reactions: {},
+        };
+        store.upsertMessage(msg);
+        store.resetUnread(request.conversationId);
+        teams.startDiscussion({
+          teamId: teamForConv.id,
+          problem: huddleMatch[1]!.trim(),
+        });
+        return msg;
+      }
       return runtime.sendMessage(request);
+    }
     case "message.edit": {
       const message = store.message(request.messageId);
       if (!message) throw new Error("Message not found");
@@ -911,6 +939,16 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       if (!cancelled) throw new Error("Team run not found");
       return cancelled;
     }
+    case "team.discuss":
+      return teams.startDiscussion({
+        teamId: request.teamId,
+        problem: request.problem,
+        agentIds: request.agentIds,
+        mode: request.mode,
+        triggerAgentId: request.triggerAgentId,
+      });
+    case "team.openMemberChat":
+      return teams.openMemberChat(request.teamId, request.agentId);
     case "team.seedBuiltins":
       return { teams: await teams.ensurePrebuiltTeams({ resetExisting: request.resetExisting }) };
     case "team.installResource":

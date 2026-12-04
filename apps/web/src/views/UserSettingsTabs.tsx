@@ -26,7 +26,7 @@ import { Avatar, Badge, Button, Card, Input, Modal, SectionTitle, Select, Toggle
 import { BuyCreditsModal, KEYBOARD_SHORTCUTS, WhatsNewModal } from "../components/CommandPalette";
 import { cx, formatTokens, timeAgo } from "../lib/format";
 import { playTone, sendBrowserNotification, speakReply } from "../lib/sound";
-import { useStore } from "../lib/store";
+import { useStandaloneAgents, useStore } from "../lib/store";
 
 const LOGO_COLORS = [
   "#ec4899",
@@ -1019,7 +1019,7 @@ export function DynamicIslandTab({ settings, update }: { settings: AppSettings; 
 }
 
 export function AgentDockTab({ settings, update }: { settings: AppSettings; update: (p: Partial<AppSettings>) => void }) {
-  const store = useStore();
+  const standaloneAgents = useStandaloneAgents();
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-3">
@@ -1058,8 +1058,8 @@ export function AgentDockTab({ settings, update }: { settings: AppSettings; upda
       </Card>
 
       <Card className="p-4 space-y-2">
-        <SectionTitle icon="teammates">Agents on the dock ({store.agents.length})</SectionTitle>
-        {store.agents.map((a) => (
+        <SectionTitle icon="teammates">Agents on the dock ({standaloneAgents.length})</SectionTitle>
+        {standaloneAgents.map((a) => (
           <div key={a.id} className="flex items-center gap-2.5 py-1.5 text-xs">
             <Avatar value={a.avatar} size={22} color={a.color} />
             <span className="font-medium text-ink-100 flex-1">{a.name}</span>

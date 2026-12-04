@@ -1,5 +1,17 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, ExternalLink, FileText, Globe, Sparkles } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  FileText,
+  Globe,
+  MessageSquare,
+  Network,
+  Sparkles,
+  Users,
+} from "lucide-react";
 import {
   TEAM_CATEGORIES,
   type AgentTeam,
@@ -140,6 +152,17 @@ export function TeamsView() {
   const [chatInput, setChatInput] = useState("");
   const [launchingLoop, setLaunchingLoop] = useState(false);
 
+  // Team Scope: Whole Team (null) vs Individual Member 1-on-1 (agentId)
+  const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
+  const [memberChatConvId, setMemberChatConvId] = useState<string | null>(null);
+  const [memberChatInput, setMemberChatInput] = useState("");
+  const [openingMemberChat, setOpeningMemberChat] = useState(false);
+
+  // Interconnected Team Problem-Solving Huddle state
+  const [huddleProblem, setHuddleProblem] = useState("");
+  const [huddleMode, setHuddleMode] = useState<"relevant" | "all">("relevant");
+  const [launchingHuddle, setLaunchingHuddle] = useState(false);
+
   // Add/Create member state
   const [addExistingId, setAddExistingId] = useState("");
   const [addRole, setAddRole] = useState<TeamMemberRole>("specialist");
@@ -193,6 +216,13 @@ export function TeamsView() {
       setSelectedTeamId(store.teams[0]!.id);
     }
   }, [selectedTeam, store.teams]);
+
+  useEffect(() => {
+    // Switching teams resets focus back to Whole Team view cleanly
+    setFocusedMemberId(null);
+    setMemberChatConvId(null);
+    setMemberChatInput("");
+  }, [selectedTeam?.id]);
 
   useEffect(() => {
     if (!selectedTeam) return;
@@ -253,6 +283,91 @@ export function TeamsView() {
       setAddExistingId(availableNonMembers[0]!.id);
     }
   }, [availableNonMembers, addExistingId]);
+
+  const focusedMember = useMemo(
+    () => (selectedTeam && focusedMemberId ? selectedTeam.members.find((m) => m.agentId === focusedMemberId) ?? null : null),
+    [selectedTeam, focusedMemberId],
+  );
+
+  const focusedAgent = useMemo(
+    () => (focusedMember ? store.agents.find((a) => a.id === focusedMember.agentId) ?? null : null),
+    [store.agents, focusedMember],
+  );
+
+  const memberMessages = useMemo(() => {
+    if (!memberChatConvId) return [];
+    return store.messages.filter((m) => m.conversationId === memberChatConvId).slice(-80);
+  }, [store.messages, memberChatConvId]);
+
+  const handleOpenMember = async (agentId: string) => {
+    if (!selectedTeam) return;
+    setFocusedMemberId(agentId);
+    setOpeningMemberChat(true);
+    try {
+      const res = await store.request<{ conversation: { id: string } }>({
+        type: "team.openMemberChat",
+        teamId: selectedTeam.id,
+        agentId,
+      });
+      setMemberChatConvId(res.conversation.id);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to open member chat");
+    } finally {
+      setOpeningMemberChat(false);
+    }
+  };
+
+  const handleSendMemberChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTeam || !focusedMember || !memberChatInput.trim()) return;
+    try {
+      let convId = memberChatConvId;
+      if (!convId) {
+        const opened = await store.request<{ conversation: { id: string } }>({
+          type: "team.openMemberChat",
+          teamId: selectedTeam.id,
+          agentId: focusedMember.agentId,
+        });
+        convId = opened.conversation.id;
+        setMemberChatConvId(convId);
+      }
+      await store.request({
+        type: "message.send",
+        conversationId: convId,
+        text: memberChatInput.trim(),
+      });
+      setMemberChatInput("");
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to message teammate");
+    }
+  };
+
+  const handleStartHuddle = async (problemText?: string, opts?: { triggerAgentId?: string; mode?: "relevant" | "all" }) => {
+    if (!selectedTeam) return;
+    const problem = (problemText ?? huddleProblem).trim();
+    if (!problem) return;
+    setLaunchingHuddle(true);
+    try {
+      const res = await store.request<{ participants: { name: string }[] }>({
+        type: "team.discuss",
+        teamId: selectedTeam.id,
+        problem,
+        mode: opts?.mode ?? huddleMode,
+        triggerAgentId: opts?.triggerAgentId,
+      });
+      if (!problemText) setHuddleProblem("");
+      setFocusedMemberId(null);
+      setTab("loop");
+      store.pushToast(
+        "success",
+        `Gathered ${res.participants.length} interconnected teammates to solve: ${problem.slice(0, 48)}`,
+      );
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to start team discussion");
+    } finally {
+      setLaunchingHuddle(false);
+    }
+  };
 
   const handleLaunchLoop = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -319,6 +434,7 @@ export function TeamsView() {
           provider: store.settings.defaultProvider,
           model: store.settings.defaultModel,
           providerMode: "any",
+          teamOnly: true,
         },
       });
       await store.request({
@@ -673,19 +789,296 @@ export function TeamsView() {
               }
             />
 
-            {/* Sub-Tabs */}
-            <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line-subtle)] pb-3">
-              {[
-                { id: "loop" as const, label: "Channel & Quality Loop", icon: "loop" as const },
-                { id: "members" as const, label: `Members (${selectedTeam.members.length})`, icon: "teammates" as const },
-                { id: "roles" as const, label: `Roles & Knowledge (${roleSkills.length})`, icon: "skills-mcp" as const },
-                { id: "principles" as const, label: "AI Principles & Harness", icon: "principles" as const },
-                { id: "online" as const, label: "Online Skills & MCP Hub", icon: "online" as const },
-              ].map((item) => (
+            {/* Team Scope Strip: Whole Team OR Individual Member (one-by-one) */}
+            <Card className="p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-medium text-ink-200">
+                  <Network size={14} className="text-[var(--color-accent-soft)] shrink-0" />
+                  <span>
+                    {selectedTeam.members.length} Interconnected Team Agents — open the{" "}
+                    <strong className="text-ink-100">Whole Team</strong> or any member{" "}
+                    <strong className="text-ink-100">one by one</strong>
+                  </span>
+                </div>
+                {focusedMember && (
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setFocusedMemberId(null)}
+                    >
+                      <ArrowLeft size={12} /> Whole Team
+                    </Button>
+                    {selectedTeam.members.length > 1 && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label="Previous team member"
+                          onClick={() => {
+                            const idx = selectedTeam.members.findIndex((m) => m.agentId === focusedMember.agentId);
+                            const prev = selectedTeam.members[(idx - 1 + selectedTeam.members.length) % selectedTeam.members.length]!;
+                            void handleOpenMember(prev.agentId);
+                          }}
+                        >
+                          <ChevronLeft size={13} /> Prev
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label="Next team member"
+                          onClick={() => {
+                            const idx = selectedTeam.members.findIndex((m) => m.agentId === focusedMember.agentId);
+                            const next = selectedTeam.members[(idx + 1) % selectedTeam.members.length]!;
+                            void handleOpenMember(next.agentId);
+                          }}
+                        >
+                          Next <ChevronRight size={13} />
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => setTab(item.id)}
+                  onClick={() => setFocusedMemberId(null)}
+                  className={cx(
+                    "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all",
+                    !focusedMemberId
+                      ? "bevel-card border-[var(--color-accent)] text-ink-100 ring-1 ring-[var(--color-accent)]/35"
+                      : "bg-[var(--chip-bg)] border-[var(--line-subtle)] text-ink-300 hover:text-ink-100",
+                  )}
+                >
+                  <Users size={13} />
+                  <span>Whole Team ({selectedTeam.members.length})</span>
+                </button>
+                {selectedTeam.members.map((m) => {
+                  const ag = store.agents.find((a) => a.id === m.agentId);
+                  if (!ag) return null;
+                  const isFocused = focusedMemberId === ag.id;
+                  return (
+                    <button
+                      key={ag.id}
+                      type="button"
+                      onClick={() => void handleOpenMember(ag.id)}
+                      className={cx(
+                        "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs border transition-all",
+                        isFocused
+                          ? "bevel-card border-[var(--color-accent)] text-ink-100 font-semibold ring-1 ring-[var(--color-accent)]/35"
+                          : "bg-[var(--chip-bg)]/70 border-[var(--line-subtle)] text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-hover)]",
+                      )}
+                    >
+                      <Avatar value={ag.avatar} size={18} color={ag.color} status={ag.status} interactive={false} />
+                      <span className="truncate max-w-[130px]">{ag.name}</span>
+                      <span className="text-[10px] text-ink-500 uppercase">{m.teamRole === "reviewer" ? "gate" : m.teamRole.slice(0, 4)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Card>
+
+            {focusedMember && focusedAgent ? (
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+                {/* Left: 1-on-1 Direct Member Workspace & Chat */}
+                <Card className="xl:col-span-8 p-4 flex flex-col gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--line-subtle)] pb-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Avatar value={focusedAgent.avatar} size={46} color={focusedAgent.color} status={focusedAgent.status} />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-base font-semibold text-ink-100">{focusedAgent.name}</span>
+                          <Badge tone={ROLE_META[focusedMember.teamRole].tone}>
+                            {ROLE_META[focusedMember.teamRole].label}
+                          </Badge>
+                          <Badge tone="green">Interconnected · {selectedTeam.members.length - 1} peers</Badge>
+                        </div>
+                        <div className="text-xs text-ink-400">{focusedAgent.role} · {focusedAgent.provider}/{focusedAgent.model}</div>
+                        <p className="text-xs text-ink-300 mt-1">{focusedMember.responsibility}</p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(() => {
+                        const rs = focusedAgent.skills
+                          .map((sid) => store.skills.find((s) => s.id === sid))
+                          .find((s) => Boolean(s?.roleSlug));
+                        if (!rs) return null;
+                        return (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              setFocusedMemberId(null);
+                              setSelectedRoleSkillId(rs.id);
+                              setTab("roles");
+                            }}
+                          >
+                            <FileText size={13} /> SKILL.md
+                          </Button>
+                        );
+                      })()}
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={launchingHuddle}
+                        onClick={() => {
+                          const lastMsg = [...memberMessages].reverse().find((m) => m.text.trim())?.text;
+                          const promptProblem =
+                            memberChatInput.trim() ||
+                            (lastMsg ? lastMsg.slice(0, 180) : "") ||
+                            `Coordinate across ${selectedTeam.name} with @${focusedAgent.name} to diagnose & fix our active blocker.`;
+                          void handleStartHuddle(promptProblem, { triggerAgentId: focusedAgent.id });
+                        }}
+                      >
+                        <Users size={13} /> Gather Whole Team to Solve
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* 1-on-1 Thread */}
+                  <div className="min-h-[260px] max-h-[420px] overflow-y-auto space-y-2.5 pr-1">
+                    {openingMemberChat ? (
+                      <div className="py-12 flex items-center justify-center gap-2 text-xs text-ink-400">
+                        <Spinner /> Opening 1-on-1 channel with {focusedAgent.name}...
+                      </div>
+                    ) : memberMessages.length === 0 ? (
+                      <div className="py-10 text-center space-y-2">
+                        <div className="text-sm font-medium text-ink-200">Direct 1-on-1 with {focusedAgent.name}</div>
+                        <p className="text-xs text-ink-400 max-w-md mx-auto">
+                          Work directly with {focusedAgent.name} on {focusedAgent.role.toLowerCase()} tasks. If a cross-domain problem comes up, click{" "}
+                          <strong className="text-ink-200">Gather Whole Team to Solve</strong> to bring all {selectedTeam.members.length} interconnected teammates together.
+                        </p>
+                      </div>
+                    ) : (
+                      memberMessages.map((msg) => (
+                        <div
+                          key={msg.id}
+                          className={cx(
+                            "p-3 rounded-2xl border text-xs space-y-1.5",
+                            msg.role === "user"
+                              ? "bg-[var(--color-accent)]/12 border-[var(--color-accent)]/35 ml-8"
+                              : "bg-[var(--panel-surface)]/80 border-[var(--line-subtle)] mr-6",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-ink-100">{msg.authorName}</span>
+                            <div className="flex items-center gap-2">
+                              {msg.text.trim() && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleStartHuddle(msg.text, { triggerAgentId: focusedAgent.id })}
+                                  className="text-[10.5px] text-[var(--color-accent-soft)] hover:underline"
+                                >
+                                  Escalate to Team Huddle
+                                </button>
+                              )}
+                              <span className="text-[10px] text-ink-500">{timeAgo(msg.createdAt)}</span>
+                            </div>
+                          </div>
+                          <div className="text-ink-200 whitespace-pre-wrap leading-relaxed break-words">
+                            {msg.text || "(working...)"}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <form onSubmit={(e) => void handleSendMemberChat(e)} className="flex flex-col sm:flex-row gap-2">
+                    <Input
+                      value={memberChatInput}
+                      onChange={(e) => setMemberChatInput(e.target.value)}
+                      placeholder={`Message @${focusedAgent.name} 1-on-1...`}
+                      className="flex-1"
+                    />
+                    <Button type="submit" variant="primary" disabled={!memberChatInput.trim()}>
+                      <MessageSquare size={13} /> Send 1-on-1
+                    </Button>
+                  </form>
+                </Card>
+
+                {/* Right: Interconnected Peers & Member Capabilities */}
+                <div className="xl:col-span-4 space-y-4">
+                  <Card className="p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-semibold uppercase tracking-wider text-ink-300 flex items-center gap-1.5">
+                        <Network size={13} className="text-[var(--color-accent-soft)]" />
+                        <span>Interconnected Peers ({selectedTeam.members.length - 1})</span>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-ink-400 leading-relaxed">
+                      {focusedAgent.name} coordinates directly with every peer below. Click any teammate to switch 1-on-1, or gather everyone when a problem arises.
+                    </p>
+                    <div className="space-y-1.5 max-h-[260px] overflow-y-auto pr-1">
+                      {selectedTeam.members
+                        .filter((m) => m.agentId !== focusedAgent.id)
+                        .map((peer) => {
+                          const peerAg = store.agents.find((a) => a.id === peer.agentId);
+                          if (!peerAg) return null;
+                          return (
+                            <button
+                              key={peerAg.id}
+                              type="button"
+                              onClick={() => void handleOpenMember(peerAg.id)}
+                              className="w-full flex items-center justify-between gap-2 p-2 rounded-xl bg-[var(--chip-bg)]/60 hover:bg-[var(--chip-hover)] border border-[var(--line-subtle)] text-left transition-colors"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Avatar value={peerAg.avatar} size={24} color={peerAg.color} status={peerAg.status} interactive={false} />
+                                <div className="min-w-0">
+                                  <div className="text-xs font-medium text-ink-100 truncate">@{peerAg.name}</div>
+                                  <div className="text-[10.5px] text-ink-400 truncate">{peerAg.role}</div>
+                                </div>
+                              </div>
+                              <Badge tone={ROLE_META[peer.teamRole].tone}>{ROLE_META[peer.teamRole].label}</Badge>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </Card>
+
+                  <Card className="p-4 space-y-2.5">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-ink-300">
+                      Equipped Skills &amp; Connectors
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {focusedAgent.skills.map((sid) => {
+                        const sk = store.skills.find((s) => s.id === sid);
+                        if (!sk) return null;
+                        return <Badge key={sid} tone={sk.roleSlug ? "blue" : "neutral"}>{sk.name}</Badge>;
+                      })}
+                    </div>
+                    {focusedMember.connectors.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {focusedMember.connectors.map((slug) => (
+                          <span
+                            key={slug}
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[var(--chip-bg)] border border-[var(--line-subtle)] text-[11px] text-ink-200"
+                          >
+                            <ComposioBrandLogo slug={slug} size={14} />
+                            {slug}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </Card>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* Sub-Tabs */}
+                <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line-subtle)] pb-3">
+                  {[
+                    { id: "loop" as const, label: "Channel & Quality Loop", icon: "loop" as const },
+                    { id: "members" as const, label: `Members (${selectedTeam.members.length})`, icon: "teammates" as const },
+                    { id: "roles" as const, label: `Roles & Knowledge (${roleSkills.length})`, icon: "skills-mcp" as const },
+                    { id: "principles" as const, label: "AI Principles & Harness", icon: "principles" as const },
+                    { id: "online" as const, label: "Online Skills & MCP Hub", icon: "online" as const },
+                  ].map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setTab(item.id)}
                   className={cx(
                     "inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium transition-all",
                     tab === item.id
@@ -702,6 +1095,66 @@ export function TeamsView() {
             {/* TAB 1: Channel & Quality Loop */}
             {tab === "loop" && (
               <div className="space-y-4">
+                {/* Interconnected Team Problem-Solving Huddle */}
+                <Card className="p-4 space-y-3 border-[var(--color-accent)]/25">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Network size={16} className="text-[var(--color-accent-soft)] shrink-0" />
+                      <div>
+                        <div className="text-sm font-semibold text-ink-100">
+                          Interconnected Problem-Solving Huddle
+                        </div>
+                        <div className="text-[11px] text-ink-400">
+                          Raise any bug, blocker, or cross-domain issue — teammates inspect together, cross-reference by @Name, and agree on a solution.
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setHuddleMode("relevant")}
+                        className={cx(
+                          "px-2.5 py-1 rounded-full text-[11px] font-medium border",
+                          huddleMode === "relevant"
+                            ? "bg-[var(--color-accent)]/20 border-[var(--color-accent)] text-ink-100"
+                            : "bg-[var(--chip-bg)] border-[var(--line-subtle)] text-ink-400",
+                        )}
+                      >
+                        Relevant Specialists
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHuddleMode("all")}
+                        className={cx(
+                          "px-2.5 py-1 rounded-full text-[11px] font-medium border",
+                          huddleMode === "all"
+                            ? "bg-[var(--color-accent)]/20 border-[var(--color-accent)] text-ink-100"
+                            : "bg-[var(--chip-bg)] border-[var(--line-subtle)] text-ink-400",
+                        )}
+                      >
+                        All {selectedTeam.members.length} Agents
+                      </button>
+                    </div>
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleStartHuddle();
+                    }}
+                    className="flex flex-col sm:flex-row gap-2"
+                  >
+                    <Input
+                      value={huddleProblem}
+                      onChange={(e) => setHuddleProblem(e.target.value)}
+                      placeholder={`Describe a problem for ${selectedTeam.name} to gather and solve together...`}
+                      className="flex-1"
+                    />
+                    <Button type="submit" variant="primary" disabled={launchingHuddle || !huddleProblem.trim()}>
+                      {launchingHuddle ? <Spinner /> : <><Users size={13} /> Gather Team &amp; Solve</>}
+                    </Button>
+                  </form>
+                </Card>
+
                 {/* Quality Loop Goal Launcher */}
                 <Card className="p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -929,7 +1382,22 @@ export function TeamsView() {
                                   </Badge>
                                 )}
                               </div>
-                              <span className="text-[10px] text-ink-500 shrink-0">{timeAgo(msg.createdAt)}</span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {msg.text.trim() && msg.role !== "system" && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleStartHuddle(msg.text, {
+                                        triggerAgentId: msg.role === "agent" ? msg.authorId : undefined,
+                                      })
+                                    }
+                                    className="text-[10.5px] text-[var(--color-accent-soft)] hover:underline"
+                                  >
+                                    Gather Team
+                                  </button>
+                                )}
+                                <span className="text-[10px] text-ink-500">{timeAgo(msg.createdAt)}</span>
+                              </div>
                             </div>
                             <div className="text-ink-200 whitespace-pre-wrap leading-relaxed break-words">
                               {msg.text || "(working...)"}
@@ -1069,6 +1537,13 @@ export function TeamsView() {
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              onClick={() => void handleOpenMember(ag.id)}
+                            >
+                              Open 1-on-1
+                            </Button>
                             {roleSkill && (
                               <Button
                                 size="sm"
@@ -1681,6 +2156,8 @@ export function TeamsView() {
                   })}
                 </div>
               </div>
+            )}
+              </>
             )}
           </div>
         )}

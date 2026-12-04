@@ -237,21 +237,28 @@ export class AgentRuntime {
       lines.push("## Agent Teams & AI Engineering Principles", "");
       for (const team of teams) {
         const self = team.members.find((m) => m.agentId === agent.id)!;
-        const roster = team.members
+        const peers = team.members
+          .filter((m) => m.agentId !== agent.id)
           .map((m) => {
             const mate = this.store.agent(m.agentId);
-            return `${mate?.name ?? m.agentId} (${m.teamRole}: ${m.responsibility})`;
-          })
-          .join("; ");
+            const wsPath = mate ? this.workspaceFor(mate) : "";
+            return `- **@${mate?.name ?? m.agentId}** (${mate?.role ?? m.teamRole} · ${m.teamRole}): ${m.responsibility}${wsPath ? ` [workspace: ${wsPath}]` : ""}`;
+          });
         lines.push(
           `### Team: ${team.name} [${self.teamRole.toUpperCase()}]`,
           `Responsibility: ${self.responsibility}`,
-          `Teammates: ${roster}`,
           `Loop Mode: ${team.principles.loopMode} (max ${team.principles.maxRounds} rounds, pass gate >= ${team.principles.qualityThreshold}/100)`,
           `Context Strategy: ${team.principles.contextStrategy}`,
           ...(self.connectors.length > 0 ? [`Integrated Connectors: ${self.connectors.join(", ")}`] : []),
           "Harness Guardrails:",
           ...team.principles.harnessRules.map((rule) => `- ${rule}`),
+          ...(peers.length > 0
+            ? [
+                "Interconnected Peers & Problem-Solving Huddle Protocol:",
+                "When a problem, failing check, cross-domain question, or dependency arises, address relevant peers by `@Name` in the Team Channel or Huddle, share concrete findings from your domain, challenge assumptions respectfully, and converge on a verified consensus fix.",
+                ...peers,
+              ]
+            : []),
           "",
         );
       }
@@ -341,6 +348,7 @@ export class AgentRuntime {
           ...["mcp_composio", "mcp_higgsfield", "mcp_photoshop"].filter((mcpId) => this.store.mcpServer(mcpId)?.enabled),
         ],
       autoApprove: input.autoApprove ?? true,
+      teamOnly: input.teamOnly ?? false,
       status: "idle",
       pinned: input.pinned ?? false,
       createdAt: now(),
@@ -356,7 +364,9 @@ export class AgentRuntime {
       kind: "agent",
       online: true,
     });
-    this.ensureDm(agent.id);
+    if (!agent.teamOnly) {
+      this.ensureDm(agent.id);
+    }
     this.store.logActivity({ kind: "agent.created", agentId: agent.id, summary: `${agent.name} joined the crew` });
     return agent;
   }

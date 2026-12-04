@@ -392,3 +392,111 @@ test("upgrading a legacy 4-member Software Engineering team idempotently merges 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Team agents are strictly scoped (teamOnly), open 1-on-1 member chats cleanly, and run interconnected problem huddles", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opencrew-teams-interconnect-"));
+  const prevDataDir = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = dir;
+  try {
+    const store = new Store(join(dir, "opencrew.json"));
+    await store.load();
+    const runtime = new AgentRuntime(store);
+    const recordedPrompts: { agentId: string; prompt: string }[] = [];
+
+    // Spy runtime capturing prompts passed to each teammate during interconnected problem huddle
+    const spyRuntime = {
+      createAgent: (input: Parameters<AgentRuntime["createAgent"]>[0]) => runtime.createAgent(input),
+      ensureWorkspace: (agent: Agent) => runtime.ensureWorkspace(agent),
+      async enqueueTaskAndWait(input: { agentId: string; conversationId: string; title: string; prompt: string }) {
+        recordedPrompts.push({ agentId: input.agentId, prompt: input.prompt });
+        const ag = store.agent(input.agentId)!;
+        const replyText = input.prompt.includes("[TEAM_PHASE: PROBLEM_HUDDLE_CONSENSUS")
+          ? "Agreed Root Cause: Auth token expiry skew between @Core API and @Pixel UI. Fix: refresh JWT gracefully."
+          : `@${ag.name} checked domain diagnostics and coordinated with teammates on auth timeout.`;
+        const msg: Message = {
+          id: `msg_${recordedPrompts.length}`,
+          conversationId: input.conversationId,
+          role: "agent",
+          authorId: ag.id,
+          authorName: ag.name,
+          text: replyText,
+          steps: [],
+          attachments: [],
+          queued: false,
+          createdAt: new Date().toISOString(),
+          reactions: {},
+        };
+        store.upsertMessage(msg);
+        return {
+          task: {
+            id: `t_${recordedPrompts.length}`,
+            agentId: ag.id,
+            conversationId: input.conversationId,
+            title: input.title,
+            prompt: input.prompt,
+            status: "done",
+            steps: [],
+            attachments: [],
+            createdAt: new Date().toISOString(),
+          } satisfies AgentTask,
+          message: msg,
+          replyText,
+        };
+      },
+    } as unknown as AgentRuntime;
+
+    const standalone = await runtime.createAgent({ name: "Standalone Hero", role: "Generalist" });
+    assert.equal(standalone.teamOnly, false);
+
+    const teams = new TeamOrchestrator(store, spyRuntime);
+    await teams.ensurePrebuiltTeams();
+
+    // 1. Strict separation: ALL 26 prebuilt team agents are teamOnly: true & never get leaked standalone DMs
+    const prebuiltTeamAgents = store.agents.filter((a) => /^agent_(se|da|acc|gd)_/.test(a.id));
+    assert.equal(prebuiltTeamAgents.length, 26);
+    assert.ok(prebuiltTeamAgents.every((a) => a.teamOnly === true));
+    assert.equal(
+      store.conversations.filter((c) => c.kind === "dm" && prebuiltTeamAgents.some((a) => a.id === c.agentIds[0])).length,
+      0,
+      "Team agents must not clutter standalone DMs by default",
+    );
+
+    // 2. Peer interconnection written into workspace AGENTS.md
+    const coreApi = store.agent("agent_se_backend")!;
+    const coreInstructionsPath = join(coreApi.workspacePath, coreApi.instructionFile);
+    const coreMd = readFileSync(coreInstructionsPath, "utf8");
+    assert.ok(coreMd.includes("Interconnected Peers & Problem-Solving Huddle Protocol"));
+    assert.ok(coreMd.includes("@Pixel UI") && coreMd.includes("@Arch Lead"));
+
+    // 3. Individual 1-on-1 member chat inside Teams creates a teamId-scoped DM
+    const memberChat = await teams.openMemberChat("team_software_eng", "agent_se_frontend");
+    assert.equal(memberChat.conversation.kind, "dm");
+    assert.equal(memberChat.conversation.teamId, "team_software_eng");
+    assert.deepEqual(memberChat.conversation.agentIds, ["agent_se_frontend"]);
+
+    // 4. Interconnected Problem Huddle: sequential context sharing + orchestrator consensus + memory
+    const daTeam = store.team("team_data_analysis")!;
+    assert.equal(daTeam.members.length, 4);
+    const huddle = await teams.discussProblem({
+      teamId: daTeam.id,
+      problem: "DuckDB revenue query drops null customer rows after left join",
+      mode: "all",
+    });
+    assert.equal(huddle.contributions.length, 4, "All 4 DA teammates joined the problem discussion");
+    assert.ok(huddle.consensus.includes("Agreed Root Cause"));
+    // Second and later participants saw prior teammates' findings!
+    const daPrompts = recordedPrompts.filter((p) => p.agentId.startsWith("agent_da_"));
+    assert.equal(daPrompts.length, 4);
+    assert.ok(daPrompts[1]!.prompt.includes("What Your Teammates Already Said in This Huddle"));
+    assert.ok(daPrompts[3]!.prompt.includes("TEAM_PHASE: PROBLEM_HUDDLE_CONSENSUS"));
+    assert.ok(
+      store.memories.some((m) => m.agentId === daPrompts[3]!.agentId && m.topic.includes("Team Huddle Consensus")),
+      "Consensus saved into team persistent memory",
+    );
+  } finally {
+    if (prevDataDir === undefined) delete process.env.OPENCREW_DATA_DIR;
+    else process.env.OPENCREW_DATA_DIR = prevDataDir;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+

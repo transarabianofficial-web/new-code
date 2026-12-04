@@ -152,6 +152,15 @@ export type ClientRequest =
   | { type: "team.removeMember"; teamId: string; agentId: string }
   | { type: "team.run"; teamId: string; goal: string; maxRounds?: number }
   | { type: "team.cancelRun"; runId: string }
+  | {
+      type: "team.discuss";
+      teamId: string;
+      problem: string;
+      agentIds?: string[];
+      mode?: "relevant" | "all";
+      triggerAgentId?: string;
+    }
+  | { type: "team.openMemberChat"; teamId: string; agentId: string }
   | { type: "team.seedBuiltins"; resetExisting?: boolean }
   | { type: "team.installResource"; teamId: string; resourceId: string; agentIds?: string[] }
   | { type: "team.fetchRoleKnowledge"; skillId: string; url: string; teamId?: string }

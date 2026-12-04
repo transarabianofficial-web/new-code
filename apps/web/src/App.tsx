@@ -30,7 +30,7 @@ import {
   WhatsNewModal,
 } from "./components/CommandPalette";
 import { cx, timeAgo } from "./lib/format";
-import { StoreProvider, useAgentTasks, useStore } from "./lib/store";
+import { StoreProvider, isTeamOnlyAgent, useAgentTasks, useStandaloneAgents, useStore } from "./lib/store";
 import { AgentsView } from "./views/AgentsView";
 import { BrowserView } from "./views/BrowserView";
 import { ChatView } from "./views/ChatView";
@@ -95,13 +95,20 @@ function Shell() {
   const [promoDismissed, setPromoDismissed] = useState(() => localStorage.getItem("opencrew.promoDismissed") === "1");
   const [teamsSectionOpen, setTeamsSectionOpen] = useState(true);
   const [collapsedSidebarCats, setCollapsedSidebarCats] = useState<Record<string, boolean>>({});
+  const standaloneAgents = useStandaloneAgents();
 
   useEffect(() => {
     if (!store.activeConversationId && store.conversations.length > 0) {
-      const firstDm = store.conversations.find((c) => c.kind === "dm") ?? store.conversations[0]!;
+      const teamConvIds = new Set(store.teams.map((t) => t.conversationId));
+      const standaloneDm = store.conversations.find((c) => {
+        if (c.kind !== "dm" || c.teamId || teamConvIds.has(c.id)) return false;
+        const ag = store.agents.find((a) => a.id === c.agentIds[0]);
+        return !isTeamOnlyAgent(ag);
+      });
+      const firstDm = standaloneDm ?? store.conversations.find((c) => c.kind === "dm") ?? store.conversations[0]!;
       store.setActiveConversationId(firstDm.id);
     }
-  }, [store.conversations, store.activeConversationId]);
+  }, [store.conversations, store.activeConversationId, store.teams, store.agents]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("no-blur", !store.settings.blurEffects);
@@ -185,7 +192,16 @@ function Shell() {
   }, [store]);
 
   const sortedConversations = useMemo(() => {
-    const list = [...store.conversations].filter((c) => !c.archived);
+    const teamChannelIds = new Set(store.teams.map((t) => t.conversationId));
+    const list = [...store.conversations].filter((c) => {
+      if (c.archived) return false;
+      if (c.teamId || teamChannelIds.has(c.id)) return false;
+      if (c.kind === "dm" && c.agentIds.length === 1) {
+        const ag = store.agents.find((a) => a.id === c.agentIds[0]);
+        if (isTeamOnlyAgent(ag)) return false;
+      }
+      return true;
+    });
     const tabFiltered =
       chatTab === "unread"
         ? list.filter((c) => c.unread > 0)
@@ -204,7 +220,7 @@ function Shell() {
       return filtered.sort((a, b) => Number(b.unread > 0) - Number(a.unread > 0) || (b.lastMessageAt ?? "").localeCompare(a.lastMessageAt ?? ""));
     }
     return filtered.sort((a, b) => (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt));
-  }, [store.conversations, query, chatTab, store.settings.chatSort]);
+  }, [store.conversations, store.teams, store.agents, query, chatTab, store.settings.chatSort]);
 
   const savedCount = store.conversations.filter((c) => !c.archived && (c.starred || c.saved)).length;
   const pinnedIds = store.settings.pinnedNavItems?.length
@@ -577,7 +593,7 @@ function Shell() {
                 className="ml-auto text-[10.5px] text-ink-300 hover:text-ink-100 px-1.5 h-7 rounded-xl hover:bg-[var(--chip-hover)] font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0"
               >
                 <SubSectionIcon name="teammates" size="xs" />
-                <span>Crew ({store.agents.length})</span>
+                <span>Crew ({standaloneAgents.length})</span>
               </button>
             </div>
 
@@ -913,6 +929,7 @@ function ConversationRow({ conversation, active, onClick }: { conversation: Conv
 
 function DynamicIslandOverlay() {
   const store = useStore();
+  const standaloneAgents = useStandaloneAgents();
   const workingAgent = store.agents.find((a) => a.status === "working" || a.status === "queued");
   if (!workingAgent && !store.settings.dynamicIslandIdle) return null;
   const widthPx = Math.round(220 * ((store.settings.dynamicIslandWidth || 100) / 100));
@@ -921,6 +938,11 @@ function DynamicIslandOverlay() {
     <button
       onClick={() => {
         if (workingAgent) {
+          const team = store.teams.find((t) => t.members.some((m) => m.agentId === workingAgent.id));
+          if (team && isTeamOnlyAgent(workingAgent)) {
+            store.setView({ kind: "teams", teamId: team.id });
+            return;
+          }
           const dm = store.conversations.find((c) => c.agentIds[0] === workingAgent.id);
           if (dm) {
             store.setActiveConversationId(dm.id);
@@ -933,7 +955,7 @@ function DynamicIslandOverlay() {
     >
       <span className={cx("h-2 w-2 rounded-full shrink-0", workingAgent ? "bg-amber-400 pulse-dot" : "bg-emerald-400")} />
       <span className="truncate">
-        {workingAgent ? `${workingAgent.name} · ${workingAgent.statusMessage || "Working"}` : `OpenCrew · ${store.agents.length} ready`}
+        {workingAgent ? `${workingAgent.name} · ${workingAgent.statusMessage || "Working"}` : `OpenCrew · ${standaloneAgents.length} ready`}
       </span>
     </button>
   );
@@ -941,6 +963,7 @@ function DynamicIslandOverlay() {
 
 function AgentDockOverlay() {
   const store = useStore();
+  const standaloneAgents = useStandaloneAgents();
   const scale = (store.settings.agentDockSize || 100) / 100;
   return (
     <div
@@ -950,7 +973,7 @@ function AgentDockOverlay() {
         store.settings.agentDockEdge === "left" ? "left-18" : "right-3",
       )}
     >
-      {store.agents.slice(0, 8).map((agent) => {
+      {standaloneAgents.slice(0, 8).map((agent) => {
         const unread = store.conversations.some((c) => c.agentIds.includes(agent.id) && c.unread > 0);
         return (
           <button

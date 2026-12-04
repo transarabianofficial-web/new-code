@@ -225,6 +225,7 @@ export class TeamOrchestrator {
             provider: this.store.settings.defaultProvider,
             model: this.store.settings.defaultModel,
             providerMode: "any",
+            teamOnly: true,
             instructions: m.instructions,
             skills: Array.from(new Set(m.skills)),
             mcpServers: Array.from(
@@ -237,9 +238,10 @@ export class TeamOrchestrator {
             specializedTasks: defaultSpecializedTasksForRole(m.role, m.skills),
           });
           touchedAgents.push(agent);
-        } else if (options.resetExisting || missingMembers.length > 0) {
+        } else if (options.resetExisting || missingMembers.length > 0 || !agent.teamOnly) {
           agent.skills = Array.from(new Set([...agent.skills, ...m.skills]));
           agent.role = m.role;
+          agent.teamOnly = true;
           agent.specializedTasks = defaultSpecializedTasksForRole(m.role, agent.skills);
           agent.updatedAt = now();
           this.store.upsertAgent(agent);
@@ -277,6 +279,7 @@ export class TeamOrchestrator {
           title: bp.name,
           agentIds: channelAgentIds,
           memberIds: ["me"],
+          teamId: bp.id,
           pinned: true,
           archived: false,
           unread: 0,
@@ -284,6 +287,7 @@ export class TeamOrchestrator {
           sortIndex: this.store.conversations.length,
         });
       } else {
+        conv.teamId = bp.id;
         conv.agentIds = Array.from(new Set([...conv.agentIds, ...channelAgentIds]));
         this.store.upsertConversation(conv);
       }
@@ -365,6 +369,7 @@ export class TeamOrchestrator {
       title: cleanName,
       agentIds: uniqueAgentIds,
       memberIds: ["me"],
+      teamId,
       pinned: false,
       archived: false,
       unread: 0,
@@ -616,6 +621,297 @@ export class TeamOrchestrator {
       sourceUrl: fetched.sourceUrl,
       excerpt: fetched.excerpt,
       attachment: fetched.attachment,
+    };
+  }
+
+  async openMemberChat(teamId: string, agentId: string): Promise<{ conversation: Conversation; agent: Agent }> {
+    const team = this.store.team(teamId);
+    if (!team) throw new Error("Team not found");
+    if (!team.members.some((m) => m.agentId === agentId)) {
+      throw new Error("Agent is not a member of this team");
+    }
+    const agent = this.store.agent(agentId);
+    if (!agent) throw new Error("Agent not found");
+    await this.runtime.ensureWorkspace(agent).catch(() => undefined);
+
+    let conv = this.store.conversations.find(
+      (c) =>
+        c.kind === "dm" &&
+        c.agentIds.length === 1 &&
+        c.agentIds[0] === agent.id &&
+        c.teamId === team.id,
+    );
+    if (!conv) {
+      // Adopt an existing single-agent DM if one exists without a conflicting teamId
+      const existingDm = this.store.conversations.find(
+        (c) =>
+          c.kind === "dm" &&
+          c.agentIds.length === 1 &&
+          c.agentIds[0] === agent.id &&
+          !c.teamId,
+      );
+      if (existingDm) {
+        existingDm.teamId = team.id;
+        conv = this.store.upsertConversation(existingDm);
+      } else {
+        conv = this.store.upsertConversation({
+          id: id("conv"),
+          kind: "dm",
+          title: `${agent.name} · ${team.name}`,
+          agentIds: [agent.id],
+          memberIds: ["me"],
+          teamId: team.id,
+          pinned: false,
+          archived: false,
+          unread: 0,
+          createdAt: now(),
+          sortIndex: this.store.conversations.length,
+        });
+      }
+    }
+    return { conversation: conv, agent };
+  }
+
+  pickDiscussionParticipants(
+    team: AgentTeam,
+    problem: string,
+    options: { agentIds?: string[]; mode?: "relevant" | "all"; triggerAgentId?: string } = {},
+  ): TeamMember[] {
+    if (options.agentIds && options.agentIds.length > 0) {
+      const requested = new Set(options.agentIds);
+      const picked = team.members.filter((m) => requested.has(m.agentId));
+      if (picked.length > 0) return picked;
+    }
+    const orchestrator = team.members.find((m) => m.teamRole === "orchestrator");
+    if (options.mode === "all" || team.members.length <= 6) {
+      const rest = team.members.filter((m) => m.agentId !== orchestrator?.agentId);
+      return orchestrator ? [...rest, orchestrator] : rest;
+    }
+
+    const lower = problem.toLowerCase();
+    const chosen = new Map<string, TeamMember>();
+    if (options.triggerAgentId) {
+      const trig = team.members.find((m) => m.agentId === options.triggerAgentId);
+      if (trig) chosen.set(trig.agentId, trig);
+    }
+
+    const scored = team.members
+      .filter((m) => m.agentId !== orchestrator?.agentId)
+      .map((m) => {
+        const ag = this.store.agent(m.agentId);
+        const hay = `${ag?.name ?? ""} ${ag?.role ?? ""} ${m.responsibility}`.toLowerCase();
+        let score = m.teamRole === "validator" || m.teamRole === "reviewer" ? 3 : m.teamRole === "builder" ? 2 : 0;
+        for (const w of lower.split(/\W+/).filter((word) => word.length >= 3)) {
+          if (hay.includes(w)) score += 5;
+        }
+        return { member: m, score };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    for (const s of scored.slice(0, 5)) {
+      chosen.set(s.member.agentId, s.member);
+    }
+    const validator = team.members.find((m) => m.teamRole === "validator");
+    if (validator) chosen.set(validator.agentId, validator);
+    const reviewer = team.members.find((m) => m.teamRole === "reviewer");
+    if (reviewer) chosen.set(reviewer.agentId, reviewer);
+
+    const list = Array.from(chosen.values()).filter((m) => m.agentId !== orchestrator?.agentId);
+    if (orchestrator) list.push(orchestrator);
+    return list;
+  }
+
+  startDiscussion(input: {
+    teamId: string;
+    problem: string;
+    agentIds?: string[];
+    mode?: "relevant" | "all";
+    triggerAgentId?: string;
+  }) {
+    const team = this.store.team(input.teamId);
+    if (!team) throw new Error("Team not found");
+    const cleanProblem = input.problem.trim();
+    if (!cleanProblem) throw new Error("Describe the problem to discuss");
+    const discussionId = id("disc");
+    const participants = this.pickDiscussionParticipants(team, cleanProblem, {
+      agentIds: input.agentIds,
+      mode: input.mode,
+      triggerAgentId: input.triggerAgentId,
+    });
+
+    void this.discussProblem({ ...input, discussionId }).catch((err) => {
+      this.#postSystemMessage(
+        team.conversationId,
+        `${team.icon} ${team.name} · Huddle Error`,
+        `⚠️ Team problem huddle ended with an error: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
+
+    return {
+      started: true,
+      discussionId,
+      teamId: team.id,
+      conversationId: team.conversationId,
+      problem: cleanProblem,
+      participants: participants.map((m) => ({
+        agentId: m.agentId,
+        name: this.store.agent(m.agentId)?.name ?? m.agentId,
+        teamRole: m.teamRole,
+      })),
+    };
+  }
+
+  async discussProblem(input: {
+    teamId: string;
+    problem: string;
+    agentIds?: string[];
+    mode?: "relevant" | "all";
+    triggerAgentId?: string;
+    discussionId?: string;
+  }): Promise<{
+    discussionId: string;
+    teamId: string;
+    conversationId: string;
+    contributions: { agentId: string; agentName: string; teamRole: TeamMemberRole; text: string }[];
+    consensus: string;
+  }> {
+    const team = this.store.team(input.teamId);
+    if (!team) throw new Error("Team not found");
+    const cleanProblem = input.problem.trim();
+    if (!cleanProblem) throw new Error("Problem statement is required");
+
+    const discussionId = input.discussionId ?? id("disc");
+    const participants = this.pickDiscussionParticipants(team, cleanProblem, {
+      agentIds: input.agentIds,
+      mode: input.mode,
+      triggerAgentId: input.triggerAgentId,
+    });
+
+    const participantNames = participants.map((m) => `@${this.store.agent(m.agentId)?.name ?? m.agentId}`);
+    const triggerAgent = input.triggerAgentId ? this.store.agent(input.triggerAgentId) : undefined;
+    this.#postSystemMessage(
+      team.conversationId,
+      `${team.icon} ${team.name} · Team Problem Huddle`,
+      [
+        `🤝 **Team Problem-Solving Discussion Started** (\`${discussionId}\`)`,
+        triggerAgent ? `**Raised by:** @${triggerAgent.name} (${triggerAgent.role})` : "**Raised by:** Operator",
+        `**Problem / Blocker:** ${cleanProblem}`,
+        `**Interconnected Participants (${participants.length}):** ${participantNames.join(", ")}`,
+      ].join("\n"),
+    );
+
+    const peerDirectory = team.members
+      .map((m) => {
+        const ag = this.store.agent(m.agentId);
+        return `- @${ag?.name ?? m.agentId} (${ag?.role ?? m.teamRole}): ${m.responsibility}`;
+      })
+      .join("\n");
+
+    const contributions: { agentId: string; agentName: string; teamRole: TeamMemberRole; text: string }[] = [];
+    const orchestrator = participants[participants.length - 1];
+    const specialists = participants.slice(0, Math.max(0, participants.length - 1));
+
+    for (const member of specialists) {
+      const ag = this.store.agent(member.agentId);
+      if (!ag) continue;
+      const priorText =
+        contributions.length > 0
+          ? contributions
+              .map((c) => `### @${c.agentName} [${c.teamRole.toUpperCase()}]\n${truncate(c.text, 900)}`)
+              .join("\n\n")
+          : "(You are speaking first in this interconnected huddle.)";
+
+      const prompt = [
+        `[TEAM_PHASE: PROBLEM_HUDDLE | TEAM: ${team.name} | DISCUSSION: ${discussionId}]`,
+        `Problem / Blocker to Solve Together:\n${cleanProblem}`,
+        `Interconnected Team Roster:\n${peerDirectory}`,
+        `What Your Teammates Already Said in This Huddle:\n${priorText}`,
+        [
+          `As @${ag.name} (${ag.role} · ${member.teamRole}), collaborate directly with your teammates:`,
+          "1. Diagnose the root cause or risk from your domain perspective.",
+          "2. Reference specific teammates by `@Name` where your diagnosis connects with, depends on, or challenges their points.",
+          "3. Propose a concrete fix step and verification check.",
+        ].join("\n"),
+      ].join("\n\n");
+
+      const res = await this.runtime.enqueueTaskAndWait({
+        agentId: ag.id,
+        conversationId: team.conversationId,
+        title: `[Huddle] ${truncate(cleanProblem, 52)}`,
+        prompt,
+      });
+
+      contributions.push({
+        agentId: ag.id,
+        agentName: ag.name,
+        teamRole: member.teamRole,
+        text: res.replyText || res.error || "(no output)",
+      });
+    }
+
+    let consensus = "";
+    if (orchestrator) {
+      const leadAgent = this.store.agent(orchestrator.agentId);
+      if (leadAgent) {
+        const fullTranscript = contributions
+          .map((c) => `### @${c.agentName} [${c.teamRole.toUpperCase()}]\n${truncate(c.text, 1000)}`)
+          .join("\n\n");
+        const consensusPrompt = [
+          `[TEAM_PHASE: PROBLEM_HUDDLE_CONSENSUS | TEAM: ${team.name} | DISCUSSION: ${discussionId}]`,
+          `Problem / Blocker:\n${cleanProblem}`,
+          `Interconnected Teammate Discussion:\n${fullTranscript || "(Direct synthesis)"}`,
+          [
+            `As @${leadAgent.name} (${leadAgent.role}), synthesize ALL teammate inputs into an actionable team consensus:`,
+            "1. **Agreed Root Cause**: concise explanation linking the insights shared by teammates.",
+            "2. **Unified Solution Plan**: step-by-step fix with explicit `@TeammateName` owners.",
+            "3. **Verification Check**: how `@Test Guard` / Validator will prove it's resolved.",
+          ].join("\n"),
+        ].join("\n\n");
+
+        const leadRes = await this.runtime.enqueueTaskAndWait({
+          agentId: leadAgent.id,
+          conversationId: team.conversationId,
+          title: `[Team Consensus] ${truncate(cleanProblem, 48)}`,
+          prompt: consensusPrompt,
+        });
+        consensus = leadRes.replyText || leadRes.error || "Consensus recorded.";
+        contributions.push({
+          agentId: leadAgent.id,
+          agentName: leadAgent.name,
+          teamRole: orchestrator.teamRole,
+          text: consensus,
+        });
+
+        this.store.upsertMemory({
+          id: id("mem"),
+          agentId: leadAgent.id,
+          topic: `Team Huddle Consensus: ${truncate(cleanProblem, 55)}`,
+          summary: truncate(consensus, 450),
+          sourceConversationId: team.conversationId,
+          pinned: true,
+          createdAt: now(),
+          updatedAt: now(),
+        });
+      }
+    }
+
+    this.#postSystemMessage(
+      team.conversationId,
+      `${team.icon} ${team.name} · Solution Agreed`,
+      `✅ **Team Problem-Solving Consensus Reached** (${contributions.length} interconnected teammates contributed)\n\n${truncate(consensus, 900)}`,
+    );
+    this.store.logActivity({
+      kind: "team.discuss",
+      conversationId: team.conversationId,
+      summary: `${team.name} resolved "${truncate(cleanProblem, 50)}" via ${contributions.length}-agent huddle`,
+    });
+
+    return {
+      discussionId,
+      teamId: team.id,
+      conversationId: team.conversationId,
+      contributions,
+      consensus,
     };
   }
 
@@ -1045,14 +1341,30 @@ export class TeamOrchestrator {
         break;
       }
 
-      // Loop back for Trial & Error -> Recheck!
+      // Loop back for Trial & Error -> Interconnected Team Huddle -> Recheck!
       run.currentPhase = "recheck";
       this.store.upsertTeamRun(run);
       this.#postSystemMessage(
         team.conversationId,
         `${team.icon} ${team.name} · Trial & Error Recheck`,
-        `🔁 **Round ${round} Needs Fix** (${finalVerdict.score}/100 < gate ${team.principles.qualityThreshold}). Feeding issues back to Builders for **Round ${round + 1}**...\n${lesson}`,
+        `🔁 **Round ${round} Needs Fix** (${finalVerdict.score}/100 < gate ${team.principles.qualityThreshold}). Gathering interconnected teammates to discuss defects before **Round ${round + 1}**...\n${lesson}`,
       );
+      const huddleIds = Array.from(
+        new Set([validator.agentId, builders[0]?.agentId, orchestrator.agentId].filter((x): x is string => Boolean(x))),
+      );
+      const huddle = await this.discussProblem({
+        teamId: team.id,
+        problem: `Round ${round} validation problem (${finalVerdict.score}/100): ${lesson}`,
+        agentIds: huddleIds,
+        triggerAgentId: validator.agentId,
+      }).catch(() => null);
+      if (huddle?.consensus) {
+        const lastIdx = run.lessonsLearned.length - 1;
+        if (lastIdx >= 0) {
+          run.lessonsLearned[lastIdx] = `${run.lessonsLearned[lastIdx]} | Huddle Consensus: ${truncate(huddle.consensus, 200)}`;
+        }
+        this.store.upsertTeamRun(run);
+      }
     }
 
     this.store.logActivity({

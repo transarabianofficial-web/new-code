@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { Badge, Button, Input, Modal } from "./ui";
 import { Section3DIcon } from "./Bevel3DIcons";
-import { useStore } from "../lib/store";
+import { isTeamOnlyAgent, useStore } from "../lib/store";
 import { cx } from "../lib/format";
 
 export const KEYBOARD_SHORTCUTS: { label: string; keys: string[]; action?: string }[] = [
@@ -92,7 +92,13 @@ export function CommandPaletteModal({
       { id: "act-new-agent", group: "Actions", label: "New AI teammate", sub: "Create an agent", icon: <Plus size={15} />, run: onNewAgent },
     ];
 
+    const teamChannelIds = new Set(store.teams.map((t) => t.conversationId));
     for (const conv of store.conversations) {
+      if (conv.archived || conv.teamId || teamChannelIds.has(conv.id)) continue;
+      if (conv.kind === "dm" && conv.agentIds.length === 1) {
+        const ag = store.agents.find((a) => a.id === conv.agentIds[0]);
+        if (isTeamOnlyAgent(ag)) continue;
+      }
       entries.push({
         id: `conv-${conv.id}`,
         group: "Chats",

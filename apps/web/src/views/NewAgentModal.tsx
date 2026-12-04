@@ -4,7 +4,7 @@ import type { ProviderId } from "@opencrew/contracts";
 import { PROVIDERS, defaultModelForProvider, defaultSpecializedTasksForRole, modelsForProvider } from "@opencrew/contracts";
 import { AGENT_AVATARS, AgentStage3D, AvatarPicker, Badge, Button, Input, Modal, Select, Textarea } from "../components/ui";
 import { SubSectionIcon } from "../components/Bevel3DIcons";
-import { useStore } from "../lib/store";
+import { useStandaloneAgents, useStore } from "../lib/store";
 
 function nextAgentDefaultName(existing: { name: string }[]): string {
   const used = new Set(existing.map((a) => a.name.trim().toUpperCase()));
@@ -35,6 +35,7 @@ interface LiveModelOption {
 
 export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const store = useStore();
+  const standaloneAgents = useStandaloneAgents();
   const [name, setName] = useState("");
   const [avatar, setAvatar] = useState<string>(AGENT_AVATARS[0]!.path);
   const [role, setRole] = useState("AI teammate");
@@ -57,9 +58,11 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
     const justOpened = open && !wasOpenRef.current;
     wasOpenRef.current = open;
     if (!justOpened) return;
-    setName(nextAgentDefaultName(store.agents));
-    const used = new Set(store.agents.map((a) => a.avatar));
-    const nextAvatar = AGENT_AVATARS.find((opt) => !used.has(opt.path))?.path ?? AGENT_AVATARS[store.agents.length % AGENT_AVATARS.length]!.path;
+    setName(nextAgentDefaultName(standaloneAgents));
+    const used = new Set(standaloneAgents.map((a) => a.avatar));
+    const nextAvatar =
+      AGENT_AVATARS.find((opt) => !used.has(opt.path))?.path ??
+      AGENT_AVATARS[standaloneAgents.length % AGENT_AVATARS.length]!.path;
     setAvatar(nextAvatar);
     setRole("AI teammate");
     setProvider("opencode");
@@ -70,7 +73,7 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
     setSpecializedTasks(defaultSpecializedTasksForRole("AI teammate", ["skill_code_review", "skill_browser"]));
     setTasksCustomized(false);
     setNewTaskDraft("");
-  }, [open, store.agents]);
+  }, [open, standaloneAgents]);
 
   useEffect(() => {
     if (!tasksCustomized) {

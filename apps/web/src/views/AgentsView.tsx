@@ -23,32 +23,33 @@ import { AgentStage3D, Avatar, AvatarPicker, Badge, Button, Card, EmptyState, In
 import { Section3DIcon, SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
 import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
 import { useGsapStagger } from "../components/MotionStudio";
-import { useAgentTasks, useStore } from "../lib/store";
+import { useAgentTasks, useStandaloneAgents, useStore } from "../lib/store";
 import { cx, timeAgo } from "../lib/format";
 
 export function AgentsView({ onNew }: { onNew: () => void }) {
   const store = useStore();
+  const standaloneAgents = useStandaloneAgents();
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = store.agents.find((a) => a.id === selectedId) ?? store.agents[0];
+  const selected = standaloneAgents.find((a) => a.id === selectedId) ?? standaloneAgents[0];
   const listRef = useRef<HTMLDivElement>(null);
 
-  useGsapStagger(listRef, [store.agents.length]);
+  useGsapStagger(listRef, [standaloneAgents.length]);
 
   return (
     <div className="h-full flex min-w-0">
-      <div className="w-[340px] shrink-0 border-r bevel-panel overflow-y-auto">
+      <div className="w-[340px] shrink-0 border-r bevel-panel overflow-y-auto flex flex-col">
         <div className="p-5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <Section3DIcon name="agents" size="md" active />
             <div>
               <h1 className="text-lg font-semibold">Agents</h1>
-              <p className="text-xs text-ink-400 mt-0.5">{store.agents.length} persistent teammates</p>
+              <p className="text-xs text-ink-400 mt-0.5">{standaloneAgents.length} standalone crewmates</p>
             </div>
           </div>
           <Button size="sm" variant="primary" onClick={onNew}><Plus size={14} /> New</Button>
         </div>
-        <div ref={listRef} className="px-3 pb-4 space-y-1.5">
-          {store.agents.map((agent) => {
+        <div ref={listRef} className="px-3 pb-4 space-y-1.5 flex-1">
+          {standaloneAgents.map((agent) => {
             const activeSkills = agent.skills
               .map((sid) => store.skills.find((s) => s.id === sid))
               .filter((s): s is Skill => Boolean(s));
@@ -101,14 +102,24 @@ export function AgentsView({ onNew }: { onNew: () => void }) {
               </button>
             );
           })}
-          {store.agents.length === 0 && (
+          {standaloneAgents.length === 0 && (
             <EmptyState
               icon={<AgentStage3D value="/avatars/atlas.png" size={120} />}
-              title="No agents"
-              body="Create a teammate with a provider, a workspace and a role."
+              title="No standalone agents"
+              body="Create a standalone crewmate with a provider, workspace and role — team specialists live under Teams."
               action={<Button variant="primary" onClick={onNew}>Create agent</Button>}
             />
           )}
+        </div>
+        <div className="p-3 border-t border-[var(--line-subtle)] bg-[var(--surface-1)]/40">
+          <button
+            type="button"
+            onClick={() => store.setView({ kind: "teams" })}
+            className="w-full text-left px-3 py-2 rounded-xl hover:bg-[var(--chip-hover)] text-[11px] text-ink-400 hover:text-ink-200 flex items-center justify-between gap-2 transition-colors"
+          >
+            <span>Team specialists are managed under Teams</span>
+            <span className="text-[var(--color-accent-soft)] font-medium shrink-0">Open Teams →</span>
+          </button>
         </div>
       </div>
 

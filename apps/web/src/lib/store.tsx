@@ -487,6 +487,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
 // Convenience selectors -----------------------------------------------------
 
+export function isTeamOnlyAgent(agent?: Agent): boolean {
+  if (!agent) return false;
+  if (agent.teamOnly) return true;
+  return /^agent_(se|da|acc|gd)_/.test(agent.id);
+}
+
+export function useStandaloneAgents(): Agent[] {
+  const { agents } = useStore();
+  return useMemo(() => agents.filter((a) => !isTeamOnlyAgent(a)), [agents]);
+}
+
 export function useAgent(agentId?: string): Agent | undefined {
   const { agents } = useStore();
   return agents.find((a) => a.id === agentId);

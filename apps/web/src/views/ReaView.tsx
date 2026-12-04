@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Binary, ExternalLink, FileSearch, Globe, Play, ShieldCheck, Terminal } from "lucide-react";
 import { SubSectionIcon } from "../components/Bevel3DIcons";
 import { Avatar, Button, Card, Input, SectionHeader, Select, Textarea } from "../components/ui";
-import { useStore } from "../lib/store";
+import { useStandaloneAgents, useStore } from "../lib/store";
 
 const TARGETS = [
   { id: "web", label: "Website / web app", icon: <SubSectionIcon name="computer-use" size="sm" active />, hint: "URL, routes, network calls, UI behavior" },
@@ -12,7 +12,8 @@ const TARGETS = [
 
 export function ReaView() {
   const store = useStore();
-  const [agentId, setAgentId] = useState(store.agents[0]?.id ?? "");
+  const standaloneAgents = useStandaloneAgents();
+  const [agentId, setAgentId] = useState(standaloneAgents[0]?.id ?? "");
   const [target, setTarget] = useState("");
   const [question, setQuestion] = useState("");
   const [running, setRunning] = useState(false);
@@ -64,7 +65,7 @@ export function ReaView() {
                 <label className="text-xs font-medium text-ink-300">Agent</label>
                 <Select value={agentId} onChange={(e) => setAgentId(e.target.value)} className="mt-1.5 w-full">
                   <option value="">Select an agent</option>
-                  {store.agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+                  {standaloneAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
                 </Select>
               </div>
               <div>

@@ -3,7 +3,7 @@ import { Check, ChevronDown, Clock, GitBranch, Play, Plus, ShieldCheck, Trash2, 
 import type { Workflow, WorkflowStep } from "@opencrew/contracts";
 import { Badge, Button, Card, Input, Modal, SectionHeader, Textarea, Toggle } from "../components/ui";
 import { Section3DIcon, SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
-import { useStore } from "../lib/store";
+import { useStandaloneAgents, useStore } from "../lib/store";
 import { cx, timeAgo } from "../lib/format";
 
 function workflowSubIcon(wf?: { name?: string; schedule?: string } | null): SubIconId {
@@ -637,6 +637,7 @@ function WorkflowCanvasView({
 
 function WorkflowEditor({ open, workflow, onClose }: { open: boolean; workflow: Workflow | null; onClose: () => void }) {
   const store = useStore();
+  const standaloneAgents = useStandaloneAgents();
   const [name, setName] = useState(workflow?.name ?? "");
   const [description, setDescription] = useState(workflow?.description ?? "");
   const [schedule, setSchedule] = useState(workflow?.schedule ?? "");
@@ -709,7 +710,7 @@ function WorkflowEditor({ open, workflow, onClose }: { open: boolean; workflow: 
                       className="h-8 px-2 rounded-lg bg-ink-850 border border-ink-700 text-xs"
                     >
                       <option value="">Any agent</option>
-                      {store.agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+                      {standaloneAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
                     </select>
                     <Textarea
                       value={step.prompt ?? ""}

@@ -99,7 +99,7 @@ const EMPTY: DbShape = {
   profile: DEFAULT_PROFILE,
   servers: DEFAULT_SERVERS,
   activity: [],
-  meta: { version: 1, createdAt: now(), catalogRevision: 6, teamsProvisioned: false },
+  meta: { version: 1, createdAt: now(), catalogRevision: 7, teamsProvisioned: false },
 };
 
 const MAX_MESSAGES = 20_000;
@@ -201,7 +201,32 @@ export class Store {
     if (rev < 6) {
       // Trigger idempotent prebuilt team merge so existing DBs gain all 14 SE roles & category tags
       this.#db.meta.teamsProvisioned = false;
+      rev = 6;
       this.#db.meta.catalogRevision = 6;
+      this.#touch();
+    }
+    if (rev < 7) {
+      // Scope builtin team agents strictly under Teams (teamOnly: true) and clean empty leaked DMs
+      const builtinTeamAgentPattern = /^agent_(se|da|acc|gd)_/;
+      for (const agent of this.#db.agents) {
+        if (builtinTeamAgentPattern.test(agent.id)) {
+          agent.teamOnly = true;
+        }
+      }
+      for (const team of this.#db.teams) {
+        const ch = this.#db.conversations.find((c) => c.id === team.conversationId);
+        if (ch && !ch.teamId) ch.teamId = team.id;
+      }
+      const msgConvIds = new Set(this.#db.messages.map((m) => m.conversationId));
+      const teamOnlyIds = new Set(this.#db.agents.filter((a) => a.teamOnly).map((a) => a.id));
+      this.#db.conversations = this.#db.conversations.filter((c) => {
+        if (c.kind === "dm" && !c.teamId && c.agentIds.length === 1 && teamOnlyIds.has(c.agentIds[0]!)) {
+          return msgConvIds.has(c.id);
+        }
+        return true;
+      });
+      this.#db.meta.teamsProvisioned = false;
+      this.#db.meta.catalogRevision = 7;
       this.#touch();
     }
     for (const builtin of [...BUILTIN_SKILLS, ...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS]) {
