@@ -7,7 +7,6 @@ import {
   ExternalLink,
   FileText,
   Globe,
-  MessageSquare,
   Network,
   Sparkles,
   Users,
@@ -15,6 +14,7 @@ import {
 import {
   TEAM_CATEGORIES,
   type AgentTeam,
+  type Attachment,
   type Skill,
   type SkillKnowledgeSite,
   type TeamDomain,
@@ -24,7 +24,8 @@ import {
   type TeamRunPhase,
 } from "@opencrew/contracts";
 import { useStore } from "../lib/store";
-import { cx, timeAgo } from "../lib/format";
+import { cx } from "../lib/format";
+import { TeamChatBox } from "../components/TeamChatBox";
 import {
   AGENT_AVATARS,
   Avatar,
@@ -149,16 +150,14 @@ export function TeamsView() {
   const [fetchingSiteUrl, setFetchingSiteUrl] = useState<string | null>(null);
   const [lastFetchedPreview, setLastFetchedPreview] = useState<{ title: string; sourceUrl: string; excerpt: string } | null>(null);
 
-  // Quality loop & chat composer state
+  // Quality loop state
   const [goalInput, setGoalInput] = useState("");
   const [maxRounds, setMaxRounds] = useState(3);
-  const [chatInput, setChatInput] = useState("");
   const [launchingLoop, setLaunchingLoop] = useState(false);
 
   // Team Scope: Whole Team (null) vs Individual Member 1-on-1 (agentId)
   const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
   const [memberChatConvId, setMemberChatConvId] = useState<string | null>(null);
-  const [memberChatInput, setMemberChatInput] = useState("");
   const [openingMemberChat, setOpeningMemberChat] = useState(false);
 
   // Interconnected Team Problem-Solving Huddle state
@@ -256,7 +255,6 @@ export function TeamsView() {
       setFocusedMemberId(null);
       setMemberChatConvId(null);
     }
-    setMemberChatInput("");
   }, [selectedTeam?.id, selectedTeam?.members, focusedMemberId]);
 
   useEffect(() => {
@@ -299,13 +297,6 @@ export function TeamsView() {
   }, [store.teamRuns, selectedTeam]);
 
   const activeRun = teamRuns[0] ?? null;
-
-  const channelMessages = useMemo(() => {
-    if (!selectedTeam) return [];
-    return store.messages
-      .filter((m) => m.conversationId === selectedTeam.conversationId)
-      .slice(-60);
-  }, [store.messages, selectedTeam]);
 
   const availableNonMembers = useMemo(() => {
     if (!selectedTeam) return [];
@@ -353,31 +344,6 @@ export function TeamsView() {
     }
   };
 
-  const handleSendMemberChat = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedTeam || !focusedMember || !memberChatInput.trim()) return;
-    try {
-      let convId = memberChatConvId;
-      if (!convId) {
-        const opened = await store.request<{ conversation: { id: string } }>({
-          type: "team.openMemberChat",
-          teamId: selectedTeam.id,
-          agentId: focusedMember.agentId,
-        });
-        convId = opened.conversation.id;
-        setMemberChatConvId(convId);
-      }
-      await store.request({
-        type: "message.send",
-        conversationId: convId,
-        text: memberChatInput.trim(),
-      });
-      setMemberChatInput("");
-    } catch (err) {
-      store.pushToast("error", err instanceof Error ? err.message : "Failed to message teammate");
-    }
-  };
-
   const handleStartHuddle = async (problemText?: string, opts?: { triggerAgentId?: string; mode?: "relevant" | "all" }) => {
     if (!selectedTeam) return;
     const problem = (problemText ?? huddleProblem).trim();
@@ -405,38 +371,28 @@ export function TeamsView() {
     }
   };
 
-  const handleLaunchLoop = async (e?: React.FormEvent) => {
+  const handleLaunchLoop = async (e?: React.FormEvent, explicitGoal?: string, explicitAttachments?: Attachment[]) => {
     e?.preventDefault();
-    if (!selectedTeam || !goalInput.trim()) return;
+    const cleanGoal = (explicitGoal ?? goalInput).trim();
+    if (!selectedTeam || !cleanGoal) return;
     setLaunchingLoop(true);
     try {
+      const attSuffix =
+        explicitAttachments && explicitAttachments.length > 0 && !cleanGoal.includes("Attached files:")
+          ? `\n\nAttached files:\n${explicitAttachments.map((a) => `- ${a.name} (${a.path})`).join("\n")}`
+          : "";
       await store.request({
         type: "team.run",
         teamId: selectedTeam.id,
-        goal: goalInput.trim(),
+        goal: `${cleanGoal}${attSuffix}`,
         maxRounds,
       });
-      setGoalInput("");
+      if (!explicitGoal) setGoalInput("");
       store.pushToast("success", `Launched quality loop on ${selectedTeam.name}`);
     } catch (err) {
       store.pushToast("error", err instanceof Error ? err.message : "Failed to start team run");
     } finally {
       setLaunchingLoop(false);
-    }
-  };
-
-  const handleSendTeamChat = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedTeam || !chatInput.trim()) return;
-    try {
-      await store.request({
-        type: "message.send",
-        conversationId: selectedTeam.conversationId,
-        text: chatInput.trim(),
-      });
-      setChatInput("");
-    } catch (err) {
-      store.pushToast("error", err instanceof Error ? err.message : "Failed to send message");
     }
   };
 
@@ -1153,7 +1109,6 @@ export function TeamsView() {
                         onClick={() => {
                           const lastMsg = [...memberMessages].reverse().find((m) => m.text.trim())?.text;
                           const promptProblem =
-                            memberChatInput.trim() ||
                             (lastMsg ? lastMsg.slice(0, 180) : "") ||
                             `Coordinate across ${selectedTeam.name} with @${focusedAgent.name} to diagnose & fix our active blocker.`;
                           void handleStartHuddle(promptProblem, { triggerAgentId: focusedAgent.id });
@@ -1164,65 +1119,16 @@ export function TeamsView() {
                     </div>
                   </div>
 
-                  {/* 1-on-1 Thread */}
-                  <div className="min-h-[260px] max-h-[420px] overflow-y-auto space-y-2.5 pr-1">
-                    {openingMemberChat ? (
-                      <div className="py-12 flex items-center justify-center gap-2 text-xs text-ink-400">
-                        <Spinner /> Opening 1-on-1 channel with {focusedAgent.name}...
-                      </div>
-                    ) : memberMessages.length === 0 ? (
-                      <div className="py-10 text-center space-y-2">
-                        <div className="text-sm font-medium text-ink-200">Direct 1-on-1 with {focusedAgent.name}</div>
-                        <p className="text-xs text-ink-400 max-w-md mx-auto">
-                          Work directly with {focusedAgent.name} on {focusedAgent.role.toLowerCase()} tasks. If a cross-domain problem comes up, click{" "}
-                          <strong className="text-ink-200">Gather Whole Team to Solve</strong> to bring all {selectedTeam.members.length} interconnected teammates together.
-                        </p>
-                      </div>
-                    ) : (
-                      memberMessages.map((msg) => (
-                        <div
-                          key={msg.id}
-                          className={cx(
-                            "p-3 rounded-2xl border text-xs space-y-1.5",
-                            msg.role === "user"
-                              ? "bg-[var(--color-accent)]/12 border-[var(--color-accent)]/35 ml-8"
-                              : "bg-[var(--panel-surface)]/80 border-[var(--line-subtle)] mr-6",
-                          )}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-ink-100">{msg.authorName}</span>
-                            <div className="flex items-center gap-2">
-                              {msg.text.trim() && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleStartHuddle(msg.text, { triggerAgentId: focusedAgent.id })}
-                                  className="text-[10.5px] text-[var(--color-accent-soft)] hover:underline"
-                                >
-                                  Escalate to Team Huddle
-                                </button>
-                              )}
-                              <span className="text-[10px] text-ink-500">{timeAgo(msg.createdAt)}</span>
-                            </div>
-                          </div>
-                          <div className="text-ink-200 whitespace-pre-wrap leading-relaxed break-words">
-                            {msg.text || "(working...)"}
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-
-                  <form onSubmit={(e) => void handleSendMemberChat(e)} className="flex flex-col sm:flex-row gap-2">
-                    <Input
-                      value={memberChatInput}
-                      onChange={(e) => setMemberChatInput(e.target.value)}
-                      placeholder={`Message @${focusedAgent.name} 1-on-1...`}
-                      className="flex-1"
-                    />
-                    <Button type="submit" variant="primary" disabled={!memberChatInput.trim()}>
-                      <MessageSquare size={13} /> Send 1-on-1
-                    </Button>
-                  </form>
+                  {/* Full 1-on-1 Member Chat Box (Attachments + Voice Typing + Conversation Mode) */}
+                  <TeamChatBox
+                    team={selectedTeam}
+                    conversationId={memberChatConvId}
+                    focusedAgent={focusedAgent}
+                    loading={openingMemberChat}
+                    onStartHuddle={(problem, opts) =>
+                      handleStartHuddle(problem, { triggerAgentId: opts?.triggerAgentId ?? focusedAgent.id })
+                    }
+                  />
                 </Card>
 
                 {/* Right: Interconnected Peers & Member Capabilities */}
@@ -1322,6 +1228,14 @@ export function TeamsView() {
             {/* TAB 1: Channel & Quality Loop */}
             {tab === "loop" && (
               <div className="space-y-4">
+                {/* Full Whole-Team Chat & Task Composer (Attachments + Voice Typing + Conversation Mode) */}
+                <TeamChatBox
+                  team={selectedTeam}
+                  conversationId={selectedTeam.conversationId}
+                  onStartHuddle={(problem, opts) => handleStartHuddle(problem, opts)}
+                  onLaunchTask={(goal, atts) => handleLaunchLoop(undefined, goal, atts)}
+                />
+
                 {/* Interconnected Team Problem-Solving Huddle */}
                 <Card className="p-4 space-y-3 border-[var(--color-accent)]/25">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1546,107 +1460,6 @@ export function TeamsView() {
                     )}
                   </Card>
                 )}
-
-                {/* Team Interactive Group Channel */}
-                <Card className="p-4 flex flex-col gap-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line-subtle)] pb-2.5">
-                    <div className="text-sm font-semibold text-ink-100">Team Interaction Channel</div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setChatInput((prev) => `${prev ? prev + " " : ""}@all `)}
-                        className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--chip-bg)] text-ink-200 hover:bg-[var(--color-accent)]/25"
-                      >
-                        @all
-                      </button>
-                      {selectedTeam.members.map((m) => {
-                        const ag = store.agents.find((a) => a.id === m.agentId);
-                        if (!ag) return null;
-                        return (
-                          <button
-                            key={m.agentId}
-                            type="button"
-                            onClick={() => setChatInput((prev) => `${prev ? prev + " " : ""}@${ag.name} `)}
-                            className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--chip-bg)] text-ink-300 hover:text-ink-100"
-                          >
-                            @{ag.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="max-h-[340px] min-h-[180px] overflow-y-auto space-y-2.5 pr-1">
-                    {channelMessages.length === 0 ? (
-                      <div className="text-xs text-ink-400 py-8 text-center">
-                        Send a prompt with <code className="text-ink-200">@AgentName</code>, <code className="text-ink-200">@all</code>, or launch a full Quality Loop above to watch your specialists collaborate.
-                      </div>
-                    ) : (
-                      channelMessages.map((msg) => {
-                        const ag = msg.role === "agent" ? store.agents.find((a) => a.id === msg.authorId) : undefined;
-                        const memberMeta = selectedTeam.members.find((m) => m.agentId === msg.authorId);
-                        return (
-                          <div
-                            key={msg.id}
-                            className={cx(
-                              "p-3 rounded-2xl border text-xs space-y-1.5",
-                              msg.role === "user"
-                                ? "bg-[var(--color-accent)]/12 border-[var(--color-accent)]/35 ml-8"
-                                : msg.role === "system"
-                                  ? "bg-[var(--chip-bg)]/60 border-[var(--line-subtle)]"
-                                  : "bg-[var(--panel-surface)]/80 border-[var(--line-subtle)] mr-6",
-                            )}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2 min-w-0">
-                                {ag && (
-                                  <Avatar value={ag.avatar} size={22} color={ag.color} status={ag.status} interactive={false} />
-                                )}
-                                <span className="font-semibold text-ink-100 truncate">{msg.authorName}</span>
-                                {memberMeta && (
-                                  <Badge tone={ROLE_META[memberMeta.teamRole].tone}>
-                                    {ROLE_META[memberMeta.teamRole].label}
-                                  </Badge>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-2 shrink-0">
-                                {msg.text.trim() && msg.role !== "system" && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void handleStartHuddle(msg.text, {
-                                        triggerAgentId: msg.role === "agent" ? msg.authorId : undefined,
-                                      })
-                                    }
-                                    className="text-[10.5px] text-[var(--color-accent-soft)] hover:underline"
-                                  >
-                                    Gather Team
-                                  </button>
-                                )}
-                                <span className="text-[10px] text-ink-500">{timeAgo(msg.createdAt)}</span>
-                              </div>
-                            </div>
-                            <div className="text-ink-200 whitespace-pre-wrap leading-relaxed break-words">
-                              {msg.text || "(working...)"}
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-
-                  <form onSubmit={(e) => void handleSendTeamChat(e)} className="flex gap-2">
-                    <Input
-                      value={chatInput}
-                      onChange={(e) => setChatInput(e.target.value)}
-                      placeholder="Message team (defaults to Orchestrator, or use @AgentName / @all)..."
-                      className="flex-1"
-                    />
-                    <Button type="submit" variant="secondary" disabled={!chatInput.trim()}>
-                      Send
-                    </Button>
-                  </form>
-                </Card>
               </div>
             )}
 

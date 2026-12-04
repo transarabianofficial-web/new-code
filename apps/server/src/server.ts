@@ -1180,17 +1180,29 @@ async function handleHttp(
     const storedPath = join(uploadsDir, storedName);
     await writeFile(storedPath, buf);
 
-    // Also mirror into agent workspace attachments folder if an agentId was supplied.
+    // Also mirror into agent workspace (or all team member workspaces) if supplied.
     const agentId = typeof body.agentId === "string" ? body.agentId : undefined;
+    const teamId = typeof body.teamId === "string" ? body.teamId : undefined;
     let workspacePath: string | undefined;
+    const targetAgents: Agent[] = [];
     if (agentId) {
       const agent = deps.store.agent(agentId);
-      if (agent) {
-        const wsUploads = join(deps.runtime.workspaceFor(agent), "uploads");
-        await mkdir(wsUploads, { recursive: true });
-        workspacePath = join(wsUploads, safeBase);
-        await writeFile(workspacePath, buf);
+      if (agent) targetAgents.push(agent);
+    } else if (teamId) {
+      const team = deps.store.team(teamId);
+      if (team) {
+        for (const m of team.members) {
+          const ag = deps.store.agent(m.agentId);
+          if (ag) targetAgents.push(ag);
+        }
       }
+    }
+    for (const target of targetAgents) {
+      const wsUploads = join(deps.runtime.workspaceFor(target), "uploads");
+      await mkdir(wsUploads, { recursive: true });
+      const dest = join(wsUploads, safeBase);
+      await writeFile(dest, buf);
+      if (!workspacePath) workspacePath = dest;
     }
     const mime = typeof body.mime === "string" ? body.mime : contentType(safeBase);
     sendJson(res, 200, {

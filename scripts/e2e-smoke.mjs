@@ -387,6 +387,35 @@ check("single-turn unstarred chat auto-pruned", pruned.removed.includes(singleCo
 const snapFinal = await req({ type: "snapshot" });
 check("starred & saved chat preserved after prune", snapFinal.conversations.some((c) => c.id === starConv.id && c.starred && c.saved));
 
+const teamUploadRes = await fetch(`${baseHttpUrl}/api/upload`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({
+    name: "team-spec.txt",
+    mime: "text/plain",
+    dataBase64: Buffer.from("Team deployment checklist & specs", "utf8").toString("base64"),
+    teamId: "team_software_eng",
+  }),
+}).then((r) => r.json());
+check("/api/upload mirrors attachment into team member workspace", Boolean(teamUploadRes.id) && typeof teamUploadRes.path === "string" && teamUploadRes.path.includes("uploads"));
+const teamAttachMsg = await req({
+  type: "message.send",
+  conversationId: seTeamE2E.conversationId,
+  text: "Review attached spec and verify release readiness",
+  attachments: [
+    {
+      id: teamUploadRes.id,
+      name: teamUploadRes.name,
+      kind: "file",
+      mime: teamUploadRes.mime,
+      size: teamUploadRes.size,
+      path: teamUploadRes.path,
+      url: teamUploadRes.url,
+    },
+  ],
+});
+check("message.send on team channel preserves attachments", Array.isArray(teamAttachMsg.attachments) && teamAttachMsg.attachments.length === 1 && teamAttachMsg.attachments[0].name === "team-spec.txt");
+
 const failed = checks.filter((c) => !c.ok);
 console.log(`\n${checks.length - failed.length}/${checks.length} checks passed`);
 ws.close();
