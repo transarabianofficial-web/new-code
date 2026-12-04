@@ -27,6 +27,7 @@ import { readJsonFile, writeJsonAtomic, debounced, now, id, agentAvatar, isLegac
 import { ACCOUNTING_ROLE_SKILLS } from "./accounting-roles";
 import { BUILTIN_SKILLS, defaultSpecializedTasksForRole } from "./catalog";
 import { DATA_ROLE_SKILLS } from "./data-roles";
+import { DESIGN_ROLE_SKILLS } from "./design-roles";
 import { ENGINEERING_ROLE_SKILLS } from "./engineering-roles";
 import { TEAM_DOMAIN_SKILLS, TEAM_MCP_PRESETS, TEAM_PRINCIPLE_SKILLS } from "./team-catalog";
 import {
@@ -245,7 +246,14 @@ export class Store {
       this.#db.meta.catalogRevision = 9;
       this.#touch();
     }
-    for (const builtin of [...BUILTIN_SKILLS, ...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS, ...DATA_ROLE_SKILLS, ...ACCOUNTING_ROLE_SKILLS]) {
+    if (rev < 10) {
+      // Trigger idempotent prebuilt team merge so Graphic Design & Brand Team gains all 11 Design & Brand Roles & Creative Ecosystem
+      this.#db.meta.teamsProvisioned = false;
+      rev = 10;
+      this.#db.meta.catalogRevision = 10;
+      this.#touch();
+    }
+    for (const builtin of [...BUILTIN_SKILLS, ...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS, ...DATA_ROLE_SKILLS, ...ACCOUNTING_ROLE_SKILLS, ...DESIGN_ROLE_SKILLS]) {
       const existing = this.#db.skills.find((s) => s.id === builtin.id);
       if (!existing) {
         this.#db.skills.push(structuredClone(builtin));

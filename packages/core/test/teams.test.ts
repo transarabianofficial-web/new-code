@@ -11,6 +11,8 @@ import {
   ALL_APPROVED_KNOWLEDGE_HOSTS,
   DATA_APPROVED_KNOWLEDGE_HOSTS,
   DATA_ROLE_DEFINITIONS,
+  DESIGN_APPROVED_KNOWLEDGE_HOSTS,
+  DESIGN_ROLE_DEFINITIONS,
   ENGINEERING_ROLE_DEFINITIONS,
   filterOnlineCatalog,
   importSkillsFromUrl,
@@ -77,10 +79,12 @@ test("TeamOrchestrator provisions 4 prebuilt domain teams, 14 software engineeri
     assert.equal(daTeam.members.length, 8);
     const accTeam = store.team("team_accounting")!;
     assert.equal(accTeam.members.length, 13);
-    assert.equal(store.agents.length, 39);
+    const gdTeam = store.team("team_graphic_design")!;
+    assert.equal(gdTeam.members.length, 11);
+    assert.equal(store.agents.length, 46);
 
-    // Every single one of the 14 engineering, 8 data, and 13 accounting role definitions has its own agent, SKILL.md on disk, and role workspace copy
-    for (const def of [...ENGINEERING_ROLE_DEFINITIONS, ...DATA_ROLE_DEFINITIONS, ...ACCOUNTING_ROLE_DEFINITIONS]) {
+    // Every single one of the 14 engineering, 8 data, 13 accounting, and 11 design role definitions has its own agent, SKILL.md on disk, and role workspace copy
+    for (const def of [...ENGINEERING_ROLE_DEFINITIONS, ...DATA_ROLE_DEFINITIONS, ...ACCOUNTING_ROLE_DEFINITIONS, ...DESIGN_ROLE_DEFINITIONS]) {
       const ag = store.agent(def.agentId);
       assert.ok(ag, `Agent ${def.agentId} exists`);
       const sk = store.skill(def.skillId);
@@ -90,6 +94,26 @@ test("TeamOrchestrator provisions 4 prebuilt domain teams, 14 software engineeri
       assert.ok(sk!.files?.some((f) => f.name === "SKILL.md" && existsSync(f.path)), `${def.roleSlug} SKILL.md exists on disk`);
       const roleCopy = join(runtime.workspaceFor(ag!), "skill-files", def.roleSlug, "SKILL.md");
       assert.ok(existsSync(roleCopy), `${def.roleSlug} workspace copy exists at skill-files/${def.roleSlug}/SKILL.md`);
+    }
+
+    for (const gdHost of [
+      "helpx.adobe.com",
+      "blackmagicdesign.com",
+      "www.blackmagicdesign.com",
+      "canva.com",
+      "capcut.com",
+      "filmora.wondershare.com",
+      "creativepro.com",
+      "rive.app",
+      "threejs.org",
+      "remotion.dev",
+      "tr.designtokens.org",
+      "styledictionary.com",
+      "lucide.dev",
+      "gwg.org",
+      "designops.lol",
+    ]) {
+      assert.ok(DESIGN_APPROVED_KNOWLEDGE_HOSTS.has(gdHost), `Design host ${gdHost} in DESIGN_APPROVED_KNOWLEDGE_HOSTS`);
     }
 
     for (const accHost of [
@@ -494,9 +518,9 @@ test("Team agents are strictly scoped (teamOnly), open 1-on-1 member chats clean
     const teams = new TeamOrchestrator(store, spyRuntime);
     await teams.ensurePrebuiltTeams();
 
-    // 1. Strict separation: ALL 39 prebuilt team agents are teamOnly: true & never get leaked standalone DMs
+    // 1. Strict separation: ALL 46 prebuilt team agents are teamOnly: true & never get leaked standalone DMs
     const prebuiltTeamAgents = store.agents.filter((a) => /^agent_(se|da|acc|gd)_/.test(a.id));
-    assert.equal(prebuiltTeamAgents.length, 39);
+    assert.equal(prebuiltTeamAgents.length, 46);
     assert.ok(prebuiltTeamAgents.every((a) => a.teamOnly === true));
     assert.equal(
       store.conversations.filter((c) => c.kind === "dm" && prebuiltTeamAgents.some((a) => a.id === c.agentIds[0])).length,
