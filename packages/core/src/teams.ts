@@ -17,6 +17,7 @@ import type {
   TeamRunEntry,
 } from "@opencrew/contracts";
 import { defaultSpecializedTasksForRole } from "@opencrew/contracts";
+import { DATA_ROLE_SKILLS } from "./data-roles";
 import { ENGINEERING_ROLE_SKILLS } from "./engineering-roles";
 import { importSkillsFromUrl } from "./online-skills";
 import { dataPaths } from "./paths";
@@ -142,7 +143,7 @@ export class TeamOrchestrator {
   async ensureBuiltinSkillFiles(): Promise<void> {
     const dir = join(dataPaths().root, "skill-files");
     await mkdir(dir, { recursive: true });
-    for (const template of [...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS]) {
+    for (const template of [...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS, ...DATA_ROLE_SKILLS]) {
       const existing = this.store.skill(template.id);
       if (!existing) continue;
       const primaryExists =
@@ -199,7 +200,13 @@ export class TeamOrchestrator {
       const missingMembers = existingTeam
         ? bp.members.filter((m) => !existingTeam.members.some((em) => em.agentId === m.agentId))
         : bp.members;
-      if (existingTeam && !options.resetExisting && missingMembers.length === 0) {
+      const missingMemberSkills = existingTeam
+        ? bp.members.some((m) => {
+            const em = existingTeam.members.find((row) => row.agentId === m.agentId);
+            return em ? !m.skills.every((sid) => em.focusSkillIds.includes(sid)) : false;
+          })
+        : false;
+      if (existingTeam && !options.resetExisting && missingMembers.length === 0 && !missingMemberSkills) {
         if (!existingTeam.category) {
           existingTeam.category = bp.category;
           this.store.upsertTeam(existingTeam);
@@ -238,9 +245,12 @@ export class TeamOrchestrator {
             specializedTasks: defaultSpecializedTasksForRole(m.role, m.skills),
           });
           touchedAgents.push(agent);
-        } else if (options.resetExisting || missingMembers.length > 0 || !agent.teamOnly) {
+        } else if (options.resetExisting || missingMembers.length > 0 || missingMemberSkills || !agent.teamOnly) {
           agent.skills = Array.from(new Set([...agent.skills, ...m.skills]));
           agent.role = m.role;
+          if (options.resetExisting || missingMembers.length > 0 || missingMemberSkills) {
+            agent.instructions = m.instructions;
+          }
           agent.teamOnly = true;
           agent.specializedTasks = defaultSpecializedTasksForRole(m.role, agent.skills);
           agent.updatedAt = now();
@@ -261,10 +271,11 @@ export class TeamOrchestrator {
             connectors: [...m.connectors],
             focusSkillIds: [...m.skills],
           });
-        } else if (options.resetExisting || missingMembers.length > 0) {
+        } else if (options.resetExisting || missingMembers.length > 0 || missingMemberSkills) {
           const curRow = memberRows[existingMemberIdx]!;
           memberRows[existingMemberIdx] = {
             ...curRow,
+            responsibility: m.responsibility,
             focusSkillIds: Array.from(new Set([...curRow.focusSkillIds, ...m.skills])),
             connectors: Array.from(new Set([...curRow.connectors, ...m.connectors])),
           };

@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import type { Skill, SkillFileAttachment } from "@opencrew/contracts";
+import { DATA_APPROVED_KNOWLEDGE_HOSTS } from "./data-roles";
 import { ALL_APPROVED_KNOWLEDGE_HOSTS } from "./engineering-roles";
 import { dataPaths } from "./paths";
 import { id, now, slugify } from "./util";
@@ -28,9 +29,10 @@ function assertApprovedKnowledgeUrl(rawUrl: string): URL {
     throw new Error("Only https:// knowledge URLs are supported.");
   }
   const host = parsed.hostname.toLowerCase();
+  const combinedHosts = new Set([...ALL_APPROVED_KNOWLEDGE_HOSTS, ...DATA_APPROVED_KNOWLEDGE_HOSTS]);
   const isApproved =
-    ALL_APPROVED_KNOWLEDGE_HOSTS.has(host) ||
-    Array.from(ALL_APPROVED_KNOWLEDGE_HOSTS).some((allowed) => host.endsWith(`.${allowed}`));
+    combinedHosts.has(host) ||
+    Array.from(combinedHosts).some((allowed) => host.endsWith(`.${allowed}`));
   if (!isApproved) {
     throw new Error(
       `Host "${host}" is not in the approved engineering knowledge site allowlist (llms.txt docs, GitHub raw/roadmaps, W3Schools, Tpoint Tech, GeeksforGeeks, MDN, OWASP, etc.).`,

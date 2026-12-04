@@ -31,6 +31,7 @@ import {
   buildUsageReport,
   CLI_INSTALL_SPECS,
   closeAllOpenCodeAcpConnections,
+  DATA_ROLE_DEFINITIONS,
   ENGINEERING_GITHUB_SKILL_SOURCES,
   ENGINEERING_ROLE_DEFINITIONS,
   filterOnlineCatalog,
@@ -46,6 +47,7 @@ import {
   ReaIntegration,
   installCli,
   serializeSkillExport,
+  SHARED_EXCEL_AND_AUTOMATION_SITES,
   SHARED_LEARNING_PLATFORMS,
   type SkillExportFormat,
   Store,
@@ -1003,6 +1005,8 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
         roles: ENGINEERING_ROLE_DEFINITIONS,
         sharedPlatforms: SHARED_LEARNING_PLATFORMS,
         githubRepos: ENGINEERING_GITHUB_SKILL_SOURCES,
+        dataRoles: DATA_ROLE_DEFINITIONS,
+        excelPlatforms: SHARED_EXCEL_AND_AUTOMATION_SITES,
       };
     default:
       return { ok: false, error: "Unknown request" };
