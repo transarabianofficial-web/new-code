@@ -1,13 +1,11 @@
-import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { promisify } from "node:util";
-import type { Skill, SkillFileAttachment } from "@opencrew/contracts";
+import type { Skill, SkillFileAttachment, SkillSecurityScanReport } from "@opencrew/contracts";
+import { resolveRealPathInsideRoot, safePublicFetchText } from "./path-safety";
 import { dataPaths } from "./paths";
+import { DANGEROUS_REPO_BINARY_EXT_RX, scanExternalRepoImport } from "./security-scanner";
 import { parseSkillFromUploadedFile } from "./skill-files";
 import { id, now } from "./util";
-
-const execFileAsync = promisify(execFile);
 
 const ALLOWED_HOSTS = new Set([
   "github.com",
@@ -20,6 +18,7 @@ interface ResolvedRemoteFile {
   filename: string;
   content: string;
   sourceUrl: string;
+  repoTreePaths?: string[];
 }
 
 function assertAllowedUrl(rawUrl: string): URL {
@@ -32,6 +31,9 @@ function assertAllowedUrl(rawUrl: string): URL {
   if (parsed.protocol !== "https:") {
     throw new Error("Only https:// GitHub or GitLab URLs are supported.");
   }
+  if (parsed.username || parsed.password || (parsed.port && parsed.port !== "443")) {
+    throw new Error("URLs with credentials or non-standard ports are not supported.");
+  }
   if (!ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())) {
     throw new Error(`Unsupported host "${parsed.hostname}". Allowed hosts: github.com, api.github.com, raw.githubusercontent.com, gitlab.com.`);
   }
@@ -39,31 +41,15 @@ function assertAllowedUrl(rawUrl: string): URL {
 }
 
 async function fetchText(url: string, accept = "text/plain, text/markdown, application/json"): Promise<{ ok: boolean; status: number; text: string }> {
-  try {
-    const res = await fetch(url, {
-      headers: {
-        "User-Agent": "OpenCrew-Studio/0.1",
-        Accept: accept,
-      },
-      signal: AbortSignal.timeout(15_000),
-    });
-    const text = await res.text();
-    return { ok: res.ok, status: res.status, text };
-  } catch (err) {
-    // Some corporate/sandbox proxies inject an OS-trusted root CA that Node's bundled certs lack;
-    // fall back cleanly to OS curl (strictly validating system CAs) for our already-allowlisted URL.
-    const { stdout } = await execFileAsync(
-      "curl",
-      ["-sS", "-L", "--max-time", "15", "-w", "\n%{http_code}", "-H", "User-Agent: OpenCrew-Studio/0.1", "-H", `Accept: ${accept}`, url],
-      { maxBuffer: 4 * 1024 * 1024 },
-    ).catch(() => {
-      throw err;
-    });
-    const lastNl = stdout.lastIndexOf("\n");
-    const status = lastNl >= 0 ? Number(stdout.slice(lastNl + 1).trim()) : 200;
-    const text = lastNl >= 0 ? stdout.slice(0, lastNl) : stdout;
-    return { ok: status >= 200 && status < 300, status, text };
-  }
+  const res = await safePublicFetchText(url, {
+    allowlistHosts: ALLOWED_HOSTS,
+    accept,
+    userAgent: "OpenCrew-Studio/0.1",
+    maxBytes: 4 * 1024 * 1024,
+    maxRedirects: 4,
+    timeoutMs: 15_000,
+  });
+  return { ok: res.ok, status: res.status, text: res.text };
 }
 
 /**
@@ -81,6 +67,9 @@ export async function fetchOnlineSkillsFromUrl(rawUrl: string, limit = 6): Promi
     if (segments[2] === "blob" && segments.length >= 5) {
       const ref = segments[3]!;
       const filePath = segments.slice(4).join("/");
+      if (DANGEROUS_REPO_BINARY_EXT_RX.test(filePath)) {
+        throw new Error(`Security Scanner blocked executable/script blob from GitHub: ${filePath}`);
+      }
       const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${filePath.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`;
       const res = await fetchText(apiUrl, "application/vnd.github.raw+json");
       if (!res.ok) throw new Error(`GitHub returned HTTP ${res.status} for ${filePath}`);
@@ -99,10 +88,12 @@ export async function fetchOnlineSkillsFromUrl(rawUrl: string, limit = 6): Promi
       throw new Error(`Could not list files in ${owner}/${repo} (HTTP ${treeRes.status}).`);
     }
     const parsedTree = JSON.parse(treeRes.text) as { tree?: { path?: string; type?: string }[] };
-    const allBlobs = (parsedTree.tree ?? [])
+    const repoAllBlobs = (parsedTree.tree ?? [])
       .filter((entry) => entry.type === "blob" && typeof entry.path === "string")
-      .map((entry) => entry.path as string)
-      .filter((p) => !subpathPrefix || p.startsWith(subpathPrefix + "/") || p === subpathPrefix);
+      .map((entry) => entry.path as string);
+    const allBlobs = repoAllBlobs.filter(
+      (p) => !subpathPrefix || p.startsWith(subpathPrefix + "/") || p === subpathPrefix,
+    );
 
     const skillFiles = allBlobs
       .filter((p) => /(?:^|\/)SKILL\.md$/i.test(p))
@@ -131,6 +122,7 @@ export async function fetchOnlineSkillsFromUrl(rawUrl: string, limit = 6): Promi
         filename: niceName,
         content: res.text,
         sourceUrl: `https://github.com/${owner}/${repo}/blob/${branchRef}/${filePath}`,
+        repoTreePaths: repoAllBlobs,
       });
     }
     if (out.length === 0) throw new Error(`Failed to fetch skill content from ${owner}/${repo}.`);
@@ -144,6 +136,9 @@ export async function fetchOnlineSkillsFromUrl(rawUrl: string, limit = 6): Promi
       const projectPath = segments.slice(0, dashIndex).join("/");
       const ref = segments[dashIndex + 2] ?? "main";
       const filePath = segments.slice(dashIndex + 3).join("/");
+      if (DANGEROUS_REPO_BINARY_EXT_RX.test(filePath)) {
+        throw new Error(`Security Scanner blocked executable/script blob from GitLab: ${filePath}`);
+      }
       const rawEndpoint = `https://gitlab.com/${projectPath}/-/raw/${encodeURIComponent(ref)}/${filePath}`;
       const res = await fetchText(rawEndpoint);
       if (!res.ok) throw new Error(`GitLab returned HTTP ${res.status} for ${filePath}`);
@@ -157,6 +152,9 @@ export async function fetchOnlineSkillsFromUrl(rawUrl: string, limit = 6): Promi
   }
 
   // 3. Direct raw URL (raw.githubusercontent.com or api.github.com)
+  if (DANGEROUS_REPO_BINARY_EXT_RX.test(url.pathname)) {
+    throw new Error(`Security Scanner blocked dangerous file extension from URL: ${url.pathname}`);
+  }
   const direct = await fetchText(url.toString(), "application/vnd.github.raw+json, text/plain");
   if (!direct.ok) throw new Error(`Remote fetch returned HTTP ${direct.status}`);
   const name = basename(url.pathname) || "SKILL.md";
@@ -165,23 +163,44 @@ export async function fetchOnlineSkillsFromUrl(rawUrl: string, limit = 6): Promi
 
 /**
  * Persists downloaded Markdown skill files into skillFilesDir and returns ready-to-save Skill records.
+ * Every remote file is double-checked for malware/trojans/prompt-injection in memory BEFORE writing to disk.
  */
 export async function importSkillsFromUrl(options: {
   url: string;
   category?: Skill["category"];
   limit?: number;
-}): Promise<{ skills: Skill[]; sourceUrl: string }> {
+  enforceSecurity?: boolean;
+}): Promise<{ skills: Skill[]; sourceUrl: string; scanReports: SkillSecurityScanReport[] }> {
   const remoteFiles = await fetchOnlineSkillsFromUrl(options.url, options.limit ?? 6);
+  const enforce = options.enforceSecurity !== false;
   const dir = join(dataPaths().root, "skill-files");
-  await mkdir(dir, { recursive: true });
 
-  const skills: Skill[] = [];
+  const staged: { file: ResolvedRemoteFile; buf: Buffer; cleanName: string; report: SkillSecurityScanReport }[] = [];
   for (const file of remoteFiles) {
     const buf = Buffer.from(file.content, "utf8");
+    const cleanName = basename(file.filename).replace(/[^\w.\-]+/g, "_") || "SKILL.md";
+    const check = scanExternalRepoImport({
+      filename: cleanName,
+      sourceUrl: file.sourceUrl,
+      buffer: buf,
+      textContent: file.content,
+      repoTreePaths: file.repoTreePaths,
+    });
+    if (enforce && check.blocked) {
+      throw new Error(`Security Scanner blocked GitHub/remote import "${cleanName}" before disk write: ${check.summary}`);
+    }
+    staged.push({ file, buf, cleanName, report: check.report });
+  }
+
+  await mkdir(dir, { recursive: true });
+  const skills: Skill[] = [];
+  const scanReports: SkillSecurityScanReport[] = [];
+  for (const item of staged) {
+    const { file, buf, cleanName, report } = item;
+    scanReports.push(report);
     const fileId = id("sfile");
-    const cleanName = file.filename.replace(/[^\w.\-]+/g, "_") || "SKILL.md";
     const storedName = `${fileId}-${cleanName}`;
-    const storedPath = join(dir, storedName);
+    const storedPath = await resolveRealPathInsideRoot(dir, storedName, { allowMissingLeaf: true });
     await writeFile(storedPath, buf);
 
     const attachment: SkillFileAttachment = {
@@ -208,5 +227,5 @@ export async function importSkillsFromUrl(options: {
       files: [attachment],
     });
   }
-  return { skills, sourceUrl: options.url };
+  return { skills, sourceUrl: options.url, scanReports };
 }

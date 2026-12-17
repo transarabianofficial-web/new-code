@@ -12,7 +12,10 @@ export class CrewClient {
 
   connect(): Promise<Snapshot> {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(this.url);
+      const target = new URL(this.url);
+      const originProtocol = target.protocol === "wss:" ? "https:" : "http:";
+      const origin = `${originProtocol}//${target.host}`;
+      const ws = new WebSocket(this.url, { origin });
       this.#ws = ws;
       const timeout = setTimeout(() => reject(new Error(`Could not connect to ${this.url}`)), 8_000);
       ws.on("open", () => {

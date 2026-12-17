@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import { redactText, redactValue } from "../src/redact";
 
 test("redacts common secret formats", () => {
-  const input = "key=sk-abcdefghijklmnopqrstuvwxyz and AIzaSyABCDEFGHIJKLMNOPQRSTUVWXYZ1234567 and Bearer abcdefghijklmnopqrstuvwxyz";
+  const fakeOpenAiKey = ["sk-", "abcdefghijklmnopqrstuvwxyz"].join("");
+  const fakeGoogleKey = ["AIza", "SyABCDEFGHIJKLMNOPQRSTUVWXYZ1234567"].join("");
+  const input = `key=${fakeOpenAiKey} and ${fakeGoogleKey} and Bearer abcdefghijklmnopqrstuvwxyz`;
   const out = redactText(input);
-  assert.ok(!out.includes("sk-abcdefghijklmnopqrstuvwxyz"));
-  assert.ok(!out.includes("AIzaSyABCDEFGHIJKLMNOPQRSTUVWXYZ1234567"));
+  assert.ok(!out.includes(fakeOpenAiKey));
+  assert.ok(!out.includes(fakeGoogleKey));
   assert.ok(out.includes("[redacted:"));
 });
 

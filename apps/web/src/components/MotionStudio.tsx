@@ -1,5 +1,4 @@
 import React, { useEffect, useRef } from "react";
-import gsap from "gsap";
 import { animate, stagger } from "animejs";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -100,7 +99,7 @@ export function VoiceOrbCanvas({ phase }: { phase: "idle" | "listening" | "think
 }
 
 /**
- * GSAP staggered card entrance hook for dashboards, toolkits, and grids.
+ * MIT Web-Animations staggered card entrance hook for dashboards, toolkits, and grids.
  */
 export function useGsapStagger(containerRef: React.RefObject<HTMLElement | null>, deps: unknown[] = []) {
   useEffect(() => {
@@ -118,24 +117,35 @@ export function useGsapStagger(containerRef: React.RefObject<HTMLElement | null>
       node.style.transform = "";
     }
 
-    const ctx = gsap.context(() => {
-      gsap.fromTo(
-        animateBatch,
-        { opacity: 0, y: 10, scale: 0.985 },
-        {
-          opacity: 1,
-          y: 0,
-          scale: 1,
-          duration: 0.26,
-          stagger: { amount: 0.22, from: "start" },
-          ease: "power3.out",
-          clearProps: "transform,opacity",
-        },
-      );
-    }, el);
+    const activeAnims: Animation[] = [];
+    const perStepDelay = animateBatch.length > 1 ? Math.round(220 / (animateBatch.length - 1)) : 0;
+    animateBatch.forEach((node, idx) => {
+      try {
+        const anim = node.animate(
+          [
+            { opacity: 0, transform: "translateY(10px) scale(0.985)" },
+            { opacity: 1, transform: "translateY(0px) scale(1)" },
+          ],
+          {
+            duration: 260,
+            delay: Math.min(220, idx * perStepDelay),
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            fill: "both",
+          },
+        );
+        anim.onfinish = () => {
+          node.style.opacity = "1";
+          node.style.transform = "";
+        };
+        activeAnims.push(anim);
+      } catch {
+        node.style.opacity = "1";
+        node.style.transform = "";
+      }
+    });
 
     return () => {
-      ctx.revert();
+      for (const a of activeAnims) a.cancel();
       for (const node of animateBatch) {
         node.style.opacity = "1";
         node.style.transform = "";
@@ -146,21 +156,35 @@ export function useGsapStagger(containerRef: React.RefObject<HTMLElement | null>
 }
 
 /**
- * GSAP section banner choreography hook.
+ * MIT Web-Animations section banner choreography hook.
  */
 export function useGsapReveal(containerRef: React.RefObject<HTMLElement | null>, deps: unknown[] = []) {
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    const ctx = gsap.context(() => {
-      gsap.fromTo(
-        el,
-        { opacity: 0, y: -8 },
-        { opacity: 1, y: 0, duration: 0.28, ease: "power2.out", clearProps: "transform" },
+    let anim: Animation | null = null;
+    try {
+      anim = el.animate(
+        [
+          { opacity: 0, transform: "translateY(-8px)" },
+          { opacity: 1, transform: "translateY(0px)" },
+        ],
+        { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
       );
-    }, el);
-    return () => ctx.revert();
+      anim.onfinish = () => {
+        el.style.opacity = "1";
+        el.style.transform = "";
+      };
+    } catch {
+      el.style.opacity = "1";
+      el.style.transform = "";
+    }
+    return () => {
+      anim?.cancel();
+      el.style.opacity = "1";
+      el.style.transform = "";
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 }
@@ -184,15 +208,18 @@ export function MotionPopover({
   open,
   className,
   children,
+  "data-testid": testId,
 }: {
   open: boolean;
   className?: string;
   children: React.ReactNode;
+  "data-testid"?: string;
 }) {
   return (
     <AnimatePresence>
       {open && (
         <motion.div
+          data-testid={testId}
           initial={{ opacity: 0, y: 6, scale: 0.97 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 4, scale: 0.97 }}

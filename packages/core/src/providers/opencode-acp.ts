@@ -1,10 +1,13 @@
 import { createHash } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname } from "node:path";
 import type { McpServer, ModelOption, ProviderId } from "@opencrew/contracts";
 import { isFreeOpencodeModelName } from "@opencrew/contracts";
+import { resolveRealPathInsideRoot } from "../path-safety";
 import { id, now } from "../util";
+import { resolveAcpPermission } from "./acp-permissions";
+import { mcpEnvironmentWithoutControlCredentials, mcpHeadersWithSecretReference } from "./mcp-config";
 import type { RunContext, RunResult } from "./types";
 
 interface JsonRpcMessage {
@@ -39,14 +42,14 @@ export function toAcpMcpServers(servers: McpServer[]): AcpMcpServerPayload[] {
         name: s.name,
         command: s.command,
         args: s.args ?? [],
-        env: Object.entries(s.env ?? {}).map(([name, value]) => ({ name, value })),
+        env: Object.entries(mcpEnvironmentWithoutControlCredentials(s.env ?? {})).map(([name, value]) => ({ name, value })),
       });
     } else if (s.url) {
       out.push({
         type: s.transport === "sse" ? "sse" : "http",
         name: s.name,
         url: s.url,
-        headers: Object.entries(s.headers ?? {}).map(([name, value]) => ({ name, value })),
+        headers: Object.entries(mcpHeadersWithSecretReference(s, "{env:SOFA_API_KEY}")).map(([name, value]) => ({ name, value })),
       });
     }
   }
@@ -96,13 +99,13 @@ class OpenCodeAcpConnection {
   private async spawnAndInitialize(): Promise<{ version?: string; supportsLoadSession: boolean }> {
     const child = spawn(this.binary, ["acp"], {
       cwd: this.cwd,
-      env: {
+      env: mcpEnvironmentWithoutControlCredentials({
         ...process.env,
         ...this.env,
         OPENCODE_CONFIG: this.configPath,
         OPENCODE_DISABLE_AUTOUPDATE: "1",
         NO_COLOR: "1",
-      },
+      }),
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child = child;
@@ -258,13 +261,22 @@ class OpenCodeAcpConnection {
     }
 
     if (message.method === "session/request_permission" && message.id !== undefined) {
-      const params = message.params as { sessionId?: string; options?: { optionId: string; kind: string }[] };
-      const turn = (params?.sessionId && this.activeTurns.get(params.sessionId)) || this.pendingTurn;
-      const autoApprove = turn ? turn.ctx.agent.autoApprove : true;
-      const allow = params?.options?.find((o) => o.kind === "allow_once" || o.kind === "allow_always") ?? params?.options?.[0];
-      const outcome =
-        autoApprove && allow ? { outcome: "selected", optionId: allow.optionId } : { outcome: "cancelled" };
-      this.write({ jsonrpc: "2.0", id: message.id, result: { outcome } });
+      const params = (message.params ?? {}) as {
+        sessionId?: string;
+        options?: { optionId: string; kind: string }[];
+        toolCall?: unknown;
+      };
+      const turn = (params.sessionId && this.activeTurns.get(params.sessionId)) || this.pendingTurn;
+      // ACP permissions are fail-closed. Use OpenCrew's explicit auto-approve
+      // policy or the live human-review flow; never approve when no turn is active.
+      void resolveAcpPermission(
+        turn?.ctx.agent.autoApprove === true,
+        params,
+        turn?.ctx.onPermission,
+        turn?.ctx.signal,
+      ).then((outcome) => {
+        this.write({ jsonrpc: "2.0", id: message.id, result: { outcome } });
+      });
       return;
     }
 
@@ -454,8 +466,12 @@ async function handleReadFile(
   cwd: string,
   params: { path?: string; line?: number; limit?: number },
 ): Promise<unknown> {
-  const target = resolve(cwd, params.path ?? "");
-  if (!target.startsWith(resolve(cwd))) return { content: "" };
+  let target: string;
+  try {
+    target = await resolveRealPathInsideRoot(cwd, params.path ?? "");
+  } catch {
+    return { content: "" };
+  }
   const text = await readFile(target, "utf8").catch(() => "");
   if (params.line !== undefined || params.limit !== undefined) {
     const lines = text.split("\n");
@@ -469,8 +485,12 @@ async function handleWriteFile(
   cwd: string,
   params: { path?: string; content?: string },
 ): Promise<unknown> {
-  const target = resolve(cwd, params.path ?? "");
-  if (!target.startsWith(resolve(cwd))) return {};
+  let target: string;
+  try {
+    target = await resolveRealPathInsideRoot(cwd, params.path ?? "", { allowMissingLeaf: true });
+  } catch {
+    return {};
+  }
   await mkdir(dirname(target), { recursive: true });
   await writeFile(target, params.content ?? "", "utf8");
   ctx?.onStep({

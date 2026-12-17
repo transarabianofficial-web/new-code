@@ -2,6 +2,7 @@ import { basename, extname } from "node:path";
 import { inflateSync } from "node:zlib";
 import type { Skill } from "@opencrew/contracts";
 import { inferSkillCategory } from "./catalog";
+import { compileSkillEngineering } from "./skill-compiler";
 import { id, now, slugify } from "./util";
 
 export type SkillExportFormat = "md" | "txt" | "pdf" | "json";
@@ -198,42 +199,53 @@ function parsePdfContentStream(content: string): string {
  * Pure-Node PDF text extractor handling both plain and FlateDecode content streams.
  */
 export function extractPdfText(buf: Buffer): string {
+  const MAX_DECOMPRESSED_STREAM_BYTES = 4 * 1024 * 1024;
+  const MAX_TOTAL_TEXT_CHARS = 2 * 1024 * 1024;
+  const MAX_PDF_STREAMS = 500;
   const raw = buf.toString("latin1");
   const extractedSections: string[] = [];
+  let totalChars = 0;
+  let streamCount = 0;
 
   const streamRegex = /<<([\s\S]*?)>>\s*stream\r?\n([\s\S]*?)\r?\n?endstream/g;
   let match: RegExpExecArray | null;
-  while ((match = streamRegex.exec(raw)) !== null) {
+  while ((match = streamRegex.exec(raw)) !== null && streamCount < MAX_PDF_STREAMS && totalChars < MAX_TOTAL_TEXT_CHARS) {
+    streamCount += 1;
     const dict = match[1] ?? "";
     const streamStr = match[2] ?? "";
     const streamBuf = Buffer.from(streamStr, "latin1");
     let decoded = "";
     if (/\/FlateDecode/.test(dict)) {
       try {
-        decoded = inflateSync(streamBuf).toString("latin1");
+        decoded = inflateSync(streamBuf, { maxOutputLength: MAX_DECOMPRESSED_STREAM_BYTES }).toString("latin1");
       } catch {
         try {
-          decoded = inflateSync(streamBuf.subarray(0, Math.max(0, streamBuf.length - 1))).toString("latin1");
+          decoded = inflateSync(streamBuf.subarray(0, Math.max(0, streamBuf.length - 1)), {
+            maxOutputLength: MAX_DECOMPRESSED_STREAM_BYTES,
+          }).toString("latin1");
         } catch {
           continue;
         }
       }
     } else {
-      decoded = streamStr;
+      decoded = streamStr.slice(0, MAX_DECOMPRESSED_STREAM_BYTES);
     }
     if (decoded.includes("BT") && (decoded.includes("Tj") || decoded.includes("TJ"))) {
       const text = parsePdfContentStream(decoded);
-      if (text) extractedSections.push(text);
+      if (text) {
+        extractedSections.push(text);
+        totalChars += text.length;
+      }
     }
   }
 
   // Fallback for minimalist PDFs without `<<...>>` immediately before stream
   if (extractedSections.length === 0 && raw.includes("BT")) {
-    const fallback = parsePdfContentStream(raw);
+    const fallback = parsePdfContentStream(raw.slice(0, MAX_DECOMPRESSED_STREAM_BYTES));
     if (fallback) extractedSections.push(fallback);
   }
 
-  return extractedSections.join("\n\n").trim();
+  return extractedSections.join("\n\n").slice(0, MAX_TOTAL_TEXT_CHARS).trim();
 }
 
 function stripHtmlTags(html: string): string {
@@ -414,7 +426,7 @@ export function parseSkillFromUploadedFile(input: {
   const finalCategory = category ?? inferSkillCategory(`${name} ${description} ${instructions}`);
   const slug = slugify(name).slice(0, 32) || "imported";
 
-  return {
+  return compileSkillEngineering({
     id: id(`skill_${slug}`),
     name,
     description,
@@ -427,7 +439,7 @@ export function parseSkillFromUploadedFile(input: {
     sourceFormat: format,
     createdAt: stamp,
     updatedAt: stamp,
-  };
+  });
 }
 
 function escapePdfString(text: string): string {
@@ -561,7 +573,7 @@ export function serializeSkillExport(
   skill: Skill,
   format: SkillExportFormat,
 ): { filename: string; mime: string; content: Buffer } {
-  const baseSlug = slugify(skill.name) || "skill";
+  const baseSlug = (slugify(skill.name) || "skill").replace(/[^a-zA-Z0-9._-]/g, "_") || "skill";
   if (format === "json") {
     return {
       filename: `${baseSlug}.json`,

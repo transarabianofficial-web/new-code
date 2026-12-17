@@ -13,7 +13,6 @@
     "@opencrew/contracts": "*",
     "@types/three": "^0.187.0",
     "animejs": "^5.0.0",
-    "gsap": "^3.15.1",
     "lucide-react": "^0.469.0",
     "motion": "^14.14.0",
     "react": "^19.0.0",
@@ -28,5 +27,6 @@
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.2",
     "vite": "^6.0.0"
-  }
+  },
+  "license": "MIT"
 }

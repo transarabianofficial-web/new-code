@@ -1,12 +1,18 @@
-import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { chmod, mkdir, writeFile, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ModelOption, ProviderId } from "@opencrew/contracts";
+import type { McpServer, ModelOption, ProviderId } from "@opencrew/contracts";
 import { OPENCODE_FREE_MODELS, isFreeOpencodeModelName } from "@opencrew/contracts";
 import { dataPaths } from "../paths";
 import { safeJsonParse } from "../util";
 import { spawnLines } from "./spawn";
+import { assertSafeProviderExtraArgs } from "./provider-safety";
+import {
+  mcpEnvironmentWithoutControlCredentials,
+  mcpHeadersWithSecretReference,
+  providerConfigProfileName,
+} from "./mcp-config";
 import {
   getOpenCodeAcpConnection,
   hashConfig,
@@ -23,8 +29,8 @@ const acpSupportCache = new Map<string, boolean>();
 /**
  * OpenCode adapter.
  *
- * Uses `opencode run --format json` which streams raw JSON events. Free models need no
- * account, so OpenCode is the zero-setup default provider. We also materialize an isolated
+ * Uses `opencode run --format json` which streams raw JSON events. OpenCode's own free
+ * models need no provider account. We also materialize an isolated
  * OPENCODE_CONFIG so OpenCrew's MCP servers and instructions don't clobber a user's own
  * ~/.config/opencode, while auth still resolves from the normal OpenCode data dir.
  */
@@ -32,7 +38,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
   readonly id: ProviderId = "opencode";
 
   async detect(signal?: AbortSignal): Promise<{ installed: boolean; version?: string; path?: string; detail?: string }> {
-    const path = await findBinary("opencode", signal);
+    const path = await findOpenCodeBinary("opencode", signal);
     if (!path) {
       return {
         installed: false,
@@ -45,10 +51,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
   }
 
   async invocation(ctx: RunContext): Promise<CliInvocation> {
-    const binary = (await findBinary("opencode", ctx.signal)) ?? "opencode";
+    assertSafeProviderExtraArgs("OpenCode", ctx.agent.extraArgs);
+    const binary = (await findOpenCodeBinary("opencode", ctx.signal, ctx.env.OPENCREW_DATA_DIR)) ?? "opencode";
     const args = ["run", "--format", "json", "--model", ctx.agent.model];
     if (ctx.sessionId) args.push("--session", ctx.sessionId);
-    if (ctx.agent.autoApprove) args.push("--auto");
     if (ctx.agent.reasoningEffort) args.push("--variant", ctx.agent.reasoningEffort);
     args.push(...ctx.agent.extraArgs);
     args.push(ctx.prompt);
@@ -61,20 +67,23 @@ export class OpenCodeAdapter implements ProviderAdapter {
   }
 
   async run(ctx: RunContext): Promise<RunResult> {
-    let binary = await findBinary("opencode", ctx.signal);
+    assertSafeProviderExtraArgs("OpenCode", ctx.agent.extraArgs);
+    let binary = await findOpenCodeBinary("opencode", ctx.signal, ctx.env.OPENCREW_DATA_DIR);
     if (!binary && process.env.OPENCREW_OPENCODE_AUTO_PROVISION === "1") {
-      const provisioned = await provisionOpenCode({ signal: ctx.signal }).catch(() => null);
+      const provisioned = await provisionOpenCode({ dataDir: ctx.env.OPENCREW_DATA_DIR, signal: ctx.signal }).catch(() => null);
       binary = provisioned?.binPath ?? null;
     }
 
-    const configDir = join(dataPaths().root, "provider-config", "opencode");
-    await mkdir(configDir, { recursive: true });
+    const configDir = join(dataPaths(ctx.env.OPENCREW_DATA_DIR).root, "provider-config", "opencode", providerConfigProfileName(ctx.agent.id));
+    await mkdir(configDir, { recursive: true, mode: 0o700 });
+    await chmod(configDir, 0o700);
     const configObj = buildOpenCodeConfig(ctx, ctx.mcpServers);
     const configPath = join(configDir, "opencode.json");
-    await writeFile(configPath, JSON.stringify(configObj, null, 2), "utf8");
+    await writeFile(configPath, JSON.stringify(configObj, null, 2), { encoding: "utf8", mode: 0o600 });
+    await chmod(configPath, 0o600);
 
     const env = {
-      ...ctx.env,
+      ...mcpEnvironmentWithoutControlCredentials(ctx.env),
       OPENCODE_CONFIG: configPath,
       NO_COLOR: "1",
       TERM: "dumb",
@@ -125,6 +134,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     let usage: RunResult["usage"];
     let needsInput = false;
     let lastError = "";
+    let providerError: string | undefined;
 
     const emit = (event: ParsedEvent) => {
       switch (event.type) {
@@ -171,7 +181,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
           needsInput = true;
           break;
         case "error":
-          lastError = event.message;
+          providerError = event.message || "OpenCode reported an error";
+          lastError = providerError;
           break;
       }
     };
@@ -207,12 +218,13 @@ export class OpenCodeAdapter implements ProviderAdapter {
       needsInput,
       stoppedEarly: detectStoppedEarly(text),
       stopReason: lastError || undefined,
+      providerError,
       exitCode: result.exitCode,
     };
   }
 }
 
-export async function findBinary(command: string, signal?: AbortSignal): Promise<string | null> {
+export async function findOpenCodeBinary(command: string, signal?: AbortSignal, dataDir?: string): Promise<string | null> {
   if (!command) return null;
   const pathEnv = process.env.PATH ?? "";
   const sep = process.platform === "win32" ? ";" : ":";
@@ -221,7 +233,7 @@ export async function findBinary(command: string, signal?: AbortSignal): Promise
   // Global/PATH binaries take priority (important for tests & user overrides), followed
   // by OpenCrew's SHA-256 verified provisioned runtime (<data>/runtimes/opencode/v2.4.4/),
   // then standard user-local bin dirs.
-  const provisioned = command === "opencode" ? getProvisionedOpenCodeBinary() : null;
+  const provisioned = command === "opencode" ? getProvisionedOpenCodeBinary(dataDir) : null;
   const extraDirs = [
     join(home, ".opencrew", "bin"),
     join(home, ".opencode", "bin"),
@@ -269,12 +281,13 @@ async function readVersion(binary: string, signal?: AbortSignal): Promise<string
 
 export function buildOpenCodeConfig(
   ctx: RunContext,
-  mcpServers: { id: string; name: string; transport: string; command?: string; args: string[]; url?: string; headers?: Record<string, string>; env: Record<string, string>; enabled: boolean }[] = [],
+  mcpServers: McpServer[] = [],
 ): Record<string, unknown> {
   const config: Record<string, unknown> = {
     $schema: "https://opencode.ai/config.json",
     model: ctx.agent.model,
     autoupdate: false,
+    permissions: [{ action: "*", resource: "*", effect: "ask" }],
     instructions: [ctx.instructionFile],
   };
 
@@ -307,7 +320,7 @@ export function buildOpenCodeConfig(
       name: "OpenRouter",
       options: {
         baseURL: "https://openrouter.ai/api/v1",
-        ...(ctx.env.OPENROUTER_API_KEY ? { apiKey: ctx.env.OPENROUTER_API_KEY } : {}),
+        ...(ctx.env.OPENROUTER_API_KEY ? { apiKey: "{env:OPENROUTER_API_KEY}" } : {}),
       },
       models: { [bare]: { name: bare } },
     };
@@ -322,14 +335,15 @@ export function buildOpenCodeConfig(
         mcp[server.name] = {
           type: "local",
           command: [server.command, ...server.args],
-          environment: server.env,
+          environment: mcpEnvironmentWithoutControlCredentials(server.env ?? {}),
           enabled: true,
         };
       } else if (server.url) {
+        const headers = mcpHeadersWithSecretReference(server, "{env:SOFA_API_KEY}");
         mcp[server.name] = {
           type: "remote",
           url: server.url,
-          ...(server.headers && Object.keys(server.headers).length > 0 ? { headers: server.headers } : {}),
+          ...(Object.keys(headers).length > 0 ? { headers } : {}),
           enabled: true,
         };
       }
@@ -484,7 +498,7 @@ function diffOf(metadata: unknown): { added: number; removed: number } | undefin
 const openCodeModelsCache = new Map<string, { at: number; models: ModelOption[] }>();
 
 export async function listOpenCodeModels(signal?: AbortSignal): Promise<ModelOption[]> {
-  const binary = await findBinary("opencode", signal);
+  const binary = await findOpenCodeBinary("opencode", signal);
   const free = [...OPENCODE_FREE_MODELS];
   if (!binary) return free;
   const cached = openCodeModelsCache.get(binary);

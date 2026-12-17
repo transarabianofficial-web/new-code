@@ -39,9 +39,9 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
   const [name, setName] = useState("");
   const [avatar, setAvatar] = useState<string>(AGENT_AVATARS[0]!.path);
   const [role, setRole] = useState("AI teammate");
-  const [provider, setProvider] = useState<ProviderId>("opencode");
+  const [provider, setProvider] = useState<ProviderId>(store.settings.defaultProvider);
   const [providerMode, setProviderMode] = useState<"any" | "pinned">("any");
-  const [model, setModel] = useState("opencode/big-pickle");
+  const [model, setModel] = useState(store.settings.defaultModel);
   const [liveModels, setLiveModels] = useState<LiveModelOption[]>([]);
   const [instructions, setInstructions] = useState("");
   const [acpCommand, setAcpCommand] = useState("");
@@ -65,15 +65,15 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
       AGENT_AVATARS[standaloneAgents.length % AGENT_AVATARS.length]!.path;
     setAvatar(nextAvatar);
     setRole("AI teammate");
-    setProvider("opencode");
+    setProvider(store.settings.defaultProvider);
     setProviderMode("any");
-    setModel("opencode/big-pickle");
+    setModel(store.settings.defaultModel);
     setInstructions("");
     setSkills(["skill_code_review", "skill_browser"]);
     setSpecializedTasks(defaultSpecializedTasksForRole("AI teammate", ["skill_code_review", "skill_browser"]));
     setTasksCustomized(false);
     setNewTaskDraft("");
-  }, [open, standaloneAgents]);
+  }, [open, standaloneAgents, store.settings.defaultProvider, store.settings.defaultModel]);
 
   useEffect(() => {
     if (!tasksCustomized) {
@@ -240,7 +240,7 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
             {selectedModelInfo?.description ? (
               <p className="text-[11px] text-emerald-400 mt-1">{selectedModelInfo.description}</p>
             ) : (
-              provider === "opencode" && <p className="text-[11px] text-emerald-400 mt-1">Free models need no account.</p>
+              provider === "opencode" && <p className="text-[11px] text-emerald-400 mt-1">OpenCode free models need no account; configure the OpenCode CLI in Settings if it is not installed.</p>
             )}
           </div>
         </div>
@@ -251,10 +251,10 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
             <Input
               value={acpCommand}
               onChange={(e) => setAcpCommand(e.target.value)}
-              placeholder="qwen --acp   or   goose acp   or   npx -y rea-agents@latest mcp"
+              placeholder="qwen --acp · goose acp · rea-agents mcp"
               className="mt-1.5"
             />
-            <p className="text-[11px] text-ink-500 mt-1">Any Agent Client Protocol agent. The first word is the binary, the rest are args.</p>
+            <p className="text-[11px] text-ink-500 mt-1">Supported profiles only: qwen --acp, goose acp, or rea-agents mcp. Package-manager launchers and arbitrary commands are rejected; ACP receives a minimal environment without inherited app credentials, and uses local CLI authentication from your home directory.</p>
           </div>
         )}
 

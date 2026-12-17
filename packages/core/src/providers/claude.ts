@@ -1,7 +1,8 @@
 import type { ProviderId } from "@opencrew/contracts";
 import { safeJsonParse } from "../util";
-import { findBinary } from "./opencode";
+import { findBinary } from "./cli-utils";
 import { writeClaudeMcpConfig } from "./mcp-config";
+import { assertSafeProviderExtraArgs } from "./provider-safety";
 import { spawnLines } from "./spawn";
 import type { ParsedEvent, ProviderAdapter, RunContext, RunResult } from "./types";
 
@@ -27,8 +28,9 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   async run(ctx: RunContext): Promise<RunResult> {
+    assertSafeProviderExtraArgs("Claude Code", ctx.agent.extraArgs);
     const runAttempt = async (resumeId?: string): Promise<RunResult> => {
-      const args = ["-p", "--output-format", "stream-json", "--verbose"];
+      const args = ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "default"];
       let model = ctx.agent.model;
       const extraEnv: Record<string, string> = {};
       if (model.startsWith("ollama/")) {
@@ -42,9 +44,8 @@ export class ClaudeAdapter implements ProviderAdapter {
       }
       if (model) args.push("--model", model);
       if (resumeId) args.push("--resume", resumeId);
-      if (ctx.agent.autoApprove) args.push("--dangerously-skip-permissions");
       if (ctx.mcpServers.length > 0) {
-        const mcpConfig = await writeClaudeMcpConfig(ctx.mcpServers, ctx.agent.id);
+        const mcpConfig = await writeClaudeMcpConfig(ctx.mcpServers, ctx.agent.id, ctx.env.OPENCREW_DATA_DIR);
         if (mcpConfig) args.push("--mcp-config", mcpConfig, "--strict-mcp-config");
       }
       args.push(...ctx.agent.extraArgs);
@@ -53,6 +54,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       let sessionId: string | undefined;
       let usage: RunResult["usage"];
       let lastError = "";
+      let providerError: string | undefined;
 
       const emit = (event: ParsedEvent) => {
         switch (event.type) {
@@ -75,7 +77,8 @@ export class ClaudeAdapter implements ProviderAdapter {
             ctx.onUsage(usage);
             break;
           case "error":
-            lastError = event.message;
+            providerError = event.message || "Provider reported an error";
+            lastError = providerError;
             break;
           default:
             break;
@@ -94,18 +97,24 @@ export class ClaudeAdapter implements ProviderAdapter {
       });
 
       if (!text && result.exitCode !== 0) text = lastError || result.stderr.slice(-2_000);
-      return { text: text.trim(), sessionId, usage, stoppedEarly: /\?\s*$/.test(text.trim().slice(-300)), stopReason: lastError || undefined, exitCode: result.exitCode };
+      return { text: text.trim(), sessionId, usage, stoppedEarly: /\?\s*$/.test(text.trim().slice(-300)), stopReason: lastError || undefined, providerError, exitCode: result.exitCode };
     };
 
     const first = await runAttempt(ctx.sessionId);
-    // Recover automatically when Claude Code cannot find the previously saved session ID.
+    // A message about a missing session is not proof that the CLI performed no
+    // work. Never replay a prompt automatically after it has been sent.
     if (
       ctx.sessionId &&
-      first.exitCode !== 0 &&
+      (first.exitCode !== 0 || Boolean(first.providerError)) &&
       /no conversation found|session.*not found/i.test(`${first.stopReason ?? ""}\n${first.text}`)
     ) {
       ctx.onSessionId("");
-      return runAttempt(undefined);
+      return {
+        ...first,
+        sessionId: "",
+        stopReason: `${first.stopReason ? `${first.stopReason} ` : ""}The session could not be resumed; the request was not replayed. Inspect partial work and external effects before explicitly retrying.`,
+        providerError: `${first.providerError || first.stopReason || "Session not found."} The request was not replayed. Inspect partial work and external effects before explicitly retrying.`,
+      };
     }
     return first;
   }

@@ -17,7 +17,13 @@ export interface WebContentsLike {
   sendInputEvent(event: Record<string, unknown>): void;
   setZoomFactor(factor: number): void;
   openDevTools(): void;
+  session?: {
+    setPermissionRequestHandler?(
+      handler: (webContents: unknown, permission: string, callback: (granted: boolean) => void) => void,
+    ): void;
+  };
   on(event: string, listener: (...args: unknown[]) => void): void;
+  setWindowOpenHandler?(handler: (details: { url: string }) => { action: "allow" | "deny" }): void;
 }
 
 export interface WebContentsViewLike {
@@ -32,6 +38,7 @@ export interface BaseWindowLike {
   on(event: string, listener: () => void): void;
   loadURL(url: string): Promise<void>;
   show(): void;
+  webContents?: WebContentsLike;
 }
 
 export interface ElectronLike {
@@ -43,4 +50,5 @@ export interface ElectronLike {
   BaseWindow: new (options: Record<string, unknown>) => BaseWindowLike;
   WebContentsView: new (options: Record<string, unknown>) => WebContentsViewLike;
   session: { defaultSession: { setUserAgent(ua: string): void } };
+  shell?: { openExternal(url: string): Promise<void> };
 }

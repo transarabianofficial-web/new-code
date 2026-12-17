@@ -1,7 +1,8 @@
 import type { ProviderId } from "@opencrew/contracts";
 import { safeJsonParse } from "../util";
-import { findBinary } from "./opencode";
+import { findBinary } from "./cli-utils";
 import { codexMcpArgs } from "./mcp-config";
+import { assertSafeProviderExtraArgs } from "./provider-safety";
 import { spawnLines } from "./spawn";
 import type { ParsedEvent, ProviderAdapter, RunContext, RunResult } from "./types";
 
@@ -30,7 +31,8 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   async run(ctx: RunContext): Promise<RunResult> {
-    const args = ["exec", "--json", "--skip-git-repo-check"];
+    assertSafeProviderExtraArgs("Codex", ctx.agent.extraArgs);
+    const args = ["exec", "--json", "--skip-git-repo-check", "--sandbox", "workspace-write", "--ask-for-approval", "on-request"];
     let model = ctx.agent.model;
     if (model.startsWith("ollama/")) {
       model = model.slice("ollama/".length);
@@ -40,7 +42,6 @@ export class CodexAdapter implements ProviderAdapter {
       args.push("--oss", "--local-provider", "lmstudio");
     }
     if (model) args.push("--model", model);
-    if (ctx.agent.autoApprove) args.push("--dangerously-bypass-approvals-and-sandbox");
     if (ctx.sessionId) args.push("resume", ctx.sessionId);
     args.push(...codexMcpArgs(ctx.mcpServers));
     args.push(...ctx.agent.extraArgs, ctx.prompt);
@@ -49,6 +50,7 @@ export class CodexAdapter implements ProviderAdapter {
     let sessionId: string | undefined;
     let usage: RunResult["usage"];
     let lastError = "";
+    let providerError: string | undefined;
 
     const emit = (event: ParsedEvent) => {
       switch (event.type) {
@@ -64,7 +66,7 @@ export class CodexAdapter implements ProviderAdapter {
           usage = { inputTokens: event.usage.inputTokens ?? 0, outputTokens: event.usage.outputTokens ?? 0, cachedTokens: event.usage.cachedTokens ?? 0, costUsd: 0, durationMs: event.usage.durationMs ?? 0, model: ctx.agent.model, provider: "codex" };
           ctx.onUsage(usage);
           break;
-        case "error": lastError = event.message; break;
+        case "error": providerError = event.message || "Provider reported an error"; lastError = providerError; break;
         default: break;
       }
     };
@@ -80,7 +82,7 @@ export class CodexAdapter implements ProviderAdapter {
     });
 
     if (!text && result.exitCode !== 0) text = lastError || result.stderr.slice(-2_000);
-    return { text: text.trim(), sessionId, usage, stoppedEarly: /\?\s*$/.test(text.trim().slice(-300)), stopReason: lastError || undefined, exitCode: result.exitCode };
+    return { text: text.trim(), sessionId, usage, stoppedEarly: /\?\s*$/.test(text.trim().slice(-300)), stopReason: lastError || undefined, providerError, exitCode: result.exitCode };
   }
 }
 
@@ -102,7 +104,9 @@ export function parseCodexLine(line: string, emit: (event: ParsedEvent) => void)
   }
   if (type === "turn.failed" || type === "error") {
     const error = (value.error ?? value) as Record<string, unknown>;
-    emit({ type: "error", message: String(error.message ?? "Codex error") });
+    const message = String(error.message ?? "Codex error");
+    if (type === "turn.failed") emit({ type: "error", message });
+    else emit({ type: "step", step: { kind: "error", title: "Codex reported an error", detail: message, status: "error" } });
     return;
   }
   if (type === "item.completed" || type === "item.updated" || type === "item.started") {

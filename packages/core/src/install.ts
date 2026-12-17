@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ProviderId } from "@opencrew/contracts";
 import { getProvisionedOpenCodeBinary, provisionOpenCode } from "./providers/opencode-runtime";
+import { mcpEnvironmentWithoutControlCredentials } from "./providers/mcp-config";
 
 export interface CliInstallSpec {
   provider: ProviderId;
@@ -12,7 +13,7 @@ export interface CliInstallSpec {
   npmPackage: string;
   /** Binary name on PATH. */
   binary: string;
-  /** Fallback shell installer (OpenCode ships a curl installer too). */
+  /** Fallback shell installer when npm global install is unavailable. */
   shellInstall?: string;
   docsUrl: string;
 }
@@ -107,15 +108,16 @@ export async function installCli(
     return { ok: true, version: already.version };
   }
 
-  // OpenCrew verified standalone binary provisioning for OpenCode (SHA-256 verified v2.4.4)
+  // Prefer OpenCrew's digest-verified standalone OpenCode runtime. Fall back to
+  // the package install path if the release cannot be provisioned on this platform.
   if (spec.provider === "opencode") {
     try {
-      const res = await provisionOpenCode({
+      const result = await provisionOpenCode({
         signal,
-        onProgress: (p) => report(p.phase, p.message, p.percent),
+        onProgress: (progress) => report(progress.phase, progress.message, progress.percent),
       });
-      report("done", `OpenCode ${res.version} ready (${res.binPath})`, 100, res.version);
-      return { ok: true, version: res.version };
+      report("done", `OpenCode ${result.version} ready (${result.binPath})`, 100, result.version);
+      return { ok: true, version: result.version };
     } catch {
       report("installing", "Falling back to npm install for opencode-ai…", 20);
     }
@@ -210,7 +212,7 @@ function runCapture(
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
-      env: { ...process.env, NO_COLOR: "1", npm_config_update_notifier: "false" },
+      env: mcpEnvironmentWithoutControlCredentials({ ...process.env, NO_COLOR: "1", npm_config_update_notifier: "false" }),
       stdio: ["ignore", "pipe", "pipe"],
       shell: process.platform === "win32",
     });

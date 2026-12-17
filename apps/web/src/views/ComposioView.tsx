@@ -17,6 +17,7 @@ import { Badge, Button, Card, Input, Modal, SectionHeader } from "../components/
 import { SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
 import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
 import { triggerAnimePop, useGsapStagger } from "../components/MotionStudio";
+import { safeHref } from "../lib/format";
 import { useStore } from "../lib/store";
 import { cx } from "../lib/format";
 
@@ -594,14 +595,16 @@ export function ComposioView() {
               >
                 Open in Virtual Browser
               </Button>
-              <a
-                href={oauthModal.redirectUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl btn-primary-sheen text-xs font-semibold text-white"
-              >
-                Continue OAuth <ExternalLink size={12} />
-              </a>
+              {safeHref(oauthModal.redirectUrl) && (
+                <a
+                  href={safeHref(oauthModal.redirectUrl)}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl btn-primary-sheen text-xs font-semibold text-white"
+                >
+                  Continue OAuth <ExternalLink size={12} />
+                </a>
+              )}
             </div>
           </div>
         )}

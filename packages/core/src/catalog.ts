@@ -1,8 +1,40 @@
-import type { Skill, McpServer } from "@opencrew/contracts";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Skill, McpServer, RecordedSkillStep } from "@opencrew/contracts";
 import { defaultSpecializedTasksForRole } from "@opencrew/contracts";
+import { compileSkillEngineering } from "./skill-compiler";
+import { OPENJEV_SKILL } from "./openjev";
+import { SOFA_SKILL, sofaKnowledgeMcpServer, sofaRemoteMcpServer } from "./sofa";
 import { id, slugify } from "./util";
 
 export { defaultSpecializedTasksForRole };
+
+export const LOCAL_OFFICE_DESKTOP_SKILL: Skill = {
+  id: "skill_local_office_desktop",
+  name: "Local PC Office & Desktop App Studio (Word, Excel, PPTX, PDF, Photoshop, Premiere Pro)",
+  description:
+    "Extract PDF tables (including multi-table & scanned PDFs), cross-reference & reconcile PDF/Excel/CSV datasets, create single or multi-table Excel (.xlsx) workbooks with live formulas, Word (.docx), PowerPoint (.pptx), PDF, and Photoshop (.psd), plus automate desktop apps.",
+  targets: ["agents", "claude", "gemini"],
+  builtin: true,
+  category: "automation",
+  tags: ["office", "docx", "xlsx", "pptx", "pdf", "pdf-tables", "reconciliation", "psd", "photoshop", "desktop-gui"],
+  instructions: `You have native MIT/Apache-2.0 local PC Office, PDF Table Extraction, Reconciliation, and Desktop Control MCP servers across supported CLI and ACP agents:
+
+1. **Local Office & Document Studio (\`mcp_local_office\`)**:
+   - **PDF Extraction & OCR Prep (.pdf)**: \`office_read_pdf\` extracts positioned rows/columns, stacked multi-table sections, highlight colors, and detects scanned/image PDFs (capturing page preview images for vision OCR).
+   - **Cross-File Join & Reconciliation**: \`office_reconcile_tables\` deterministically joins PDF/Excel/CSV datasets by primary key + normalized/fuzzy name fallback, inserts matched columns directly next to a target column in every table, preserves highlights & total formulas, and outputs Reference + Audit & Discrepancies sheets into a verified \`.xlsx\`.
+   - **Excel (.xlsx)**: \`office_create_xlsx\`, \`office_create_multi_table_xlsx\` (stacked multi-section tables on one sheet with banners, borders, highlights & live \`COUNTA\`/\`SUM\` formulas), \`office_read_xlsx\`, \`office_edit_xlsx\`.
+   - **Word (.docx)**: \`office_create_docx\`, \`office_read_docx\`, \`office_edit_docx\`.
+   - **PowerPoint (.pptx) & PDF (.pdf)**: \`office_create_pptx\`, \`office_create_pdf\`.
+   - **Adobe Photoshop (.psd)**: \`office_inspect_psd\` (reads layer hierarchy, bounds, blend modes, and text layers).
+
+2. **Desktop Software & GUI Automation (\`mcp_desktop_control\`)**:
+   - \`desktop_environment_info\`, \`desktop_open_file_in_app\`, \`desktop_run_creative_script\`, \`desktop_gui_action\`.
+
+3. **Execution & Verification Standard**:
+   - Always reconcile by unique ID/key first, fall back to normalized/fuzzy name matching, log every spelling/key discrepancy in an Audit sheet, and re-read output \`.xlsx\` counts with \`office_read_xlsx\` before reporting.`,
+};
 
 export const BROWSER_SKILL: Skill = {
   id: "skill_browser",
@@ -15,11 +47,13 @@ export const BROWSER_SKILL: Skill = {
   instructions: `You have a real browser through the "Virtual Browser" MCP server.
 
 Tools:
-- browser_open(url) opens a tab and returns its tabId. A plain search query also works.
-- browser_read(tabId) returns the URL, title and visible text. Read before you act.
-- browser_click(tabId, selector) and browser_type(tabId, selector, text, submit) drive the page.
+- browser_open(url) opens a tab and returns its tabId (and any initial challenge state). A plain search query also works.
+- browser_read(tabId) returns the URL, title, visible text, and any CAPTCHA / security check status (challenge). Read before you act.
+- browser_click(tabId, selector) and browser_type(tabId, selector, text, submit) drive DOM elements.
+- browser_click_at(tabId, x, y), browser_drag(tabId, fromX, fromY, toX, toY), and browser_press_key(tabId, key) interact by viewport coordinates or keys (helpful for checkboxes, image grids, sliders, and shadow-DOM widgets).
 - browser_wait_for(tabId, selector) waits for dynamic content.
-- browser_screenshot(tabId) captures a JPEG you can inspect.
+- browser_screenshot(tabId) captures a JPEG you can inspect visually.
+- browser_request_takeover(tabId, reason, message) asks the user to take over the tab only when needed.
 - browser_evaluate(tabId, expression) runs JavaScript in the page.
 - browser_network(tabId) and browser_console(tabId) expose requests and console output.
 - browser_list_tabs / browser_close_tab manage tabs.
@@ -27,8 +61,37 @@ Tools:
 Rules:
 - Always read the page after navigation; do not guess selectors.
 - Prefer stable selectors (id, name, aria-label, data-testid) over brittle paths.
-- Never enter passwords, payment data, or secrets. Ask the user to take over instead.
+- CAPTCHAs and security checks — always try solving them yourself before asking the user to take over:
+  1. If challenge.status is "checking", follow challenge.next and call browser_read(tabId) without reloading or clicking.
+  2. If challenge.status is "click-once", call browser_click_at(tabId, x, y) on challenge.target once, then call browser_read(tabId).
+  3. If challenge.status is "needs-user", take a screenshot with browser_screenshot(tabId) and try to solve it yourself up to 3 attempts (click matching tiles or checkbox with browser_click_at, move slider puzzles with browser_drag, or type distorted text with browser_type / browser_press_key), checking browser_read(tabId) after each try.
+  4. Never reload a check, never use third-party CAPTCHA solving services, and never guess or enter passwords, payment details, or secrets.
+  5. Only call browser_request_takeover(tabId, reason, message) after 3 failed self-solve attempts, if screenshots are blocked/unreadable, if challenge.status is "blocked", or for a login/2FA/payment gate.
 - Cite the URL and what you observed for every claim. Save evidence in the workspace.`,
+};
+
+export const VIRTUAL_MACHINE_SKILL: Skill = {
+  id: "skill_virtual_machine",
+  name: "Dedicated Virtual Machine",
+  description: "Run isolated commands, inspect files, take/restore snapshots, and manage your dedicated sandboxed Linux VM.",
+  targets: ["agents", "claude", "gemini"],
+  builtin: true,
+  category: "automation",
+  tags: ["vm", "sandbox", "terminal", "isolation", "snapshots"],
+  instructions: `You have your own dedicated, isolated Virtual Machine through the "Virtual Machine" (mcp_vm) server.
+
+Tools:
+- vm_status() returns your VM hostname, isolation mode, CPU/RAM/disk allocation, status, and active Virtual Browser tabs.
+- vm_boot() boots your dedicated VM sandbox.
+- vm_exec(command, cwd) executes shell commands inside your isolated VM namespace/sandbox (automatically boots if stopped).
+- vm_list_files(path), vm_read_file(path), vm_write_file(path, content) manage files inside your VM workspace.
+- vm_snapshot_create(label) and vm_snapshot_restore(snapshotId) create and restore checkpoint snapshots.
+- vm_reset() resets ephemeral VM temp/log state.
+
+Rules:
+- Use vm_exec for code execution, tests, builds, and environment verification inside your VM.
+- Take a snapshot via vm_snapshot_create before risky refactors or migrations.
+- Each agent owns only its own VM and isolated Virtual Browser profile.`,
 };
 
 /**
@@ -37,6 +100,10 @@ Rules:
  */
 export const BUILTIN_SKILLS: Skill[] = [
   BROWSER_SKILL,
+  VIRTUAL_MACHINE_SKILL,
+  LOCAL_OFFICE_DESKTOP_SKILL,
+  SOFA_SKILL,
+  OPENJEV_SKILL,
   {
     id: "skill_rea_reverse_engineer",
     name: "Reverse Engineer Anything (REA)",
@@ -45,22 +112,22 @@ export const BUILTIN_SKILLS: Skill[] = [
     targets: ["agents", "claude", "gemini"],
     builtin: true,
     category: "security",
-    tags: ["rea", "reverse-engineering", "bundle", "binary", "inspection"],
-    instructions: `You have the REA reverse-engineering toolchain available as an MCP server (rea) and a CLI.
+    tags: ["rea", "craft-anything", "reverse-engineering", "clean-room", "bundle", "binary", "inspection"],
+    instructions: `You have both OpenCrew's built-in Craft & REA Studio MCP (\`mcp_craft_rea\`) and the external REA toolchain (\`mcp_rea\`).
 
-Use this loop:
-1. OBSERVE: identify the target (URL, app bundle, ASAR, binary, .NET assembly). For websites use the browser tools; for apps use REA's analyze-javascript-application; for native binaries use REA's Hopper/Ghidra/IDA bridge.
-2. EVIDENCE: every claim must carry evidence (module path, function name, string, request/response, screenshot). Record limitations.
-3. EXPLAIN: write a short technical brief of how the feature works, including data flow, storage, network calls, and UI states.
-4. BUILD: implement an equivalent in the current workspace. Keep it idiomatic to this repo. Do not copy proprietary assets.
-5. VERIFY: run the app/tests and show the result.
+Use the 4-stage Clean-Room / Deep pipeline:
+1. STUDY (Evidence-First):
+   - Call \`craft_inspect_target\` first (Clean-Room mode for observable UI/DOM/3-viewport/network/OpenAPI; Deep mode for ELF/PE/Mach-O/WASM/ASAR/ZIP/SQLite).
+   - For external deep bundles, optionally run \`npx -y rea-agents@latest analyze-javascript-application <path> --json\`.
+   - Record every finding with concrete paths, endpoints, headers, screenshots, and explicit unknowns/limitations in \`craft-rea/<project>/EVIDENCE.md\`.
+2. BUILD (Clean Equivalent):
+   - Implement an idiomatic equivalent inside the workspace. Never copy proprietary source code, branding, or secrets.
+3. CHECK (Rebuild Parity):
+   - Run tests and call \`craft_check_parity\` for a preliminary checklist; it does not compare the rebuild to the target.
+4. HANDOFF:
+   - Report evidence files, actual test results, remaining unknowns, and any independently verified comparisons. Do not claim parity or readiness without evidence.
 
-CLI examples:
-- npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-- rea analyze-web-bundle <url> --json
-- rea inspect-process <pid> --json
-
-Never paste secrets into a REA report. Redact tokens and personal data.`,
+Never paste secrets into any REA or Craft report. Redact tokens and personal data.`,
   },
   {
     id: "skill_code_review",
@@ -210,7 +277,115 @@ export function browserMcpServer(input: { command: string; args: string[]; env: 
   };
 }
 
-export const DEFAULT_MCP_SERVERS: McpServer[] = [DEFAULT_REA_MCP, DEFAULT_HIGGSFIELD_MCP];
+export function vmMcpServer(input: { command: string; args: string[]; env: Record<string, string> }): McpServer {
+  return {
+    id: "mcp_vm",
+    name: "Virtual Machine",
+    transport: "stdio",
+    command: input.command,
+    args: input.args,
+    env: input.env,
+    enabled: true,
+  };
+}
+
+function resolveServerMcpScript(fileName: string, fallbackJsName: string): { command: string; args: string[] } {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const repoBridge = resolve(here, "../../../apps/server/src", fileName);
+  if (existsSync(repoBridge)) {
+    return { command: process.execPath, args: ["--import", "tsx", repoBridge] };
+  }
+  return { command: process.execPath, args: [join(here, fallbackJsName)] };
+}
+
+export function localOfficeMcpConfig(workspacePath?: string, dataDir?: string, serverUrl?: string): McpServer {
+  const bridge = resolveServerMcpScript("office-mcp.ts", "office-mcp.js");
+  const env: Record<string, string> = {};
+  if (workspacePath) env.OPENCREW_WORKSPACE = workspacePath;
+  if (dataDir) env.OPENCREW_DATA_DIR = dataDir;
+  if (serverUrl) env.OPENCREW_BROWSER_URL = serverUrl;
+  return {
+    id: "mcp_local_office",
+    name: "Local PC Office & Document Studio (PDF, Excel, Word, PPTX, PSD)",
+    transport: "stdio",
+    command: bridge.command,
+    args: bridge.args,
+    env,
+    enabled: true,
+    description:
+      "Read/extract PDF tables & scanned page previews, reconcile multi-table Excel/PDF datasets, and build/edit multi-table .xlsx, .docx, .pptx, .pdf & .psd files.",
+  };
+}
+
+export function desktopControlMcpConfig(workspacePath?: string, serverUrl?: string): McpServer {
+  const bridge = resolveServerMcpScript("desktop-mcp.ts", "desktop-mcp.js");
+  return {
+    id: "mcp_desktop_control",
+    name: "Desktop Software & GUI Control (Photoshop / Premiere / Office)",
+    transport: "stdio",
+    command: bridge.command,
+    args: bridge.args,
+    env: {
+      ...(workspacePath ? { OPENCREW_WORKSPACE: workspacePath } : {}),
+      ...(serverUrl ? { OPENCREW_DESKTOP_URL: serverUrl } : {}),
+    },
+    enabled: true,
+  };
+}
+
+export function securityGuardMcpConfig(workspacePath?: string): McpServer {
+  const bridge = resolveServerMcpScript("security-mcp.ts", "security-mcp.js");
+  return {
+    id: "mcp_security_guard",
+    name: "AppSec Watchdog & AI Security Guard MCP",
+    transport: "stdio",
+    command: bridge.command,
+    args: bridge.args,
+    env: {
+      ...(workspacePath ? { OPENCREW_WORKSPACE: workspacePath } : {}),
+      OPENCREW_BROWSER_TOKEN: "",
+    },
+    enabled: true,
+  };
+}
+
+export function evidenceToolsMcpConfig(): McpServer {
+  const bridge = resolveServerMcpScript("evidence-mcp.ts", "evidence-mcp.js");
+  return { id: "mcp_evidence_tools", name: "Source Evidence & Evaluation", transport: "stdio", command: bridge.command, args: bridge.args, env: {}, enabled: true };
+}
+
+export function programmingBooksMcpConfig(): McpServer {
+  const bridge = resolveServerMcpScript("programming-books-mcp.ts", "programming-books-mcp.js");
+  return { id: "mcp_programming_books", name: "Programming Books Research", transport: "stdio", command: bridge.command, args: bridge.args, env: {}, enabled: true };
+}
+
+export function codeShipMcpConfig(workspacePath?: string): McpServer {
+  const bridge = resolveServerMcpScript("ship-review-mcp.ts", "ship-review-mcp.js");
+  return {
+    id: "mcp_code_ship",
+    name: "Code Ship, Line-by-Line Review & Memory Audit MCP",
+    transport: "stdio",
+    command: bridge.command,
+    args: bridge.args,
+    env: workspacePath ? { OPENCREW_WORKSPACE: workspacePath } : {},
+    enabled: true,
+  };
+}
+
+export function sofaKnowledgeMcpConfig(env: Record<string, string> = {}): McpServer {
+  const bridge = resolveServerMcpScript("sofa-mcp.ts", "sofa-mcp.js");
+  return sofaKnowledgeMcpServer({
+    command: bridge.command,
+    args: bridge.args,
+    env: { ...env, OPENCREW_BROWSER_TOKEN: "" },
+  });
+}
+
+export const DEFAULT_MCP_SERVERS: McpServer[] = [
+  DEFAULT_REA_MCP,
+  DEFAULT_HIGGSFIELD_MCP,
+  sofaRemoteMcpServer({ enabled: true }),
+];
 
 export function inferSkillCategory(text: string): NonNullable<Skill["category"]> {
   const lower = text.toLowerCase();
@@ -246,6 +421,7 @@ export function generateSkillFromGoal(goal: string, targetApps: string[] = []): 
     [/slack/i, "Slack (Composio)"],
     [/notion/i, "Notion (Composio)"],
     [/github|pr|repo|git/i, "GitHub (Composio)"],
+    [/stack\s*overflow|sofa/i, "Stack Overflow for Agents (SOFA) MCP"],
     [/sheets|excel|csv|spreadsheet/i, "Google Sheets (Composio)"],
     [/drive/i, "Google Drive (Composio)"],
   ];
@@ -272,11 +448,11 @@ export function generateSkillFromGoal(goal: string, targetApps: string[] = []): 
     "",
     toolLines,
     "",
-    "Execution checklist:",
-    "1. Inspect existing inputs, workspace files, or connected app state before modifying anything.",
-    "2. Confirm scope/output paths if destructive changes would overwrite original files (save refined copies separately by default).",
-    "3. Execute step-by-step via available MCP tools or CLI commands and log concise progress.",
-    "4. Verify outputs (file paths, renders, API status, or screenshots) and report a clear summary.",
+    "Execution checklist (Outcome + /verify + Reversible):",
+    "1. Inspect existing inputs, `@reference` patterns, schemas, or workspace files before editing.",
+    "2. Protect sensitive files (`.env`, lockfiles, test assertions during bug fixes) and preserve clean reversible diffs.",
+    "3. Execute step-by-step via available MCP tools or CLI commands and isolate any errors line-by-line.",
+    "4. Run `/verify` (tests, build, schema tie-out, or browser screenshot) against measurable targets and report exact changes plus safe rollback guidance only when the affected change is identifiable.",
   ].join("\n");
 
   const tags = Array.from(
@@ -294,7 +470,7 @@ export function generateSkillFromGoal(goal: string, targetApps: string[] = []): 
   );
   const stamp = new Date().toISOString();
 
-  return {
+  return compileSkillEngineering({
     id: id(`skill_${slug}`),
     name,
     description: cleanGoal.length > 140 ? `${cleanGoal.slice(0, 137)}...` : cleanGoal,
@@ -304,7 +480,120 @@ export function generateSkillFromGoal(goal: string, targetApps: string[] = []): 
     category: inferSkillCategory(`${cleanGoal} ${detectedApps.join(" ")}`),
     tags,
     autoGenerated: true,
+    learningSource: "prompt",
     createdAt: stamp,
     updatedAt: stamp,
-  };
+  });
+}
+
+/**
+ * Compiles recorded browser, computer-use, local, or multimodal video workflow steps into an executable, reusable OpenCrew Skill.
+ */
+export function buildSkillFromRecordedSteps(input: {
+  name: string;
+  description?: string;
+  source: "browser" | "local" | "computer-use" | "video";
+  steps: RecordedSkillStep[];
+  targetApps?: string[];
+}): Skill {
+  const defaultTitle =
+    input.source === "browser"
+      ? "Recorded Browser Skill"
+      : input.source === "computer-use"
+        ? "Recorded Computer-Use Skill"
+        : input.source === "video"
+          ? "Learned Video Skill"
+          : "Recorded Local Skill";
+  const cleanName = input.name.trim() || defaultTitle;
+  const cleanDescription =
+    input.description?.trim() ||
+    (input.source === "browser"
+      ? `Learned ${input.steps.length} browser automation step(s) from live page demonstration.`
+      : input.source === "computer-use"
+        ? `Learned ${input.steps.length} live desktop computer-use step(s) from demonstration.`
+        : input.source === "video"
+          ? `Learned ${input.steps.length} multimodal step(s) from parallel video, subtitle & voice streams.`
+          : `Learned ${input.steps.length} local workflow step(s) from demonstration.`);
+
+  const normalizedSteps: RecordedSkillStep[] = (input.steps ?? []).map((s, idx) => ({
+    ...s,
+    id: s.id || id("rstep"),
+    order: idx + 1,
+    at: s.at || new Date().toISOString(),
+  }));
+
+  const stepLines = normalizedSteps.map((step, idx) => {
+    const parts: string[] = [`${idx + 1}. **${step.kind.toUpperCase()}**: ${step.title}`];
+    if (step.url) parts.push(`   - URL: \`${step.url}\``);
+    if (step.selector) parts.push(`   - Target selector: \`${step.selector}\``);
+    if (step.text) parts.push(`   - Input text: \`${step.text}\``);
+    if (step.path) parts.push(`   - Path: \`${step.path}\``);
+    if (step.appName) parts.push(`   - App: \`${step.appName}\``);
+    if (step.detail) parts.push(`   - Detail: ${step.detail}`);
+    return parts.join("\n");
+  });
+
+  const preferredToolHint =
+    input.source === "browser"
+      ? "Use `mcp_browser` (`browser_open`, `browser_navigate`, `browser_click`, `browser_type`, `browser_screenshot`) inside this agent's isolated BrowserContext to replay these steps deterministically."
+      : "Use `mcp_vm` (`vm_exec`, `vm_read_file`, `vm_write_file`), `mcp_local_office`, `mcp_desktop_control`, and workspace CLI tools to execute these local workflow steps reproducibly.";
+
+  const targetAppsLine =
+    input.targetApps && input.targetApps.length > 0
+      ? `Preferred tools/apps: ${input.targetApps.join(", ")}.`
+      : preferredToolHint;
+
+  const modeLabel =
+    input.source === "browser"
+      ? "Virtual Browser Recording"
+      : input.source === "computer-use"
+        ? "Live Computer-Use Recording"
+        : input.source === "video"
+          ? "Parallel Multimodal Video Learning"
+          : "Local Workflow Recording";
+
+  const instructions = [
+    `Objective: ${cleanDescription}`,
+    `Learning mode: ${modeLabel} (${normalizedSteps.length} captured steps)`,
+    "",
+    targetAppsLine,
+    "",
+    "Recorded Step-by-Step Procedure:",
+    ...(stepLines.length > 0
+      ? stepLines
+      : ["1. Follow the objective description carefully using workspace / browser tools."]),
+    "",
+    "Replay & Verification Checklist:",
+    "- Confirm each step succeeds before advancing (wait for selectors/navigation or verify file/command exit status).",
+    "- Adapt selectors gracefully if layout shifts slightly while preserving exact user intent.",
+    "- Run `/verify` (take a final screenshot for browser/desktop skills, or verify file output/diff for local skills) and report exact results.",
+  ].join("\n");
+
+  const slug = slugify(cleanName).slice(0, 32) || (input.source === "browser" ? "browser-skill" : "local-skill");
+  const stamp = new Date().toISOString();
+  const baseTags =
+    input.source === "browser"
+      ? ["recorded", "browser", "learned"]
+      : input.source === "computer-use"
+        ? ["recorded", "computer-use", "desktop", "learned"]
+        : input.source === "video"
+          ? ["video", "multimodal", "learned"]
+          : ["recorded", "local", "learned"];
+  const extraTags = (input.targetApps ?? []).map((app) => slugify(app.split(" ")[0] ?? "")).filter(Boolean);
+
+  return compileSkillEngineering({
+    id: id(`skill_${slug}`),
+    name: cleanName,
+    description: cleanDescription.length > 160 ? `${cleanDescription.slice(0, 157)}...` : cleanDescription,
+    instructions,
+    targets: ["agents", "claude", "gemini"],
+    builtin: false,
+    category: input.source === "browser" || input.source === "computer-use" ? "automation" : inferSkillCategory(`${cleanName} ${cleanDescription}`),
+    tags: Array.from(new Set([...baseTags, ...extraTags])).slice(0, 6),
+    autoGenerated: true,
+    learningSource: input.source,
+    learnedSteps: normalizedSteps,
+    createdAt: stamp,
+    updatedAt: stamp,
+  });
 }

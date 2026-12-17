@@ -14,11 +14,23 @@
     "test": "node --import tsx --test"
   },
   "dependencies": {
+    "@langchain/langgraph": "^1.7.7",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@opencrew/contracts": "*"
+    "@opencrew/contracts": "*",
+    "ag-psd": "^34.2.3",
+    "docx": "^9.16.2",
+    "exceljs": "^4.4.0",
+    "ipaddr.js": "2.3.0",
+    "mammoth": "1.13.0",
+    "minisearch": "7.2.0",
+    "pdf-lib": "^1.17.1",
+    "pptxgenjs": "^4.0.1",
+    "re2js": "2.11.0",
+    "saxes": "^5.0.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "typescript": "^5.7.2"
-  }
+  },
+  "license": "MIT"
 }

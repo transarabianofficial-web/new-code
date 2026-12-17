@@ -1,17 +1,15 @@
-import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { promisify } from "node:util";
-import type { Skill, SkillFileAttachment } from "@opencrew/contracts";
+import type { Skill, SkillFileAttachment, SkillSecurityScanReport } from "@opencrew/contracts";
 import { ACCOUNTING_APPROVED_KNOWLEDGE_HOSTS } from "./accounting-roles";
 import { DATA_APPROVED_KNOWLEDGE_HOSTS } from "./data-roles";
 import { DESIGN_APPROVED_KNOWLEDGE_HOSTS } from "./design-roles";
 import { ALL_APPROVED_KNOWLEDGE_HOSTS } from "./engineering-roles";
+import { resolveRealPathInsideRoot, safePublicFetchText } from "./path-safety";
+import { scanExternalRepoImport } from "./security-scanner";
 import { SOCIAL_MARKETING_APPROVED_KNOWLEDGE_HOSTS } from "./social-marketing-roles";
 import { dataPaths } from "./paths";
 import { id, now, slugify } from "./util";
-
-const execFileAsync = promisify(execFile);
 
 export interface FetchedKnowledgeResult {
   title: string;
@@ -19,7 +17,21 @@ export interface FetchedKnowledgeResult {
   markdown: string;
   excerpt: string;
   attachment: SkillFileAttachment;
+  securityReport: SkillSecurityScanReport;
 }
+
+const COMBINED_KNOWLEDGE_HOSTS = new Set([
+  ...ALL_APPROVED_KNOWLEDGE_HOSTS,
+  ...DATA_APPROVED_KNOWLEDGE_HOSTS,
+  ...ACCOUNTING_APPROVED_KNOWLEDGE_HOSTS,
+  ...DESIGN_APPROVED_KNOWLEDGE_HOSTS,
+  ...SOCIAL_MARKETING_APPROVED_KNOWLEDGE_HOSTS,
+  "glama.ai",
+  "www.stackone.com",
+  "api.github.com",
+  "raw.githubusercontent.com",
+]);
+const COMBINED_KNOWLEDGE_SUFFIXES = Array.from(COMBINED_KNOWLEDGE_HOSTS);
 
 function assertApprovedKnowledgeUrl(rawUrl: string): URL {
   let parsed: URL;
@@ -31,17 +43,13 @@ function assertApprovedKnowledgeUrl(rawUrl: string): URL {
   if (parsed.protocol !== "https:") {
     throw new Error("Only https:// knowledge URLs are supported.");
   }
+  if (parsed.username || parsed.password || (parsed.port && parsed.port !== "443")) {
+    throw new Error("Knowledge URLs with embedded credentials or non-standard ports are not supported.");
+  }
   const host = parsed.hostname.toLowerCase();
-  const combinedHosts = new Set([
-    ...ALL_APPROVED_KNOWLEDGE_HOSTS,
-    ...DATA_APPROVED_KNOWLEDGE_HOSTS,
-    ...ACCOUNTING_APPROVED_KNOWLEDGE_HOSTS,
-    ...DESIGN_APPROVED_KNOWLEDGE_HOSTS,
-    ...SOCIAL_MARKETING_APPROVED_KNOWLEDGE_HOSTS,
-  ]);
   const isApproved =
-    combinedHosts.has(host) ||
-    Array.from(combinedHosts).some((allowed) => host.endsWith(`.${allowed}`));
+    COMBINED_KNOWLEDGE_HOSTS.has(host) ||
+    COMBINED_KNOWLEDGE_SUFFIXES.some((allowed) => host.endsWith(`.${allowed}`));
   if (!isApproved) {
     throw new Error(
       `Host "${host}" is not in the approved engineering knowledge site allowlist (llms.txt docs, GitHub raw/roadmaps, W3Schools, Tpoint Tech, GeeksforGeeks, MDN, OWASP, etc.).`,
@@ -55,43 +63,35 @@ async function fetchKnowledgeText(
   accept = "text/markdown, text/plain, text/html, application/json",
 ): Promise<{ ok: boolean; status: number; contentType: string; text: string }> {
   try {
-    const res = await fetch(url, {
-      headers: {
-        "User-Agent": "OpenCrew-KnowledgeAgent/0.1",
-        Accept: accept,
-      },
-      signal: AbortSignal.timeout(15_000),
+    const res = await safePublicFetchText(url, {
+      allowlistHosts: COMBINED_KNOWLEDGE_HOSTS,
+      allowlistSuffixes: COMBINED_KNOWLEDGE_SUFFIXES,
+      accept,
+      userAgent: "OpenCrew-KnowledgeAgent/0.1",
+      maxBytes: 6 * 1024 * 1024,
+      maxRedirects: 4,
+      timeoutMs: 15_000,
     });
-    const text = await res.text();
     return {
       ok: res.ok,
       status: res.status,
-      contentType: res.headers.get("content-type") ?? "",
-      text,
+      contentType: res.contentType,
+      text: res.text,
     };
   } catch (err) {
-    try {
-      const { stdout } = await execFileAsync(
-        "curl",
-        ["-sS", "-L", "--max-time", "15", "-w", "\n%{http_code}", "-H", "User-Agent: OpenCrew-KnowledgeAgent/0.1", "-H", `Accept: ${accept}`, url],
-        { maxBuffer: 6 * 1024 * 1024 },
-      );
-      const lastNl = stdout.lastIndexOf("\n");
-      const status = lastNl >= 0 ? Number(stdout.slice(lastNl + 1).trim()) : 200;
-      const text = lastNl >= 0 ? stdout.slice(0, lastNl) : stdout;
-      return { ok: status >= 200 && status < 300, status, contentType: "", text };
-    } catch {
-      const host = (() => {
-        try {
-          return new URL(url).hostname;
-        } catch {
-          return url;
-        }
-      })();
-      throw new Error(
-        `Could not reach ${host} from this sandbox network (open the URL in browser or retry when outbound host access is enabled).`,
-      );
+    if (err instanceof Error && /blocked|allowlist|private|redirect|exceeded|credentials|port|scheme/i.test(err.message)) {
+      throw err;
     }
+    const host = (() => {
+      try {
+        return new URL(url).hostname;
+      } catch {
+        return url;
+      }
+    })();
+    throw new Error(
+      `Could not reach ${host} from this sandbox network (open the URL in browser or retry when outbound host access is enabled).`,
+    );
   }
 }
 
@@ -194,6 +194,7 @@ async function resolveGitHubDirectoryOrFile(parsed: URL): Promise<{ title: strin
 export async function fetchAndAttachRoleKnowledge(input: {
   skill: Skill;
   url: string;
+  enforceSecurity?: boolean;
 }): Promise<FetchedKnowledgeResult> {
   const parsed = assertApprovedKnowledgeUrl(input.url);
   const host = parsed.hostname.toLowerCase();
@@ -246,12 +247,23 @@ export async function fetchAndAttachRoleKnowledge(input: {
     throw new Error(`No readable knowledge content returned from ${sourceUrl}`);
   }
 
-  const dir = join(dataPaths().root, "skill-files");
-  await mkdir(dir, { recursive: true });
   const nameSlug = slugify(title).slice(0, 48) || "knowledge";
   const fileName = `knowledge-${nameSlug}.md`;
-  const storedName = `${input.skill.id}-${fileName}`;
-  const storedPath = join(dir, storedName);
+  const check = scanExternalRepoImport({
+    filename: fileName,
+    sourceUrl,
+    buffer: Buffer.from(trimmedBody, "utf8"),
+    textContent: trimmedBody,
+  });
+  if (input.enforceSecurity !== false && check.blocked) {
+    throw new Error(`Security Scanner blocked external GitHub/knowledge import from ${sourceUrl} before disk write: ${check.summary}`);
+  }
+
+  const dir = join(dataPaths().root, "skill-files");
+  await mkdir(dir, { recursive: true });
+  const safeSkillId = input.skill.id.replace(/[^a-zA-Z0-9._-]/g, "_") || "skill";
+  const storedName = `${safeSkillId}-${fileName}`;
+  const storedPath = await resolveRealPathInsideRoot(dir, storedName, { allowMissingLeaf: true });
 
   const markdown = [
     "---",
@@ -286,5 +298,6 @@ export async function fetchAndAttachRoleKnowledge(input: {
     markdown,
     excerpt: trimmedBody.replace(/\s+/g, " ").slice(0, 220),
     attachment,
+    securityReport: check.report,
   };
 }

@@ -6,6 +6,32 @@
  * implement the same BrowserRuntime contract with native WebContentsView tabs.
  */
 
+export type BrowserChallengeStatus = "cleared" | "checking" | "click-once" | "needs-user" | "blocked";
+
+export interface BrowserChallenge {
+  vendor: string;
+  status: BrowserChallengeStatus;
+  waitedMs: number;
+  signal?: string;
+  target?: { kind: "point"; x: number; y: number };
+  next: string;
+}
+
+export interface DetectedBrowserChallenge {
+  vendor: string;
+  kind: "non-interactive" | "interactive" | "block";
+  signal: string;
+  checkbox: { x: number; y: number } | null;
+  puzzle: boolean;
+}
+
+export interface BrowserTakeoverRequest {
+  reason: string;
+  message?: string;
+  agentId?: string;
+  requestedAt: string;
+}
+
 export interface BrowserTab {
   id: string;
   /** Page title, or "New tab" before the first load. */
@@ -15,6 +41,8 @@ export interface BrowserTab {
   agentId?: string;
   /** True while a person is driving the tab. */
   humanControlled: boolean;
+  /** Set when an agent asks the user to take over this tab (e.g., unsolved CAPTCHA after retries). */
+  takeoverRequested?: BrowserTakeoverRequest;
   loading: boolean;
   /** Last error surfaced by the browser, if any. */
   error?: string;
@@ -103,11 +131,13 @@ export interface BrowserRuntime {
   evaluate(tabId: string, expression: string): Promise<BrowserEvaluateResult>;
   click(tabId: string, selector: string): Promise<void>;
   clickAt(tabId: string, x: number, y: number): Promise<void>;
+  drag?(tabId: string, fromX: number, fromY: number, toX: number, toY: number): Promise<void>;
   wheel(tabId: string, x: number, y: number, deltaX: number, deltaY: number): Promise<void>;
   pressKey(tabId: string, key: string, text?: string): Promise<void>;
   type(tabId: string, selector: string, text: string, options?: { submit?: boolean; clear?: boolean }): Promise<void>;
   waitFor(tabId: string, selector: string, timeoutMs?: number): Promise<void>;
-  getContent(tabId: string): Promise<{ url: string; title: string; text: string; html: string }>;
+  getContent(tabId: string): Promise<{ url: string; title: string; text: string; html: string; challenge?: BrowserChallenge }>;
+  detectChallenge?(tabId: string): Promise<DetectedBrowserChallenge | null>;
   consoleEntries(tabId: string, limit?: number): BrowserConsoleEntry[];
   networkEntries(tabId: string, limit?: number): BrowserNetworkEntry[];
   /** Subscribe to frame updates for live view. Returns an unsubscribe function. */

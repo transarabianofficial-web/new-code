@@ -41,7 +41,7 @@ export function TasksView() {
         <div className="grid grid-cols-3 gap-3 mb-6">
           <StatCard label="Running" value={running} tone="amber" />
           <StatCard label="Queued" value={queued} tone="sky" />
-          <StatCard label="Completed" value={done} tone="emerald" />
+          <StatCard label="Turns finished" value={done} tone="emerald" />
         </div>
 
         {tasks.length === 0 ? (
@@ -64,19 +64,32 @@ export function TasksView() {
                         <span>·</span>
                         <span>{timeAgo(task.createdAt)}</span>
                         {task.continuations > 0 && <><span>·</span><span>{task.continuations} continuations</span></>}
+                        {task.retryOfTaskId && <><span>·</span><span title={task.retryOfTaskId}>Retry of {task.retryOfTaskId}</span></>}
                         {task.error && <span className="text-red-400 truncate">· {task.error}</span>}
                       </div>
                     </div>
                     <Badge tone={task.status === "done" ? "green" : task.status === "failed" ? "red" : task.status === "running" ? "yellow" : "neutral"}>
                       {task.status}
                     </Badge>
+                    {task.status === "done" && (
+                      <Badge tone="neutral">Not independently verified</Badge>
+                    )}
+                    {task.contextOmissions && (task.contextOmissions.omittedMessages > 0 || task.contextOmissions.truncatedMessages > 0) && (
+                      <span className="text-xs text-amber-300" title="Earlier context may contain requirements the agent did not receive in full.">
+                        Context incomplete: {task.contextOmissions.omittedMessages} omitted, {task.contextOmissions.truncatedMessages} shortened
+                      </span>
+                    )}
                     {(task.status === "queued" || task.status === "running") && (
                       <Button size="sm" variant="ghost" onClick={() => void store.request({ type: "task.cancel", id: task.id })}>
                         <Ban size={13} /> Cancel
                       </Button>
                     )}
                     {(task.status === "failed" || task.status === "cancelled") && (
-                      <Button size="sm" variant="ghost" onClick={() => void store.request({ type: "task.retry", id: task.id })}>
+                      <Button size="sm" variant="ghost" onClick={() => {
+                        if (confirm("A retry can repeat actions or external side effects. Inspect the previous task and any external systems before continuing. Queue a new retry?")) {
+                          void store.request({ type: "task.retry", id: task.id, confirmed: true });
+                        }
+                      }}>
                         <RotateCcw size={13} /> Retry
                       </Button>
                     )}

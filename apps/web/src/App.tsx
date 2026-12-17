@@ -29,15 +29,19 @@ import {
   KeyboardShortcutsModal,
   WhatsNewModal,
 } from "./components/CommandPalette";
-import { cx, timeAgo } from "./lib/format";
+import { cx, safeHexColor, timeAgo } from "./lib/format";
 import { StoreProvider, isTeamOnlyAgent, useAgentTasks, useStandaloneAgents, useStore } from "./lib/store";
 import { AgentsView } from "./views/AgentsView";
 import { BrowserView } from "./views/BrowserView";
 import { ChatView } from "./views/ChatView";
+import { CommandCenterView } from "./views/CommandCenterView";
 import { ComposioView } from "./views/ComposioView";
+import { ComputerUseView } from "./views/ComputerUseView";
 import { LibraryView } from "./views/LibraryView";
+import { MarketplaceView } from "./views/MarketplaceView";
 import { NewAgentModal } from "./views/NewAgentModal";
 import { ReaView } from "./views/ReaView";
+import { SecurityView } from "./views/SecurityView";
 import { SettingsView } from "./views/SettingsView";
 import { SkillsView } from "./views/SkillsView";
 import { TasksView } from "./views/TasksView";
@@ -55,6 +59,8 @@ interface RailItemDef {
 }
 
 const PINNABLE_ITEMS: RailItemDef[] = [
+  { id: "command-center", label: "Command Center", icon3d: "tasks", isActive: (k) => k === "command-center", go: (s) => s.setView({ kind: "command-center" }) },
+  { id: "marketplace", label: "Marketplace", icon3d: "credits", isActive: (k) => k === "marketplace", go: (s) => s.setView({ kind: "marketplace" }) },
   { id: "teams", label: "Teams", icon3d: "teams", isActive: (k) => k === "teams", go: (s) => s.setView({ kind: "teams" }) },
   { id: "workflows", label: "Workflows", icon3d: "workflows", isActive: (k, t) => k === "workflows" && t !== "schedule", go: (s) => s.setView({ kind: "workflows", tab: "canvas" }) },
   { id: "threads", label: "Threads", icon3d: "threads", isActive: (k) => k === "threads", go: (s) => s.setView({ kind: "threads" }) },
@@ -65,8 +71,10 @@ const PINNABLE_ITEMS: RailItemDef[] = [
   { id: "library", label: "Library", icon3d: "library", isActive: (k) => k === "library", go: (s) => s.setView({ kind: "library" }) },
   { id: "providers", label: "Providers", icon3d: "providers", isActive: (k, t) => k === "settings" && t === "providers", go: (s) => s.setView({ kind: "settings", scope: "server", tab: "providers" }) },
   { id: "browser", label: "Browser", icon3d: "browser", isActive: (k) => k === "browser", go: (s) => s.setView({ kind: "browser" }) },
+  { id: "computer", label: "Computer Use", icon3d: "agents", isActive: (k) => k === "computer", go: (s) => s.setView({ kind: "computer" }) },
   { id: "tasks", label: "Tasks", icon3d: "tasks", isActive: (k) => k === "tasks", go: (s) => s.setView({ kind: "tasks" }) },
-  { id: "rea", label: "REA Lab", icon3d: "rea", isActive: (k) => k === "rea", go: (s) => s.setView({ kind: "rea" }) },
+  { id: "rea", label: "Craft & REA", icon3d: "rea", isActive: (k) => k === "rea", go: (s) => s.setView({ kind: "rea" }) },
+  { id: "security", label: "Security Posture", icon3d: "providers", isActive: (k) => k === "security", go: (s) => s.setView({ kind: "security" }) },
 ];
 
 export default function App() {
@@ -120,8 +128,8 @@ function Shell() {
       store.settings.theme === "light" ||
       (store.settings.theme === "system" && !matchMedia("(prefers-color-scheme: dark)").matches);
     root.setAttribute("data-theme", isLight ? "light" : "dark");
-    root.style.setProperty("--chat-color", store.settings.chatColor || "#6c5ce7");
-    root.style.setProperty("--logo-color", store.settings.logoColor || "#c4b5fd");
+    root.style.setProperty("--chat-color", safeHexColor(store.settings.chatColor, "#6c5ce7"));
+    root.style.setProperty("--logo-color", safeHexColor(store.settings.logoColor, "#c4b5fd"));
     root.style.fontSize = `${store.settings.interfaceSize || 100}%`;
   }, [store.settings.theme, store.settings.chatColor, store.settings.logoColor, store.settings.interfaceSize]);
 
@@ -223,9 +231,10 @@ function Shell() {
   }, [store.conversations, store.teams, store.agents, query, chatTab, store.settings.chatSort]);
 
   const savedCount = store.conversations.filter((c) => !c.archived && (c.starred || c.saved)).length;
+  const pendingApprovalCount = store.approvals.filter((a) => a.status === "pending").length;
   const pinnedIds = store.settings.pinnedNavItems?.length
     ? store.settings.pinnedNavItems
-    : ["teams", "workflows", "threads", "skills", "usage", "library", "browser"];
+    : ["command-center", "marketplace", "teams", "workflows", "rea", "skills", "usage", "browser"];
   const pinnedRailItems = PINNABLE_ITEMS.filter((item) => pinnedIds.includes(item.id));
   const unreadConvs = sortedConversations.filter((c) => c.unread > 0);
   const readConvs = sortedConversations.filter((c) => c.unread === 0);
@@ -445,7 +454,7 @@ function Shell() {
                     setHelpMenuOpen(false);
                     setServerMenuOpen((v) => !v);
                   }}
-                  style={{ backgroundColor: currentServer?.color || "#ea580c" }}
+                  style={{ backgroundColor: safeHexColor(currentServer?.color, "#ea580c") }}
                   className="h-8 w-8 rounded-xl bevel-tile text-white font-bold text-xs flex items-center justify-center hover:scale-105 transition-transform"
                   title={currentServer?.name ?? "Server"}
                 >
@@ -481,7 +490,7 @@ function Shell() {
                     {store.servers.map((srv) => (
                       <div key={srv.id} className="flex items-center gap-2 px-2 py-1.5 rounded-xl hover:bg-[var(--chip-hover)] text-xs">
                         <span
-                          style={{ backgroundColor: srv.color }}
+                          style={{ backgroundColor: safeHexColor(srv.color, "#3b82f6") }}
                           className="h-5 w-5 rounded-lg bevel-tile text-white text-[10px] font-bold flex items-center justify-center shrink-0"
                         >
                           {srv.name.slice(0, 1).toUpperCase()}
@@ -805,7 +814,41 @@ function Shell() {
                 <PanelLeft size={14} />
               </button>
 
-              <div className="ml-auto flex items-center gap-2.5">
+              <div className="ml-auto flex items-center gap-2">
+                <button
+                  onClick={() => store.setView({ kind: "command-center" })}
+                  className={cx(
+                    "h-7 px-2.5 rounded-full bevel-pill text-[11px] flex items-center gap-1.5 font-medium transition-colors",
+                    pendingApprovalCount > 0 ? "text-amber-200 border border-amber-400/40" : "text-ink-200 hover:text-ink-100",
+                  )}
+                  title="Command Center (Inbox Approvals, Fleet Audit & Shared Brain)"
+                >
+                  <span>Command Center</span>
+                  {pendingApprovalCount > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-black font-bold text-[10px]">
+                      {pendingApprovalCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  onClick={() => store.setView({ kind: "security" })}
+                  className={cx(
+                    "h-7 px-2.5 rounded-full bevel-pill text-[11px] hidden sm:flex items-center gap-1.5 font-medium transition-colors",
+                    store.securityConfig.emergencyKillSwitch
+                      ? "text-red-200 border border-red-400/50 bg-red-500/15"
+                      : "text-ink-200 hover:text-ink-100",
+                  )}
+                  title="Security Posture, Firewall, Scanner & Enterprise Guardrails"
+                >
+                  <span>{store.securityConfig.emergencyKillSwitch ? "Kill Switch ON" : "Security"}</span>
+                </button>
+                <button
+                  onClick={() => store.setView({ kind: "marketplace" })}
+                  className="h-7 px-2.5 rounded-full bevel-pill text-[11px] text-ink-200 hover:text-ink-100 hidden md:flex items-center gap-1.5 font-medium"
+                  title="Crew Marketplace & Dr. Eggbot Architect"
+                >
+                  <span>Marketplace</span>
+                </button>
                 <span className="text-[11px] text-ink-200 flex items-center gap-1.5 px-3 h-7 rounded-full bevel-pill font-medium">
                   <StatusDot status={store.connected ? "idle" : "error"} />
                   <span className="hidden sm:inline">{store.connected ? "Live" : "Reconnecting…"}</span>
@@ -821,9 +864,23 @@ function Shell() {
               </div>
             </div>
 
+            {store.credentialStore?.state === "error" && (
+              <div role="alert" className="shrink-0 bg-amber-950 text-amber-100 px-4 py-2 text-sm flex flex-wrap gap-2 items-center">
+                <span className="flex-1">The local credentials file is unreadable or invalid. Some integrations may appear unconfigured. Inspect the file and restore a trusted backup before changing credentials.</span>
+                <button className="underline font-semibold" disabled={!store.connected} onClick={() => void store.request({ type: "credentials.check" }).catch((error) => store.pushToast("error", error instanceof Error ? error.message : String(error)))}>Recheck</button>
+              </div>
+            )}
+            {store.storePersistence?.state === "save-failed" && (
+              <div role="alert" className="shrink-0 bg-red-950 text-red-100 px-4 py-2 text-sm flex flex-wrap gap-2 items-center">
+                <span className="flex-1">Saving the local store failed. Recent changes may be lost. Check storage and permissions; keep this app open while resolving the issue.</span>
+                <button className="underline font-semibold" disabled={!store.connected} onClick={() => void store.request({ type: "store.retrySave" }).catch((error) => store.pushToast("error", error instanceof Error ? error.message : String(error)))}>Retry save</button>
+              </div>
+            )}
             <main className="flex-1 min-h-0 overflow-hidden">
               <MotionViewShell viewKey={viewKey}>
                 {store.view.kind === "chat" && <ChatView searchTrigger={chatSearchTrigger} />}
+                {store.view.kind === "command-center" && <CommandCenterView />}
+                {store.view.kind === "marketplace" && <MarketplaceView />}
                 {store.view.kind === "teams" && <TeamsView />}
                 {store.view.kind === "workflows" && <WorkflowsView />}
                 {store.view.kind === "threads" && <ThreadsView />}
@@ -834,7 +891,9 @@ function Shell() {
                 {store.view.kind === "tasks" && <TasksView />}
                 {store.view.kind === "agents" && <AgentsView onNew={() => setNewAgentOpen(true)} />}
                 {store.view.kind === "rea" && <ReaView />}
+                {store.view.kind === "security" && <SecurityView />}
                 {store.view.kind === "browser" && <BrowserView />}
+                {store.view.kind === "computer" && <ComputerUseView />}
               </MotionViewShell>
             </main>
           </div>

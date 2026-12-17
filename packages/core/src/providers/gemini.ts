@@ -1,8 +1,9 @@
 import type { ModelOption, ProviderId } from "@opencrew/contracts";
 import { GEMINI_MODELS } from "@opencrew/contracts";
 import { safeJsonParse } from "../util";
-import { findBinary } from "./opencode";
+import { findBinary } from "./cli-utils";
 import { writeGeminiSettings } from "./mcp-config";
+import { assertSafeProviderExtraArgs } from "./provider-safety";
 import { spawnLines } from "./spawn";
 import type { ParsedEvent, ProviderAdapter, RunContext, RunResult } from "./types";
 
@@ -35,16 +36,16 @@ export class GeminiAdapter implements ProviderAdapter {
   }
 
   async run(ctx: RunContext): Promise<RunResult> {
-    // Headless Gemini refuses to run in an untrusted folder (exit 55). OpenCrew agents
-    // own their workspace, so trust it explicitly. `--skip-trust` is required even with
-    // --yolo because Gemini downgrades the approval mode in untrusted directories.
-    const args = ["--output-format", "stream-json", "--skip-trust", "--yolo"];
+    assertSafeProviderExtraArgs("Gemini CLI", ctx.agent.extraArgs);
+    // Keep Gemini's native safety prompts enabled. In headless mode the provider may
+    // decline or fail actions that require an interactive confirmation.
+    const args = ["--output-format", "stream-json", "--approval-mode", "default"];
     if (ctx.agent.model && ctx.agent.model !== "auto") args.push("--model", ctx.agent.model);
     if (ctx.sessionId) args.push("--resume", ctx.sessionId);
     args.push(...ctx.agent.extraArgs);
     if (ctx.mcpServers.length > 0) {
       await writeGeminiSettings(ctx.mcpServers, ctx.cwd);
-      const names = ctx.mcpServers.filter((s) => s.enabled).map((s) => s.name);
+      const names = ctx.mcpServers.filter((server) => server.enabled).map((server) => server.name);
       if (names.length > 0) args.push("--allowed-mcp-server-names", ...names);
     }
 
@@ -59,6 +60,7 @@ export class GeminiAdapter implements ProviderAdapter {
     let usage: RunResult["usage"];
     let needsInput = false;
     let lastError = "";
+    let providerError: string | undefined;
 
     const emit = (event: ParsedEvent) => {
       switch (event.type) {
@@ -105,7 +107,8 @@ export class GeminiAdapter implements ProviderAdapter {
           needsInput = true;
           break;
         case "error":
-          lastError = event.message;
+          providerError = event.message || "Provider reported an error";
+          lastError = providerError;
           break;
       }
     };
@@ -138,6 +141,7 @@ export class GeminiAdapter implements ProviderAdapter {
       needsInput,
       stoppedEarly: /\(y\/n\)|\[y\/N\]|approve|confirm/i.test(text.slice(-300)),
       stopReason: lastError || undefined,
+      providerError,
       exitCode: result.exitCode,
     };
   }

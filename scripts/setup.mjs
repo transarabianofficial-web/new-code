@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * OpenCrew setup: checks Node, installs workspace deps, and can install the agent CLIs
- * OpenCrew drives (OpenCode, Gemini CLI, Claude Code, Codex) into ~/.opencrew without sudo.
+ * OpenCrew drives OpenCode, Gemini CLI, Claude Code, Codex, Qwen, and Grok from ~/.opencrew without sudo.
  *
  * Usage:
  *   node scripts/setup.mjs                      # check only
@@ -45,6 +45,8 @@ const providers = [
   { id: "gemini", name: "Gemini CLI", cmd: "gemini", pkg: "@google/gemini-cli" },
   { id: "claude", name: "Claude Code", cmd: "claude", pkg: "@anthropic-ai/claude-code" },
   { id: "codex", name: "Codex CLI", cmd: "codex", pkg: "@openai/codex" },
+  { id: "qwen", name: "Qwen Code", cmd: "qwen", pkg: "@qwen-code/qwen-code" },
+  { id: "grok", name: "Grok CLI", cmd: "grok", pkg: "@vibe-kit/grok-cli" },
 ];
 
 const prefix = join(homedir(), ".opencrew", "cli-node-modules");

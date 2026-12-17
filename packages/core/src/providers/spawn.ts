@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import type { ParsedEvent } from "./types";
+import { mcpEnvironmentWithoutControlCredentials } from "./mcp-config";
 
 export interface SpawnOptions {
   command: string;
@@ -26,7 +27,7 @@ export function spawnLines(options: SpawnOptions): Promise<SpawnResult> {
     try {
       child = spawn(options.command, options.args, {
         cwd: options.cwd,
-        env: options.env,
+        env: mcpEnvironmentWithoutControlCredentials(options.env),
         stdio: ["pipe", "pipe", "pipe"],
         shell: process.platform === "win32",
       });

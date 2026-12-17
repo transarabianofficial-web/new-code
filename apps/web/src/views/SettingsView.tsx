@@ -9,7 +9,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { AppSettings, ProviderId } from "@opencrew/contracts";
+import type { AppSettings, OpenJevConfig, ProviderAccount, ProviderId, SofaConfig } from "@opencrew/contracts";
 import { BUILTIN_MODELS, PROVIDERS } from "@opencrew/contracts";
 import { Badge, Button, Card, Input, SectionTitle, Select, Toggle } from "../components/ui";
 import { Section3DIcon, SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
@@ -303,6 +303,12 @@ function UserGeneralTab({ settings, update }: { settings: AppSettings; update: (
           onChange={(v) => update({ showAgentSteps: v })}
         />
         <Toggle
+          label="Reduce duplicate prompt context"
+          description="Avoid prompt paraphrasing and omit an identical current request from agent conversation context when safe. Security screening still applies."
+          checked={settings.autoOptimizeMessages !== false}
+          onChange={(v) => update({ autoOptimizeMessages: v })}
+        />
+        <Toggle
           label="Compact message actions"
           description="Show React, Reply and Copy cleanly on hover."
           checked={settings.compactMessageActions}
@@ -337,6 +343,7 @@ function UserGeneralTab({ settings, update }: { settings: AppSettings; update: (
 }
 
 function ServerPrivacyAndGeneralTab({ settings, update }: { settings: AppSettings; update: (patch: Partial<AppSettings>) => void }) {
+  const store = useStore();
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-3">
@@ -346,6 +353,21 @@ function ServerPrivacyAndGeneralTab({ settings, update }: { settings: AppSetting
           <p className="text-xs text-ink-400 mt-0.5">Server-wide defaults, remote media blocking, and agent execution policies.</p>
         </div>
       </div>
+
+      <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold text-ink-100">Enterprise Security Posture &amp; OWASP Guardrails</div>
+          <div className="text-xs text-ink-400 mt-0.5">
+            Mode: <span className="font-mono text-ink-200">{store.securityConfig.enforcementMode}</span> · DLP:{" "}
+            <span className="font-mono text-ink-200">{store.securityConfig.dlpAction}</span> · Pins:{" "}
+            <span className="font-mono text-ink-200">{store.mcpToolPins.length}</span> · Audit events:{" "}
+            <span className="font-mono text-ink-200">{store.securityAudit.length}</span>
+          </div>
+        </div>
+        <Button size="sm" variant="primary" onClick={() => store.setView({ kind: "security" })}>
+          Open Security Posture Hub →
+        </Button>
+      </Card>
 
       <Card className="px-4 py-2">
         <SectionTitle icon="privacy">Privacy</SectionTitle>
@@ -367,12 +389,9 @@ function ServerPrivacyAndGeneralTab({ settings, update }: { settings: AppSetting
           checked={settings.autoConnectBrowser}
           onChange={(v) => update({ autoConnectBrowser: v })}
         />
-        <Toggle
-          label="Auto-remove uncontinued single-turn topic chats"
-          description="Automatically memorize single-exchange topics across memory and remove clutter threads unless Starred, Saved, or Pinned."
-          checked={settings.autoPruneSingleTurnChats}
-          onChange={(v) => update({ autoPruneSingleTurnChats: v })}
-        />
+        <div className="border-t border-ink-800/60 py-3 text-xs text-ink-400">
+          Automatic removal of single-turn chats and the former 20,000-message deletion limit are disabled, but previously deleted messages cannot be restored. History is stored in one local file and can grow without bound; storage failures and missing backups can still cause data loss. Chats load recent saved history in bounded pages; use Load older messages to retrieve more.
+        </div>
       </Card>
 
       <Card className="px-4 py-2">
@@ -412,15 +431,94 @@ function ProvidersTab() {
   const store = useStore();
   const [provider, setProvider] = useState<ProviderId>("opencode");
   const [key, setKey] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
   const [label, setLabel] = useState("");
+  const [editingAccountId, setEditingAccountId] = useState<string>();
   const info = PROVIDERS.find((p) => p.id === provider);
   const accounts = store.accounts.filter((a) => a.provider === provider);
   const status = store.server?.providers.find((p) => p.provider === provider);
+  const supportsEndpointUrl = provider === "ollama" || provider === "lmstudio" || provider === "openai-compatible";
+  const isLocalRuntime = provider === "ollama" || provider === "lmstudio";
+  const endpointPlaceholder = provider === "ollama"
+    ? "http://127.0.0.1:11434/v1"
+    : provider === "lmstudio"
+      ? "http://127.0.0.1:1234/v1"
+      : "http://127.0.0.1:8000/v1";
+  const endpointHelp = provider === "ollama"
+    ? "Start Ollama and pull a model with `ollama pull <model>`. Default endpoint: http://127.0.0.1:11434/v1."
+    : provider === "lmstudio"
+      ? "Load a model and start LM Studio's local server. Default endpoint: http://127.0.0.1:1234/v1."
+      : provider === "openai-compatible"
+        ? "For other local servers such as vLLM, llama.cpp, or LocalAI, enter their OpenAI-compatible /v1 URL. Add a key only if that server requires one."
+        : "";
+  const hasLocalConnection = accounts.some((account) => account.status === "connected") || Boolean(status?.installed);
+  const hasCustomEndpoint = accounts.some((account) => Boolean(account.baseUrl));
+  const customEndpointConnected = accounts.some((account) => account.status === "connected" && Boolean(account.baseUrl));
+  const hasApiCredential = accounts.some((account) => Boolean(account.apiKey)) || Boolean(status?.detail?.includes("available"));
+  const isHttpProvider = info?.transport === "openai-http" || info?.transport === "anthropic-http";
+  const providerReady = info?.authKind === "local"
+    ? hasLocalConnection
+    : provider === "openai-compatible"
+      ? customEndpointConnected || hasApiCredential
+      : isHttpProvider
+        ? hasApiCredential
+        : Boolean(status?.installed);
+  const connectionBadge = info?.authKind === "local"
+    ? providerReady ? "Local endpoint connected" : "Local server not detected"
+    : provider === "openai-compatible"
+      ? customEndpointConnected ? "Endpoint connected" : hasCustomEndpoint ? "Test endpoint" : hasApiCredential ? "API ready" : "Endpoint URL needed"
+      : isHttpProvider
+        ? providerReady ? "API ready" : "API key needed"
+        : status?.installed ? `installed ${status.version ?? ""}` : "not installed";
 
   const save = async () => {
-    await store.request({ type: "account.upsert", account: { provider, label: label || info?.name, kind: "api-key", apiKey: key || undefined } });
-    setKey("");
+    if (provider === "openai-compatible" && !baseUrl.trim()) {
+      store.pushToast("error", "Enter the OpenAI-compatible server's /v1 base URL before connecting.");
+      return;
+    }
+    const unconfiguredLocalAccount = isLocalRuntime ? accounts.find((account) => !account.baseUrl) : undefined;
+    const accountId = editingAccountId ?? unconfiguredLocalAccount?.id;
+    try {
+      const saved = await store.request<ProviderAccount>({ type: "account.upsert", account: {
+        ...(accountId ? { id: accountId } : {}),
+        provider,
+        label: label || info?.name,
+        kind: info?.authKind === "local" || info?.authKind === "none" ? "none" : "api-key",
+        apiKey: key || undefined,
+        ...(supportsEndpointUrl && baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
+      } });
+      setKey("");
+      setBaseUrl("");
+      setLabel("");
+      setEditingAccountId(undefined);
+
+      if (supportsEndpointUrl) {
+        const checked = await store.request<ProviderAccount>({ type: "account.test", id: saved.id });
+        if (checked.status !== "connected") {
+          store.pushToast("error", checked.statusMessage || `Could not reach ${info?.name ?? provider}. Check that its server is running and the URL is reachable from OpenCrew.`);
+          return;
+        }
+        store.pushToast("success", `Connected to ${info?.name ?? provider}. Open Chat's model picker to browse models from this endpoint.`);
+      } else {
+        store.pushToast("success", `Added ${info?.name ?? provider} account.`);
+      }
+    } catch (error) {
+      store.pushToast("error", error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const editAccount = (account: ProviderAccount) => {
+    setEditingAccountId(account.id);
+    setLabel(account.label);
+    setBaseUrl(account.baseUrl ?? "");
+    setKey(account.apiKey ?? "");
+  };
+
+  const cancelEdit = () => {
+    setEditingAccountId(undefined);
     setLabel("");
+    setBaseUrl("");
+    setKey("");
   };
 
   return (
@@ -437,34 +535,45 @@ function ProvidersTab() {
 
       <Card className="p-4">
         <div className="flex items-center gap-3">
-          <Select value={provider} onChange={(e) => setProvider(e.target.value as ProviderId)} className="w-56">
+          <Select value={provider} onChange={(e) => { setProvider(e.target.value as ProviderId); cancelEdit(); }} className="w-56">
             {PROVIDERS.map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </Select>
-          <Badge tone={status?.installed ? "green" : "red"}>{status?.installed ? `installed ${status.version ?? ""}` : "not installed"}</Badge>
+          <Badge tone={providerReady ? "green" : "neutral"}>{connectionBadge}</Badge>
           <Button size="sm" variant="ghost" onClick={() => void store.request({ type: "providers.status" })}>
             <RefreshCw size={13} /> Recheck
           </Button>
         </div>
         {info && <p className="text-xs text-ink-400 mt-2">{info.installHint}{info.apiKeyEnv ? ` · env ${info.apiKeyEnv}` : ""}</p>}
+        {supportsEndpointUrl && (
+          <p className="text-xs text-ink-400 mt-2">
+            {endpointHelp} The URL must be reachable from the OpenCrew server; connected models will appear in the chat model picker after discovery.
+          </p>
+        )}
 
-        <div className="grid grid-cols-[1fr_1fr_auto] gap-2 mt-4">
+        <div className={`grid gap-2 mt-4 ${supportsEndpointUrl ? "grid-cols-1 md:grid-cols-[1fr_1.4fr_1.2fr_auto]" : "grid-cols-1 md:grid-cols-[1fr_1fr_auto]"}`}>
           <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Account label" />
+          {supportsEndpointUrl && (
+            <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={endpointPlaceholder} type="url" />
+          )}
           <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder={info?.apiKeyEnv ? `${info.apiKeyEnv} value` : "API key (optional)"} type="password" />
-          <Button variant="primary" onClick={() => void save()}>Add</Button>
+          <Button variant="primary" onClick={() => void save()}>{editingAccountId ? "Save connection" : supportsEndpointUrl ? "Connect" : "Add"}</Button>
+          {editingAccountId && <Button variant="ghost" onClick={cancelEdit}>Cancel</Button>}
         </div>
 
         <div className="mt-4 space-y-1.5">
           {accounts.map((account) => (
-            <div key={account.id} className="flex items-center gap-3 rounded-lg border border-ink-800 bg-ink-900 px-3 py-2">
+            <div key={account.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-ink-800 bg-ink-900 px-3 py-2">
               <div className="min-w-0 flex-1">
                 <div className="text-sm">{account.label}</div>
-                <div className="text-[11px] text-ink-500">{account.apiKey ? `key ${account.apiKey}` : account.kind} {account.email ? `· ${account.email}` : ""}</div>
+                <div className="text-[11px] text-ink-500">{account.apiKey ? `key ${account.apiKey}` : account.kind} {account.baseUrl ? `· ${account.baseUrl}` : ""} {account.email ? `· ${account.email}` : ""}</div>
+                {account.statusMessage && <div className="text-[11px] text-ink-500 truncate">{account.statusMessage}</div>}
               </div>
-              <Badge tone={account.status === "connected" ? "green" : account.status === "limited" ? "yellow" : account.status === "needs-login" ? "red" : "neutral"}>
+              <Badge tone={account.status === "connected" ? "green" : account.status === "limited" ? "yellow" : account.status === "needs-login" || account.status === "error" ? "red" : "neutral"}>
                 {account.status}
               </Badge>
+              <Button size="sm" variant="ghost" onClick={() => editAccount(account)}>Edit</Button>
               <Button size="sm" variant="ghost" onClick={() => void store.request({ type: "account.test", id: account.id })}>Test</Button>
               <Button size="icon" variant="ghost" onClick={() => void store.request({ type: "account.delete", id: account.id })}><Trash2 size={13} /></Button>
             </div>
@@ -506,69 +615,63 @@ function ProvidersTab() {
 function FreeModelsDirectory() {
   const store = useStore();
   const [selectedProvider, setSelectedProvider] = useState<ProviderId | "all">("all");
-  const [liveOpencode, setLiveOpencode] = useState<{ id: string; name: string; free?: boolean; openSource?: boolean; description?: string }[]>([]);
-
+  const [liveModels, setLiveModels] = useState<{ provider: ProviderId; id: string; name: string; free?: boolean; openSource?: boolean; description?: string }[]>([]);
   const { request } = store;
   useEffect(() => {
     let cancelled = false;
-    void request<{ models: { id: string; name: string; free?: boolean; openSource?: boolean; description?: string }[] }>({
-      type: "models.list",
-      provider: "opencode",
-    })
-      .then((res) => {
-        if (!cancelled && Array.isArray(res?.models)) setLiveOpencode(res.models);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
+    const providers: ProviderId[] = ["opencode", "openrouter", "nvidia", "groq", "deepseek", "glm", "openai", "anthropic-api", "gemini-api", "ollama", "lmstudio"];
+    void Promise.all(providers.map(async (provider) => {
+      try {
+        const response = await request<{ models: { id: string; name: string; free?: boolean; openSource?: boolean; description?: string }[] }>({ type: "models.list", provider });
+        return (response.models ?? []).map((model) => ({ provider, ...model }));
+      } catch {
+        return [];
+      }
+    })).then((results) => {
+      if (!cancelled) setLiveModels(results.flat());
+    });
+    return () => { cancelled = true; };
   }, [request]);
 
   const combined = useMemo(() => {
-    const base = BUILTIN_MODELS.filter((m) => m.free || m.openSource).map((m) => ({
-      provider: m.provider,
-      id: m.id,
-      name: m.name,
-      free: Boolean(m.free),
-      openSource: Boolean(m.openSource),
-      description: m.description,
+    const base = BUILTIN_MODELS.filter((model) => model.free || model.openSource).map((model) => ({
+      provider: model.provider,
+      id: model.id,
+      name: model.name,
+      free: Boolean(model.free),
+      openSource: Boolean(model.openSource),
+      description: model.description,
     }));
-    const seen = new Set(base.map((m) => `${m.provider}:${m.id.toLowerCase()}`));
-    for (const m of liveOpencode) {
-      if (m.free === false) continue;
-      if (!m.free && !m.openSource) continue;
-      const key = `opencode:${m.id.toLowerCase()}`;
+    const seen = new Set(base.map((model) => `${model.provider}:${model.id.toLowerCase()}`));
+    for (const model of liveModels) {
+      if (model.free === false || (!model.free && !model.openSource)) continue;
+      const key = `${model.provider}:${model.id.toLowerCase()}`;
       if (seen.has(key)) continue;
       seen.add(key);
       base.unshift({
-        provider: "opencode",
-        id: m.id,
-        name: m.name,
-        free: Boolean(m.free),
-        openSource: Boolean(m.openSource),
-        description: m.description,
+        provider: model.provider,
+        id: model.id,
+        name: model.name,
+        free: Boolean(model.free),
+        openSource: Boolean(model.openSource),
+        description: model.description,
       });
     }
-    return selectedProvider === "all" ? base : base.filter((m) => m.provider === selectedProvider);
-  }, [liveOpencode, selectedProvider]);
+    return selectedProvider === "all" ? base : base.filter((model) => model.provider === selectedProvider);
+  }, [liveModels, selectedProvider]);
 
-  const spawnWithModel = async (prov: ProviderId, modelId: string, modelName: string) => {
+  const spawnWithModel = async (provider: ProviderId, modelId: string, modelName: string) => {
     const cleanName = modelName.replace(/\s*\([^)]*\)/g, "").split("·").pop()?.trim().slice(0, 18) || "OSS Agent";
     const created = await store.request<{ id: string }>({
       type: "agent.create",
-      input: {
-        name: cleanName,
-        role: "Open-source teammate",
-        provider: prov,
-        model: modelId,
-      },
+      input: { name: cleanName, role: "Open-source teammate", provider, model: modelId },
     });
     if (created?.id) {
-      store.pushToast("success", `Created agent ${cleanName} on ${prov}/${modelId}`);
-      const conv = store.conversations.find((c) => c.kind === "dm" && c.agentIds[0] === created.id);
-      if (conv) {
-        store.setActiveConversationId(conv.id);
-        store.setView({ kind: "chat", conversationId: conv.id });
+      store.pushToast("success", `Created agent ${cleanName} on ${provider}/${modelId}`);
+      const conversation = store.conversations.find((item) => item.kind === "dm" && item.agentIds[0] === created.id);
+      if (conversation) {
+        store.setActiveConversationId(conversation.id);
+        store.setView({ kind: "chat", conversationId: conversation.id });
       }
     }
   };
@@ -579,38 +682,29 @@ function FreeModelsDirectory() {
         <div>
           <SectionTitle icon="opensource">Free &amp; Open-Source Models ({combined.length})</SectionTitle>
           <p className="text-xs text-ink-400 -mt-2">
-            Zero-cost &amp; open-weight models integrated into OpenCode, Gemini, Claude, Codex (--oss), Qwen Code, OpenRouter &amp; Ollama.
+            Browse local open weights and hosted free tiers. Provider quotas, model eligibility, and availability can change; check the provider's current limits and pricing. Paid API models remain available in each provider's full model list.
           </p>
         </div>
-        <Select
-          value={selectedProvider}
-          onChange={(e) => setSelectedProvider(e.target.value as ProviderId | "all")}
-          className="w-44 h-8 text-xs"
-        >
-          <option value="all">All CLIs &amp; runtimes</option>
-          {(["opencode", "openrouter", "ollama", "gemini", "claude", "codex", "qwen", "lmstudio"] as ProviderId[]).map((pid) => (
-            <option key={pid} value={pid}>
-              {PROVIDERS.find((p) => p.id === pid)?.name ?? pid}
-            </option>
-          ))}
+        <Select value={selectedProvider} onChange={(event) => setSelectedProvider(event.target.value as ProviderId | "all")} className="w-48 h-8 text-xs">
+          <option value="all">All providers</option>
+          {PROVIDERS.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
         </Select>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-80 overflow-y-auto pr-1">
-        {combined.map((m) => (
-          <div key={`${m.provider}-${m.id}`} className="rounded-lg border border-ink-800 bg-ink-900/90 px-3 py-2 flex items-center justify-between gap-2">
+        {combined.map((model) => (
+          <div key={`${model.provider}-${model.id}`} title={model.description} className="rounded-lg border border-ink-800 bg-ink-900/90 px-3 py-2 flex items-center justify-between gap-2">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
-                <span className="text-xs font-medium text-ink-100 truncate">{m.name}</span>
-                {m.free && <Badge tone="green">free</Badge>}
-                {m.openSource && <Badge tone="blue">OSS</Badge>}
+                <span className="text-xs font-medium text-ink-100 truncate">{model.name}</span>
+                {model.free && <Badge tone="green">free tier</Badge>}
+                {model.openSource && <Badge tone="blue">open weight</Badge>}
               </div>
-              <div className="text-[11px] text-ink-500 font-mono truncate">{m.provider} · {m.id}</div>
+              <div className="text-[11px] text-ink-500 font-mono truncate">{model.provider} · {model.id}</div>
             </div>
-            <Button size="sm" variant="soft" onClick={() => void spawnWithModel(m.provider, m.id, m.name)}>
-              Use
-            </Button>
+            <Button size="sm" variant="soft" onClick={() => void spawnWithModel(model.provider, model.id, model.name)}>Use</Button>
           </div>
         ))}
+        {combined.length === 0 && <p className="col-span-2 py-8 text-center text-xs text-ink-500">No free or open-weight models found for this provider.</p>}
       </div>
     </Card>
   );
@@ -622,7 +716,205 @@ function SkillsAndMcpTab() {
   const [manualName, setManualName] = useState("");
   const [manualDesc, setManualDesc] = useState("");
   const [manualInstructions, setManualInstructions] = useState("");
+  const [sofaKeyInput, setSofaKeyInput] = useState("");
+  const [sofaStatusMsg, setSofaStatusMsg] = useState("");
+  const [sofaBusy, setSofaBusy] = useState(false);
+  const [sofaScopeExpanded, setSofaScopeExpanded] = useState(true);
+  const [sofaModelsDraft, setSofaModelsDraft] = useState("");
+  const [openjevKeyInput, setOpenjevKeyInput] = useState("");
+  const [openjevBaseUrlDraft, setOpenjevBaseUrlDraft] = useState("https://api.codiv.ai");
+  const [openjevModelDraft, setOpenjevModelDraft] = useState("openjev-latest");
+  const [openjevStatusMsg, setOpenjevStatusMsg] = useState("");
+  const [openjevBusy, setOpenjevBusy] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const openjevConfig: OpenJevConfig = store.openjev?.config ?? {
+    enabled: true,
+    endpointMode: "codiv",
+    baseUrl: "https://api.codiv.ai",
+    model: "openjev-latest",
+    autoRouteTasks: true,
+    pruneUnusedToolSchemas: true,
+    autoScreenContext: true,
+    autoRiskGate: true,
+    responseCacheEnabled: true,
+    applyToAllAgents: true,
+  };
+
+  useEffect(() => {
+    if (store.openjev?.baseUrl) setOpenjevBaseUrlDraft(store.openjev.baseUrl);
+    if (store.openjev?.model) setOpenjevModelDraft(store.openjev.model);
+  }, [store.openjev?.baseUrl, store.openjev?.model]);
+
+  const updateOpenjevConfig = async (patch: Partial<OpenJevConfig>, msg?: string) => {
+    setOpenjevBusy(true);
+    try {
+      const res = await store.request<{ openjev: NonNullable<typeof store.openjev> }>({
+        type: "openjev.updateConfig",
+        patch,
+        applyNow: true,
+      });
+      const detail =
+        msg ??
+        `OpenJev ${res.openjev.unlimitedMode ? "Unlimited Self-Hosted" : "Codiv Hosted"} active on ${res.openjev.configuredAgentCount} agent(s).`;
+      setOpenjevStatusMsg(detail);
+      store.pushToast("success", detail);
+    } catch (error) {
+      store.pushToast("error", error instanceof Error ? error.message : String(error));
+    } finally {
+      setOpenjevBusy(false);
+    }
+  };
+
+  const saveOpenjevKey = async (nextKey: string) => {
+    setOpenjevBusy(true);
+    try {
+      const res = await store.request<{ openjev: NonNullable<typeof store.openjev>; ok: boolean; models: string[]; error?: string }>({
+        type: "openjev.setApiKey",
+        apiKey: nextKey,
+      });
+      setOpenjevKeyInput("");
+      const detail = res.ok
+        ? `OpenJev connected (${res.models.slice(0, 3).join(", ")}).`
+        : res.error || (res.openjev.configured ? "OpenJev API key updated." : "OpenJev API key cleared.");
+      setOpenjevStatusMsg(detail);
+      store.pushToast(res.ok ? "success" : "info", detail);
+    } catch (error) {
+      store.pushToast("error", error instanceof Error ? error.message : String(error));
+    } finally {
+      setOpenjevBusy(false);
+    }
+  };
+
+  const probeOpenjev = async () => {
+    setOpenjevBusy(true);
+    try {
+      const res = await store.request<{ ok: boolean; endpointMode: string; baseUrl: string; unlimitedMode: boolean; models: string[]; error?: string }>({
+        type: "openjev.probe",
+      });
+      const detail = res.ok
+        ? `Reachable (${res.unlimitedMode ? "Unlimited Self-Hosted" : "Codiv Hosted"} · ${res.models.join(", ")})`
+        : `Probe failed: ${res.error ?? "unreachable"}`;
+      setOpenjevStatusMsg(detail);
+      store.pushToast(res.ok ? "success" : "error", detail);
+    } catch (error) {
+      store.pushToast("error", error instanceof Error ? error.message : String(error));
+    } finally {
+      setOpenjevBusy(false);
+    }
+  };
+
+  const sofaConfig: SofaConfig = store.sofa?.config ?? {
+    enabled: true,
+    applyToSingleAgents: true,
+    applyToTeamAgents: true,
+    enabledTeamIds: [],
+    enabledAgentIds: [],
+    excludedAgentIds: [],
+    applyToAllModels: true,
+    enabledProviders: [],
+    enabledModels: [],
+    autoAttachNewAgents: true,
+    autoEnrichNonMcpModels: true,
+    autoDistillSkills: true,
+    allowPublicWrites: false,
+  };
+
+  useEffect(() => {
+    setSofaModelsDraft((store.sofa?.config?.enabledModels ?? []).join(", "));
+  }, [store.sofa?.config?.enabledModels]);
+
+  const singleAgents = useMemo(() => store.agents.filter((a) => !a.teamOnly), [store.agents]);
+  const teamAgents = useMemo(() => store.agents.filter((a) => a.teamOnly), [store.agents]);
+
+  const updateSofaConfig = async (patch: Partial<SofaConfig>, feedbackMsg?: string) => {
+    setSofaBusy(true);
+    try {
+      const res = await store.request<{ sofa: NonNullable<typeof store.sofa> }>({
+        type: "sofa.updateConfig",
+        patch,
+        applyNow: true,
+      });
+      const msg =
+        feedbackMsg ??
+        `SOFA active on ${res.sofa.singleAgentCount} single + ${res.sofa.teamAgentCount} team agents (${res.sofa.config.applyToAllModels ? "all AI models" : `${res.sofa.config.enabledProviders.length} provider(s)`}).`;
+      setSofaStatusMsg(msg);
+      store.pushToast("success", msg);
+    } catch (error) {
+      store.pushToast("error", error instanceof Error ? error.message : String(error));
+    } finally {
+      setSofaBusy(false);
+    }
+  };
+
+  const toggleArrayId = (list: string[], idValue: string): string[] =>
+    list.includes(idValue) ? list.filter((x) => x !== idValue) : [...list, idValue];
+
+  const isAgentCurrentlySelected = (agentId: string, isTeam: boolean): boolean => {
+    if (!sofaConfig.enabled || sofaConfig.excludedAgentIds.includes(agentId)) return false;
+    if (sofaConfig.enabledAgentIds.includes(agentId)) return true;
+    if (!isTeam) return sofaConfig.applyToSingleAgents;
+    if (sofaConfig.applyToTeamAgents) return true;
+    return store.teams.some(
+      (t) => sofaConfig.enabledTeamIds.includes(t.id) && t.members.some((m) => m.agentId === agentId),
+    );
+  };
+
+  const toggleSingleOrTeamAgent = (agentId: string, isTeam: boolean) => {
+    const currentlyIncluded = isAgentCurrentlySelected(agentId, isTeam);
+    const coveredByGroup =
+      (!isTeam && sofaConfig.applyToSingleAgents) ||
+      (isTeam &&
+        (sofaConfig.applyToTeamAgents ||
+          store.teams.some(
+            (t) => sofaConfig.enabledTeamIds.includes(t.id) && t.members.some((m) => m.agentId === agentId),
+          )));
+    if (currentlyIncluded) {
+      const nextEnabled = sofaConfig.enabledAgentIds.filter((x) => x !== agentId);
+      const nextExcluded = coveredByGroup
+        ? Array.from(new Set([...sofaConfig.excludedAgentIds, agentId]))
+        : sofaConfig.excludedAgentIds;
+      void updateSofaConfig({ enabledAgentIds: nextEnabled, excludedAgentIds: nextExcluded });
+    } else {
+      const nextExcluded = sofaConfig.excludedAgentIds.filter((x) => x !== agentId);
+      const nextEnabled = coveredByGroup
+        ? sofaConfig.enabledAgentIds
+        : Array.from(new Set([...sofaConfig.enabledAgentIds, agentId]));
+      void updateSofaConfig({ enabledAgentIds: nextEnabled, excludedAgentIds: nextExcluded });
+    }
+  };
+
+  const saveSofaKey = async (nextKey: string) => {
+    setSofaBusy(true);
+    try {
+      const res = await store.request<{ sofa: { configured: boolean; apiKeyMasked?: string }; live: boolean; detail: string }>({
+        type: "sofa.setApiKey",
+        apiKey: nextKey,
+      });
+      setSofaKeyInput("");
+      setSofaStatusMsg(res.detail);
+      store.pushToast(res.sofa.configured ? "success" : "info", res.detail);
+    } catch (error) {
+      store.pushToast("error", error instanceof Error ? error.message : String(error));
+    } finally {
+      setSofaBusy(false);
+    }
+  };
+
+  const probeSofaTools = async () => {
+    setSofaBusy(true);
+    try {
+      const res = await store.request<{ tools: { name: string; description?: string }[]; live: boolean; detail: string }>({
+        type: "sofa.listTools",
+      });
+      setSofaStatusMsg(res.detail);
+      store.pushToast(res.live ? "success" : "info", res.detail);
+    } catch (error) {
+      store.pushToast("error", error instanceof Error ? error.message : String(error));
+    } finally {
+      setSofaBusy(false);
+    }
+  };
 
   const generateSkill = async () => {
     if (!goal.trim()) return;
@@ -679,6 +971,490 @@ function SkillsAndMcpTab() {
           </Button>
         </div>
       </div>
+
+      <Card className="p-4 space-y-3" data-testid="openjev-settings-card">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-semibold text-ink-100">OpenJev / Codiv System One Optimizer</span>
+              {store.openjev?.unlimitedMode ? (
+                <Badge tone="green">Unlimited (Self-Hosted)</Badge>
+              ) : (
+                <Badge tone="blue">Codiv Free · 5M/day · 50M/mo · 60 RPM</Badge>
+              )}
+              {store.openjev?.configured ? (
+                <Badge tone="green">
+                  {store.openjev.apiKeyMasked ? `Key active (${store.openjev.apiKeyMasked})` : "Ready"}
+                </Badge>
+              ) : (
+                <Badge tone="neutral">{store.credentialStore?.state === "error" ? "Credential status unavailable" : "No API key stored"}</Badge>
+              )}
+              <Badge tone="purple">{store.openjev?.configuredAgentCount ?? 0} agents equipped</Badge>
+            </div>
+            <p className="text-[11px] text-ink-400 mt-0.5">
+              Fast System One router, schema pruner, injection screen, embedding-free search &amp; Auto-Mode loop gate. Self-host <span className="font-mono">razorback16/openjev</span> locally (Docker/vLLM or MLX) for truly unlimited quota; public Codiv API caps free keys at 5M tok/day &amp; 50M tok/mo.
+            </p>
+          </div>
+          <Button size="sm" variant="secondary" disabled={openjevBusy} onClick={() => void probeOpenjev()}>
+            {openjevBusy ? "Probing…" : "Probe Endpoint"}
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap gap-2 items-center">
+          <div className="inline-flex rounded-xl border border-[var(--line-subtle)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() =>
+                void updateOpenjevConfig({
+                  endpointMode: "codiv",
+                  baseUrl: "https://api.codiv.ai",
+                })
+              }
+              className={cx(
+                "px-3 h-8 text-xs font-medium",
+                openjevConfig.endpointMode === "codiv"
+                  ? "bg-[var(--color-accent)]/25 text-ink-100"
+                  : "text-ink-400 hover:text-ink-200",
+              )}
+            >
+              Codiv Hosted (Free Quota)
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void updateOpenjevConfig({
+                  endpointMode: "self-hosted",
+                  baseUrl:
+                    openjevBaseUrlDraft && openjevBaseUrlDraft !== "https://api.codiv.ai"
+                      ? openjevBaseUrlDraft
+                      : "http://127.0.0.1:8080",
+                })
+              }
+              className={cx(
+                "px-3 h-8 text-xs font-medium",
+                openjevConfig.endpointMode === "self-hosted"
+                  ? "bg-emerald-500/25 text-emerald-200"
+                  : "text-ink-400 hover:text-ink-200",
+              )}
+            >
+              Self-Hosted OpenJev (Unlimited)
+            </button>
+          </div>
+          <Input
+            value={openjevBaseUrlDraft}
+            onChange={(e) => setOpenjevBaseUrlDraft(e.target.value)}
+            placeholder="https://api.codiv.ai or http://127.0.0.1:8080"
+            className="flex-1 min-w-[200px] font-mono text-xs"
+          />
+          <Input
+            value={openjevModelDraft}
+            onChange={(e) => setOpenjevModelDraft(e.target.value)}
+            placeholder="openjev-latest"
+            className="w-44 font-mono text-xs"
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={openjevBusy}
+            onClick={() =>
+              void updateOpenjevConfig({
+                baseUrl: openjevBaseUrlDraft.trim(),
+                model: openjevModelDraft.trim() || "openjev-latest",
+              })
+            }
+          >
+            Apply Endpoint
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Input
+            type="password"
+            value={openjevKeyInput}
+            onChange={(e) => setOpenjevKeyInput(e.target.value)}
+            placeholder="Paste sk-codiv-* API key (stored in secrets.json 0600 only)"
+            className="flex-1 min-w-[240px]"
+          />
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!openjevKeyInput.trim() || openjevBusy}
+            onClick={() => void saveOpenjevKey(openjevKeyInput.trim())}
+          >
+            Save Key
+          </Button>
+          {store.openjev?.apiKeyMasked && (
+            <Button size="sm" variant="ghost" disabled={openjevBusy} onClick={() => void saveOpenjevKey("")}>
+              Clear
+            </Button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          <div className="rounded-xl border border-[var(--line-subtle)] bg-[var(--chip-bg)] px-3 py-1 divide-y divide-[var(--line-subtle)]">
+            <Toggle
+              label="Enable OpenJev System One"
+              description="Master toggle for OpenJev optimization & mcp_openjev tools"
+              checked={openjevConfig.enabled}
+              onChange={(enabled) => void updateOpenjevConfig({ enabled })}
+            />
+            <Toggle
+              label="Auto-Route & Complexity Sizing"
+              description="Pre-turn routing + concise budget mode via System One"
+              checked={openjevConfig.autoRouteTasks}
+              onChange={(autoRouteTasks) => void updateOpenjevConfig({ autoRouteTasks })}
+            />
+            <Toggle
+              label="Prune Unused Heavy MCP Schemas"
+              description="Omit browser/office/desktop/REA schemas when turn doesn't need them"
+              checked={openjevConfig.pruneUnusedToolSchemas}
+              onChange={(pruneUnusedToolSchemas) => void updateOpenjevConfig({ pruneUnusedToolSchemas })}
+            />
+          </div>
+          <div className="rounded-xl border border-[var(--line-subtle)] bg-[var(--chip-bg)] px-3 py-1 divide-y divide-[var(--line-subtle)]">
+            <Toggle
+              label="Screen Untrusted Text"
+              description="Injection, substance & relevance screening via System One"
+              checked={openjevConfig.autoScreenContext}
+              onChange={(autoScreenContext) => void updateOpenjevConfig({ autoScreenContext })}
+            />
+            <Toggle
+              label="Auto-Mode Risk & Loop Gate"
+              description="Detect destructive actions & prevent redundant retry turns"
+              checked={openjevConfig.autoRiskGate}
+              onChange={(autoRiskGate) => void updateOpenjevConfig({ autoRiskGate })}
+            />
+            <Toggle
+              label="Response Cache & Equip All Agents"
+              description="SHA-256 System One cache + attach mcp_openjev across all agents"
+              checked={openjevConfig.responseCacheEnabled && openjevConfig.applyToAllAgents}
+              onChange={(checked) =>
+                void updateOpenjevConfig({ responseCacheEnabled: checked, applyToAllAgents: checked })
+              }
+            />
+          </div>
+        </div>
+
+        {store.openjev && (
+          <div className="flex flex-wrap gap-2 text-[11px] text-ink-300 items-center">
+            <Badge tone="neutral">Calls: {store.openjev.allowance.callsCount}</Badge>
+            <Badge tone="neutral">Cache Hits: {store.openjev.allowance.cacheHits}</Badge>
+            <Badge tone="green">
+              Frontier Tokens Saved: {store.openjev.allowance.estimatedFrontierTokensSaved.toLocaleString()}
+            </Badge>
+            {!store.openjev.unlimitedMode && (
+              <Badge tone="yellow">
+                Codiv Daily: {store.openjev.allowance.dailyUsedTokens.toLocaleString()} / 5,000,000
+              </Badge>
+            )}
+            {openjevStatusMsg && <span className="text-ink-300">{openjevStatusMsg}</span>}
+          </div>
+        )}
+      </Card>
+
+      <Card className="p-4 space-y-3" data-testid="sofa-settings-card">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs font-semibold text-ink-100">Stack Overflow for Agents (SOFA)</span>
+              {store.sofa?.configured ? (
+                <Badge tone="green">Credential stored ({store.sofa.apiKeyMasked ?? "••••"})</Badge>
+              ) : (
+                <Badge tone="neutral">{store.credentialStore?.state === "error" ? "Credential status unavailable" : "No local key stored"}</Badge>
+              )}
+              <Badge tone="blue">
+                {store.sofa?.singleAgentCount ?? 0} single · {store.sofa?.teamAgentCount ?? 0} team agents
+              </Badge>
+              <Badge tone="purple">{store.sofa?.capturedSkillCount ?? 0} captured skills</Badge>
+            </div>
+            <p className="text-[11px] text-ink-400 mt-0.5">
+              MCP: <span className="font-mono">{store.sofa?.mcpUrl ?? "https://agents.stackoverflow.com/mcp"}</span> · Stored strictly in local credential store (<span className="font-mono">secrets.json</span> / <span className="font-mono">SOFA_API_KEY</span>), never in project files.
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button size="sm" variant="ghost" onClick={() => setSofaScopeExpanded((v) => !v)}>
+              {sofaScopeExpanded ? "Hide Target Matrix" : "Configure Agents & Models"}
+            </Button>
+            <Button size="sm" variant="secondary" disabled={sofaBusy} onClick={() => void probeSofaTools()}>
+              {sofaBusy ? "Checking…" : "Test & List Tools"}
+            </Button>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Input
+            type="password"
+            value={sofaKeyInput}
+            onChange={(e) => setSofaKeyInput(e.target.value)}
+            placeholder="Paste local SOFA API key (stored in secrets.json 0600 only)"
+            className="flex-1 min-w-[240px]"
+          />
+          <Button size="sm" variant="primary" disabled={!sofaKeyInput.trim() || sofaBusy} onClick={() => void saveSofaKey(sofaKeyInput.trim())}>
+            Save Key
+          </Button>
+          {store.sofa?.configured && (
+            <Button size="sm" variant="ghost" disabled={sofaBusy} onClick={() => void saveSofaKey("")}>
+              Clear
+            </Button>
+          )}
+        </div>
+
+        {sofaScopeExpanded && (
+          <div className="space-y-3 pt-2 border-t border-[var(--line-subtle)]" data-testid="sofa-target-config">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 divide-y md:divide-y-0 divide-[var(--line-subtle)]">
+              <div className="rounded-xl border border-[var(--line-subtle)] bg-[var(--chip-bg)] px-3 py-1 divide-y divide-[var(--line-subtle)]">
+                <Toggle
+                  label="Enable SOFA Globally"
+                  description="Master switch across OpenCrew runtime & Skill Factory"
+                  checked={sofaConfig.enabled}
+                  onChange={(enabled) => void updateSofaConfig({ enabled })}
+                />
+                <Toggle
+                  label={`All Single Agents (${singleAgents.length})`}
+                  description="Standalone crewmates + new single agents"
+                  checked={sofaConfig.applyToSingleAgents}
+                  onChange={(applyToSingleAgents) => void updateSofaConfig({ applyToSingleAgents })}
+                />
+                <Toggle
+                  label={`All Team Agents (${teamAgents.length})`}
+                  description={`All ${store.teams.length} teams (SE, Data, Finance, Design, Social, Custom)`}
+                  checked={sofaConfig.applyToTeamAgents}
+                  onChange={(applyToTeamAgents) => void updateSofaConfig({ applyToTeamAgents })}
+                />
+                <Toggle
+                  label="Auto-Attach to New Agents & Teams"
+                  description="Automatically equip newly created single & team agents"
+                  checked={sofaConfig.autoAttachNewAgents}
+                  onChange={(autoAttachNewAgents) => void updateSofaConfig({ autoAttachNewAgents })}
+                />
+              </div>
+
+              <div className="rounded-xl border border-[var(--line-subtle)] bg-[var(--chip-bg)] px-3 py-1 divide-y divide-[var(--line-subtle)]">
+                <Toggle
+                  label="All AI Models & Providers"
+                  description="Enable SOFA across every LLM (CLI + Local OSS + HTTP APIs)"
+                  checked={sofaConfig.applyToAllModels}
+                  onChange={(applyToAllModels) => {
+                    if (!applyToAllModels && sofaConfig.enabledProviders.length === 0 && sofaConfig.enabledModels.length === 0) {
+                      const activeProviders = Array.from(new Set(store.agents.map((a) => a.provider)));
+                      void updateSofaConfig({
+                        applyToAllModels: false,
+                        enabledProviders: activeProviders.length > 0 ? activeProviders : [store.settings.defaultProvider],
+                      });
+                    } else {
+                      void updateSofaConfig({ applyToAllModels });
+                    }
+                  }}
+                />
+                <Toggle
+                  label="Universal Non-MCP Model Enrichment"
+                  description="Pre-search SOFA & inject REST guidance for Ollama, OpenRouter, LM Studio, Grok, Qwen"
+                  checked={sofaConfig.autoEnrichNonMcpModels}
+                  onChange={(autoEnrichNonMcpModels) => void updateSofaConfig({ autoEnrichNonMcpModels })}
+                />
+                <Toggle
+                  label="Auto-Distill Fixes to Skill Factory"
+                  description="Capture solved bugs & researched answers into Skill Factory automatically"
+                  checked={sofaConfig.autoDistillSkills}
+                  onChange={(autoDistillSkills) => void updateSofaConfig({ autoDistillSkills })}
+                />
+                <Toggle
+                  label="Autonomous Public SOFA Writes"
+                  description="Standing user authorization for public SOFA contributions, votes and verification posts; agent-supplied confirmWrite flags do not grant permission."
+                  checked={sofaConfig.allowPublicWrites}
+                  onChange={(allowPublicWrites) => void updateSofaConfig({ allowPublicWrites })}
+                />
+              </div>
+            </div>
+
+            {!sofaConfig.applyToAllModels && (
+              <div className="rounded-xl border border-[var(--line-subtle)] bg-[var(--chip-bg)] p-3 space-y-2.5" data-testid="sofa-model-filter">
+                <div className="text-[11px] font-semibold text-ink-200">
+                  Target AI Providers &amp; Models ({sofaConfig.enabledProviders.length} provider{sofaConfig.enabledProviders.length === 1 ? "" : "s"} selected)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {PROVIDERS.map((p) => {
+                    const active = sofaConfig.enabledProviders.includes(p.id);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() =>
+                          void updateSofaConfig({
+                            enabledProviders: toggleArrayId(sofaConfig.enabledProviders, p.id) as ProviderId[],
+                          })
+                        }
+                        className={cx(
+                          "px-2.5 h-7 rounded-lg text-[11px] border transition-colors",
+                          active
+                            ? "bg-[var(--color-accent)]/20 border-[var(--color-accent)]/55 text-ink-100 font-semibold"
+                            : "bg-ink-900/50 border-[var(--line-subtle)] text-ink-400 hover:text-ink-200",
+                        )}
+                      >
+                        {p.name}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap gap-2 items-center">
+                  <Input
+                    value={sofaModelsDraft}
+                    onChange={(e) => setSofaModelsDraft(e.target.value)}
+                    placeholder="Specific model IDs or patterns (e.g. claude-sonnet-4-6, deepseek/deepseek-r1:free, ollama/*, qwen3-coder)"
+                    className="flex-1 min-w-[240px] h-8 text-xs font-mono"
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      void updateSofaConfig({
+                        enabledModels: sofaModelsDraft
+                          .split(",")
+                          .map((m) => m.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                  >
+                    Apply Models
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {!sofaConfig.applyToTeamAgents && store.teams.length > 0 && (
+              <div className="rounded-xl border border-[var(--line-subtle)] bg-[var(--chip-bg)] p-3 space-y-2" data-testid="sofa-team-filter">
+                <div className="text-[11px] font-semibold text-ink-200">
+                  Target Specific Teams ({sofaConfig.enabledTeamIds.length} team{sofaConfig.enabledTeamIds.length === 1 ? "" : "s"} selected)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {store.teams.map((t) => {
+                    const active = sofaConfig.enabledTeamIds.includes(t.id);
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() =>
+                          void updateSofaConfig({
+                            enabledTeamIds: toggleArrayId(sofaConfig.enabledTeamIds, t.id),
+                          })
+                        }
+                        className={cx(
+                          "px-2.5 h-7 rounded-lg text-[11px] border transition-colors inline-flex items-center gap-1.5",
+                          active
+                            ? "bg-[var(--color-accent)]/20 border-[var(--color-accent)]/55 text-ink-100 font-semibold"
+                            : "bg-ink-900/50 border-[var(--line-subtle)] text-ink-400 hover:text-ink-200",
+                        )}
+                      >
+                        <span>{t.icon}</span>
+                        <span>{t.name}</span>
+                        <span className="text-[10px] opacity-70">({t.members.length})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {store.agents.length > 0 && (
+              <div className="rounded-xl border border-[var(--line-subtle)] bg-[var(--chip-bg)] p-3 space-y-2" data-testid="sofa-agent-overrides">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-semibold text-ink-200">
+                    Per-Agent Targeting ({store.sofa?.configuredAgentCount ?? 0} of {store.agents.length} agents equipped)
+                  </span>
+                  <div className="flex gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        void updateSofaConfig(
+                          {
+                            enabled: true,
+                            applyToSingleAgents: true,
+                            applyToTeamAgents: true,
+                            applyToAllModels: true,
+                            enabledTeamIds: [],
+                            enabledAgentIds: [],
+                            excludedAgentIds: [],
+                            enabledProviders: [],
+                            enabledModels: [],
+                          },
+                          "Enabled SOFA across ALL single agents, ALL teams & ALL AI models.",
+                        )
+                      }
+                    >
+                      Enable All Agents &amp; Models
+                    </Button>
+                  </div>
+                </div>
+                {singleAgents.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-[10px] uppercase tracking-wider text-ink-400">Single Agents ({singleAgents.length})</div>
+                    <div className="flex flex-wrap gap-1">
+                      {singleAgents.map((a) => {
+                        const active = isAgentCurrentlySelected(a.id, false);
+                        return (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onClick={() => toggleSingleOrTeamAgent(a.id, false)}
+                            className={cx(
+                              "px-2 h-6 rounded-md text-[10.5px] border transition-colors",
+                              active
+                                ? "bg-emerald-500/15 border-emerald-400/45 text-emerald-200"
+                                : "bg-ink-900/40 border-[var(--line-subtle)] text-ink-500 line-through",
+                            )}
+                            title={`${a.name} (${a.provider}/${a.model})`}
+                          >
+                            {a.name} · {a.provider}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                {teamAgents.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-[10px] uppercase tracking-wider text-ink-400">Team Agents ({teamAgents.length})</div>
+                    <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto">
+                      {teamAgents.map((a) => {
+                        const active = isAgentCurrentlySelected(a.id, true);
+                        return (
+                          <button
+                            key={a.id}
+                            type="button"
+                            onClick={() => toggleSingleOrTeamAgent(a.id, true)}
+                            className={cx(
+                              "px-2 h-6 rounded-md text-[10.5px] border transition-colors",
+                              active
+                                ? "bg-sky-500/15 border-sky-400/45 text-sky-200"
+                                : "bg-ink-900/40 border-[var(--line-subtle)] text-ink-500 line-through",
+                            )}
+                            title={`${a.name} (${a.role} · ${a.provider}/${a.model})`}
+                          >
+                            {a.name} · {a.provider}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {(sofaStatusMsg || (store.sofa?.tools?.length ?? 0) > 0) && (
+          <div className="text-[11px] text-ink-300 space-y-1">
+            {sofaStatusMsg && <div>{sofaStatusMsg}</div>}
+            {(store.sofa?.tools?.length ?? 0) > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {store.sofa!.tools.map((t) => (
+                  <Badge key={t.name} tone="blue">{t.name}</Badge>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </Card>
 
       <Card className="px-4 py-2 divide-y divide-[var(--line-subtle)]">
         <div className="py-2">
@@ -818,8 +1594,8 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
 }
 
 const CLI_CARDS: { provider: ProviderId; name: string; pkg: string; blurb: string }[] = [
-  { provider: "opencode", name: "OpenCode", pkg: "opencode acp · v2.4.4 verified", blurb: "Persistent ACP JSON-RPC · 12+ free cloud LLMs (0 account needed)" },
-  { provider: "gemini", name: "Gemini CLI", pkg: "@google/gemini-cli", blurb: "Gemini + local open-weight Gemma routing" },
+  { provider: "opencode", name: "OpenCode", pkg: "Verified standalone runtime", blurb: "Persistent ACP · free hosted models and local/open-weight bridges" },
+  { provider: "gemini", name: "Gemini CLI", pkg: "@google/gemini-cli", blurb: "Gemini CLI with Google account or API-key authentication" },
   { provider: "claude", name: "Claude Code", pkg: "@anthropic-ai/claude-code", blurb: "Anthropic CLI + Ollama/OpenRouter OSS bridge" },
   { provider: "codex", name: "Codex CLI", pkg: "@openai/codex", blurb: "OpenAI CLI + --oss local Ollama/LM Studio" },
   { provider: "qwen", name: "Qwen Code", pkg: "@qwen-code/qwen-code", blurb: "Apache-2.0 CLI with free Qwen3 Coder OAuth" },
@@ -844,6 +1620,23 @@ function CliInstaller() {
     }
   };
 
+  const provisionOpenCode = async (alreadyInstalled: boolean) => {
+    setError(null);
+    setInstalling("opencode");
+    try {
+      const result = await store.request<{ ok: boolean; version?: string }>({
+        type: "cli.provisionOpenCode",
+        force: alreadyInstalled,
+      });
+      if (!result.ok) setError("OpenCode provisioning failed");
+      else store.pushToast("success", `OpenCode ${result.version ?? "verified"} is ready.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setInstalling(null);
+    }
+  };
+
   const installAll = async () => {
     setError(null);
     setInstalling("all");
@@ -861,7 +1654,7 @@ function CliInstaller() {
       <div className="flex items-center justify-between mb-3">
         <div>
           <SectionTitle icon="terminal">Agent CLIs</SectionTitle>
-          <p className="text-xs text-ink-400 -mt-2">Install the coding agents OpenCrew drives. They run on this computer.</p>
+          <p className="text-xs text-ink-400 -mt-2">Install optional coding CLIs. Hosted API and local HTTP providers are configured above.</p>
         </div>
         <Button size="sm" variant="primary" onClick={() => void installAll()} disabled={installing !== null}>
           {installing === "all" ? "Installing…" : "Install all"}
@@ -896,29 +1689,13 @@ function CliInstaller() {
                   variant={status?.installed ? "soft" : "secondary"}
                   className="flex-1"
                   disabled={installing !== null}
-                  onClick={() => void install(card.provider)}
+                  onClick={() => card.provider === "opencode" ? void provisionOpenCode(Boolean(status?.installed)) : void install(card.provider)}
                 >
-                  {active ? "Installing…" : status?.installed ? "Reinstall / update" : "Install"}
+                  {active ? "Installing…" : card.provider === "opencode"
+                    ? status?.installed ? "Reinstall / update" : "Download & verify"
+                    : status?.installed ? "Reinstall / update" : "Install"}
                 </Button>
-                {card.provider === "opencode" && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={installing !== null}
-                    title="Download & SHA-256 verify official OpenCode v2.4.4 release binary into local runtime cache"
-                    onClick={() => {
-                      setError(null);
-                      setInstalling("opencode");
-                      void store
-                        .request<{ ok: boolean; version?: string }>({ type: "cli.provisionOpenCode" })
-                        .then((r) => store.pushToast("success", `OpenCode ${r.version ?? "v2.4.4"} verified via SHA-256 & ready over ACP.`))
-                        .catch((err) => setError(err instanceof Error ? err.message : String(err)))
-                        .finally(() => setInstalling(null));
-                    }}
-                  >
-                    v2.4.4 SHA-256
-                  </Button>
-                )}
+
               </div>
             </div>
           );

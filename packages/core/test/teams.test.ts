@@ -185,6 +185,7 @@ test("TeamOrchestrator provisions 5 prebuilt domain teams, all specialized role 
       "huggingface.co",
       "www.atlassian.com",
       "www.pmi.org",
+      "docs.nvidia.com",
       "github.com",
     ]) {
       assert.ok(ALL_APPROVED_KNOWLEDGE_HOSTS.has(host), `Host ${host} in ALL_APPROVED_KNOWLEDGE_HOSTS`);
@@ -312,6 +313,9 @@ test("TeamOrchestrator executes Context -> Orchestrate -> Create -> Trial & Erro
 
     const finished = store.teamRun(run.id)!;
     assert.equal(finished.status, "passed");
+    assert.deepEqual(finished.verification, { status: "not-verified" });
+    assert.match(finished.finalReport ?? "", /Agent-reported.*not independently verified/);
+    assert.ok(!store.memories.some(m => m.topic === `${store.team("team_accounting")!.name}: Close Q4 revenue accrual ledger`));
     assert.equal(finished.currentRound, 2);
     assert.ok((finished.qualityScore ?? 0) >= 95);
     assert.equal(finished.lessonsLearned.length, 1);
@@ -368,7 +372,7 @@ test("TeamOrchestrator executes Context -> Orchestrate -> Create -> Trial & Erro
   }
 });
 
-test("filterOnlineCatalog, live GitHub SKILL.md importer & on-demand role knowledge fetcher work end to end", async () => {
+test("filterOnlineCatalog, live GitHub SKILL.md importer & on-demand role knowledge fetcher work end to end", async (t) => {
   const acctItems = filterOnlineCatalog("beancount", "accounting");
   assert.ok(acctItems.some((i) => i.sourceUrl.includes("beancount-io")));
 
@@ -376,10 +380,19 @@ test("filterOnlineCatalog, live GitHub SKILL.md importer & on-demand role knowle
   const prevDataDir = process.env.OPENCREW_DATA_DIR;
   process.env.OPENCREW_DATA_DIR = dir;
   try {
-    const imported = await importSkillsFromUrl({
-      url: "https://github.com/obra/superpowers/blob/main/skills/test-driven-development/SKILL.md",
-      category: "engineering",
-    });
+    let imported: Awaited<ReturnType<typeof importSkillsFromUrl>>;
+    try {
+      imported = await importSkillsFromUrl({
+        url: "https://github.com/obra/superpowers/blob/main/skills/test-driven-development/SKILL.md",
+        category: "engineering",
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE") {
+        t.skip("GitHub TLS certificate chain is unavailable in this environment");
+        return;
+      }
+      throw error;
+    }
     assert.equal(imported.skills.length, 1);
     const skill = imported.skills[0]!;
     assert.match(skill.name.toLowerCase(), /test-driven-development/);
@@ -539,7 +552,7 @@ test("Team agents are strictly scoped (teamOnly), open 1-on-1 member chats clean
             attachments: [],
             createdAt: new Date().toISOString(),
           } satisfies AgentTask,
-          message: msg,
+          replyMessage: msg,
           replyText,
         };
       },
@@ -607,8 +620,8 @@ test("Team agents are strictly scoped (teamOnly), open 1-on-1 member chats clean
     assert.ok(daPrompts[1]!.prompt.includes("What Your Teammates Already Said in This Huddle"));
     assert.ok(daPrompts[daPrompts.length - 1]!.prompt.includes("TEAM_PHASE: PROBLEM_HUDDLE_CONSENSUS"));
     assert.ok(
-      store.memories.some((m) => m.agentId === daPrompts[daPrompts.length - 1]!.agentId && m.topic.includes("Team Huddle Consensus")),
-      "Consensus saved into team persistent memory",
+      !store.memories.some((m) => m.agentId === daPrompts[daPrompts.length - 1]!.agentId && m.topic.includes("Team Huddle Consensus")),
+      "Unverified consensus is not saved as a pinned memory",
     );
   } finally {
     if (prevDataDir === undefined) delete process.env.OPENCREW_DATA_DIR;
@@ -617,3 +630,445 @@ test("Team agents are strictly scoped (teamOnly), open 1-on-1 member chats clean
   }
 });
 
+test("TokenManager observes single-model team token pool, distributes by task priority, enforces guardrails, and builds live multi-model monitor", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opencrew-token-mgr-"));
+  const prevDataDir = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = dir;
+  try {
+    const store = new Store(join(dir, "db.json"));
+    await store.ready;
+    store.updateSettings({ workspacesRoot: join(dir, "ws") });
+
+    const runtime = new AgentRuntime(store);
+    const teams = new TeamOrchestrator(store, runtime);
+    await teams.ensurePrebuiltTeams();
+
+    // All 9 token-optimizer MCP presets & skill_token_optimization are seeded
+    for (const mcpId of [
+      "mcp_headroom",
+      "mcp_compressor",
+      "mcp_sqz",
+      "mcp_token_lens",
+      "mcp_serena",
+      "mcp_ast_grep",
+      "mcp_github_pm",
+      "mcp_agent_mcp",
+      "mcp_lastmile_agent",
+    ]) {
+      assert.ok(store.mcpServer(mcpId), `Token MCP ${mcpId} seeded`);
+    }
+    assert.ok(store.skill("skill_token_optimization"), "skill_token_optimization seeded");
+
+    // Create a standalone single agent on Claude to verify multi-model monitor & single-agent compression savings
+    const solo = await runtime.createAgent({
+      name: "Solo Opt",
+      provider: "claude",
+      model: "claude-sonnet-4-5",
+      role: "Code Architect",
+      mcpServers: ["mcp_github", "mcp_browser"],
+    });
+    assert.ok(solo.id);
+
+    // Put Social Media Marketing team in explicit shared single-model pool with priority levels
+    const smm = store.team("team_social_media_marketing")!;
+    smm.tokenBudget = {
+      enabled: true,
+      mode: "shared-single-model",
+      singleModelLock: { enabled: true, provider: "gemini", model: "gemini-2.5-pro" },
+      totalRunTokenBudget: 100_000,
+      totalDailyTokenBudget: 200_000,
+      reserveBufferPct: 20,
+      overflowPolicy: "reallocate",
+      optimization: {
+        schemaCompression: "max",
+        outputCompression: true,
+        deduplicateLogs: true,
+        astCodeLookup: true,
+        sharedKnowledgeGraph: true,
+        auditSchemaBloat: true,
+      },
+    };
+    smm.members = smm.members.map((m, idx) => ({
+      ...m,
+      taskPriority: idx === 0 ? "critical" : idx === 1 ? "high" : idx === smm.members.length - 1 ? "low" : "normal",
+    }));
+    store.upsertTeam(smm);
+
+    // Record simulated token usage on one high-priority member & verify priority allocation + reallocation
+    store.upsertMessage({
+      id: "msg_tok_test_1",
+      conversationId: smm.conversationId,
+      role: "agent",
+      authorId: smm.members[0]!.agentId,
+      authorName: "Critical Lead",
+      text: "Completed strategic audit",
+      steps: [],
+      attachments: [],
+      queued: false,
+      createdAt: new Date().toISOString(),
+      reactions: {},
+      usage: {
+        inputTokens: 24_000,
+        outputTokens: 5_000,
+        cachedTokens: 6_000,
+        costUsd: 0.04,
+        durationMs: 1200,
+        model: "gemini-2.5-pro",
+        provider: "gemini",
+      },
+    });
+    store.upsertMessage({
+      id: "msg_tok_solo_1",
+      conversationId: runtime.ensureDm(solo.id).id,
+      role: "agent",
+      authorId: solo.id,
+      authorName: solo.name,
+      text: "Patched module via AST lookup",
+      steps: [],
+      attachments: [],
+      queued: false,
+      createdAt: new Date().toISOString(),
+      reactions: {},
+      usage: {
+        inputTokens: 9_000,
+        outputTokens: 1_500,
+        cachedTokens: 3_000,
+        costUsd: 0.02,
+        durationMs: 900,
+        model: "claude-sonnet-4-5",
+        provider: "claude",
+      },
+    });
+
+    // Idle team with zero consumption has zero phantom deductions
+    const idleSeObs = teams.observeTokens("team_software_eng");
+    assert.ok(idleSeObs.allocations.every((a) => a.reallocatedBonus === 0), "Idle team with zero active/needy tasks does not preemptively subtract quotas");
+
+    const obs = teams.observeTokens(smm.id);
+    assert.equal(obs.singleModelActive, true);
+    assert.equal(obs.sharedProvider, "gemini");
+    assert.equal(obs.sharedModel, "gemini-2.5-pro");
+    assert.equal(obs.consumedTotal, 29_000);
+    assert.ok(obs.reserveTokens > 0);
+    const critAlloc = obs.allocations.find((a) => a.agentId === smm.members[0]!.agentId)!;
+    const lowAlloc = obs.allocations.find((a) => a.agentId === smm.members[smm.members.length - 1]!.agentId)!;
+    assert.ok(critAlloc.allocatedTokens > lowAlloc.allocatedTokens, "Critical member receives higher token quota than low priority member");
+    assert.ok(critAlloc.reallocatedBonus > 0, "Critical high-usage member receives idle surplus reallocation");
+    assert.ok(lowAlloc.reallocatedBonus < 0, "Idle low-priority member donates 40% unused surplus");
+
+    // Live monitor reports ANY LLM models across both single and team scopes + active streaming run
+    const liveMon = runtime.tokenManager.buildLiveMonitor(24, [
+      {
+        runId: "run_live_1",
+        agentId: smm.members[1]!.agentId,
+        conversationId: smm.conversationId,
+        taskTitle: "Live Paid Media Audit",
+        taskPriority: 75,
+        provider: "gemini",
+        model: "gemini-2.5-pro",
+        inputTokens: 1200,
+        outputTokens: 350,
+        cachedTokens: 200,
+        startedAt: Date.now() - 2000,
+      },
+    ]);
+    assert.equal(liveMon.summary.activeRuns, 1);
+    assert.ok(liveMon.models.some((m) => m.provider === "claude" && m.model === "claude-sonnet-4-5" && m.singleAgentCount >= 1));
+    assert.ok(liveMon.models.some((m) => m.provider === "gemini" && m.model === "gemini-2.5-pro" && m.sharedSingleModelTeams.some((t) => t.teamId === smm.id)));
+    assert.ok(liveMon.singleAgents.some((sa) => sa.agentId === solo.id && sa.schemaSavedTokens > 0));
+  } finally {
+    if (prevDataDir === undefined) delete process.env.OPENCREW_DATA_DIR;
+    else process.env.OPENCREW_DATA_DIR = prevDataDir;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Social Media Marketing & Social Media Managing heals missing member agents and removeAgent cleans team rosters", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opencrew-smm-heal-"));
+  const prevDataDir = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = dir;
+  try {
+    const store = new Store(join(dir, "db.json"));
+    await store.ready;
+    store.updateSettings({ workspacesRoot: join(dir, "ws") });
+    const runtime = new AgentRuntime(store);
+    const teams = new TeamOrchestrator(store, runtime);
+
+    await teams.ensurePrebuiltTeams();
+    const smmBefore = store.team("team_social_media_marketing")!;
+    assert.equal(smmBefore.members.length, 9);
+    assert.equal(teams.needsProvisioning(), false);
+
+    // Simulate a state where team_social_media_marketing lists 9 members but 7 agent records are missing
+    const keepIds = new Set(smmBefore.members.slice(0, 2).map((m) => m.agentId));
+    for (const m of smmBefore.members.slice(2)) {
+      store.removeAgent(m.agentId);
+    }
+    // Re-insert all 9 member pointers on the team to simulate partial/corrupted DB with 9 pointers and only 2 agents
+    store.upsertTeam({ ...smmBefore });
+    store.markTeamsProvisioned(true);
+
+    assert.equal(
+      store.team("team_social_media_marketing")!.members.filter((m) => Boolean(store.agent(m.agentId))).length,
+      2,
+    );
+    assert.equal(teams.needsProvisioning(), true, "Detects missing prebuilt member agents even when team.members has 9 rows");
+
+    await teams.ensurePrebuiltTeams();
+    assert.equal(teams.needsProvisioning(), false);
+
+    const smmAfter = store.team("team_social_media_marketing")!;
+    assert.equal(smmAfter.members.length, 9);
+    for (const m of smmAfter.members) {
+      const ag = store.agent(m.agentId);
+      assert.ok(ag, `Restored SMM agent ${m.agentId}`);
+      assert.equal(ag!.teamOnly, true);
+      assert.ok(keepIds.has(m.agentId) || ag!.id.startsWith("agent_smm_"));
+    }
+    const smmConv = store.conversation(smmAfter.conversationId)!;
+    assert.equal(smmConv.agentIds.length, 9);
+
+    // Deleting a custom team agent cleanly removes it from team.members & channel agentIds
+    const customAgent = await runtime.createAgent({ name: "Temp Growth", role: "Helper" });
+    const customTeam = await teams.createTeam({
+      name: "Temp Social Pod",
+      domain: "social-media-marketing",
+      agentIds: [customAgent.id],
+    });
+    assert.equal(customTeam.members.length, 1);
+    assert.equal(store.removeAgent(customAgent.id), true);
+    assert.equal(store.team(customTeam.id)!.members.length, 0);
+    assert.equal(store.conversation(customTeam.conversationId)!.agentIds.includes(customAgent.id), false);
+  } finally {
+    if (prevDataDir === undefined) delete process.env.OPENCREW_DATA_DIR;
+    else process.env.OPENCREW_DATA_DIR = prevDataDir;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("team quality loop stops instead of scheduling later phases after a timeout", async () => {
+  const { TEAM_STEP_TIMEOUT } = await import("../src/runtime");
+  const dir = mkdtempSync(join(tmpdir(), "opencrew-team-timeout-"));
+  const previous = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = dir;
+  try {
+    const store = new Store(join(dir, "db.json"));
+    await store.ready;
+    store.updateSettings({ workspacesRoot: join(dir, "ws") });
+    const runtime = new AgentRuntime(store);
+    const teams = new TeamOrchestrator(store, runtime);
+    await teams.ensurePrebuiltTeams();
+    let calls = 0;
+    runtime.enqueueTaskAndWait = async (input) => {
+      calls++;
+      return { task: { id: "timeout", agentId: input.agentId, conversationId: input.conversationId, title: input.title, prompt: input.prompt, status: "failed", error: TEAM_STEP_TIMEOUT, priority: 0, createdAt: new Date().toISOString(), continuations: 0, noProgressTurns: 0 }, replyText: "", error: TEAM_STEP_TIMEOUT };
+    };
+    const run = teams.startRun("team_accounting", "Review the ledger", { maxRounds: 2 });
+    for (let i = 0; i < 100 && store.teamRun(run.id)?.status === "running"; i++) await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(store.teamRun(run.id)?.status, "failed");
+    assert.match(store.teamRun(run.id)?.finalReport ?? "", /Cancellation requested/);
+    assert.equal(calls, 1);
+  } finally {
+    if (previous === undefined) delete process.env.OPENCREW_DATA_DIR; else process.env.OPENCREW_DATA_DIR = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("team verdict parsing does not invent a passing verdict or score", () => {
+  for (const text of [
+    "Looks good to me.",
+    "VERDICT: PASS",
+    "SCORE: 99",
+    "VERDICT: PASS\nSCORE: 101",
+    "VERDICT: PASS\nVERDICT: FAIL\nSCORE: 95",
+    "VERDICT: PASS\nSCORE: 92\nSCORE: 93",
+  ]) {
+    const result = parseQualityVerdict(text);
+    assert.equal(result.verdict, "needs-fix", text);
+    assert.equal(result.scoreReported, false, text);
+  }
+  const conflicting = parseQualityVerdict("VERDICT: PASS\nSCORE: 95\nISSUES:\n- Test failed\nFIXES:\n- Fix it");
+  assert.equal(conflicting.verdict, "needs-fix");
+  assert.ok(conflicting.issues.some(issue => /also listed issues/.test(issue)));
+  const reported = parseQualityVerdict("VERDICT: PASS\nSCORE: 95\nISSUES: NONE\nFIXES: NONE");
+  assert.equal(reported.verdict, "pass");
+  assert.equal(reported.scoreReported, true);
+});
+
+test("unstructured evaluator output cannot cause a team quality pass", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opencrew-team-verdict-"));
+  const previous = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = dir;
+  try {
+    const store = new Store(join(dir, "db.json"));
+    await store.ready;
+    store.updateSettings({ workspacesRoot: join(dir, "ws"), autoContinue: false });
+    const runtime = new AgentRuntime(store);
+    const teams = new TeamOrchestrator(store, runtime);
+    await teams.ensurePrebuiltTeams();
+    runtime.executeTurn = async (_agent, task) => ({
+      text: task.prompt.includes("[TEAM_PHASE: VALIDATE") ? "Everything looks good!" : "Work attempted.",
+      exitCode: 0,
+    });
+    const run = teams.startRun("team_accounting", "Review totals", { maxRounds: 1 });
+    for (let i = 0; i < 150 && store.teamRun(run.id)?.status === "running"; i++) await new Promise(resolve => setTimeout(resolve, 30));
+    const finished = store.teamRun(run.id)!;
+    assert.equal(finished.status, "needs-attention");
+    assert.equal(finished.qualityScore, undefined);
+    assert.deepEqual(finished.verification, { status: "not-verified" });
+    const validation = finished.entries.find(entry => entry.phase === "validate");
+    assert.equal(validation?.verdict, "needs-fix");
+    assert.equal(validation?.score, undefined);
+    assert.match(validation?.summary ?? "", /did not provide one valid VERDICT and SCORE/);
+  } finally {
+    if (previous === undefined) delete process.env.OPENCREW_DATA_DIR; else process.env.OPENCREW_DATA_DIR = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("team phases stop on requests for input and each reviewer must meet the gate", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opencrew-team-intervention-"));
+  const previous = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = dir;
+  try {
+    const store = new Store(join(dir, "db.json"));
+    await store.ready;
+    store.updateSettings({ workspacesRoot: join(dir, "ws"), autoContinue: false });
+    const runtime = new AgentRuntime(store);
+    const teams = new TeamOrchestrator(store, runtime);
+    await teams.ensurePrebuiltTeams();
+    const seen: string[] = [];
+    let interrupted = "";
+    let lowReviewer = false;
+    runtime.executeTurn = async (_agent, task) => {
+      const phase = /\[TEAM_PHASE: ([A-Z_-]+)/.exec(task.prompt)?.[1] ?? "unknown";
+      seen.push(phase);
+      if (phase === interrupted) return { text: "Please approve before I proceed.", exitCode: 0, needsInput: true };
+      if (phase === "QUALITY_GATE" && lowReviewer) return { text: "VERDICT: PASS\nSCORE: 80\nISSUES: NONE\nFIXES: NONE", exitCode: 0 };
+      if (phase === "VALIDATE" || phase === "QUALITY_GATE") return { text: "VERDICT: PASS\nSCORE: 100\nISSUES: NONE\nFIXES: NONE", exitCode: 0 };
+      return { text: "Work attempted.", exitCode: 0 };
+    };
+    const waitFor = async (id: string) => {
+      for (let i = 0; i < 300 && store.teamRun(id)?.status === "running"; i++) await new Promise(resolve => setTimeout(resolve, 20));
+      return store.teamRun(id)!;
+    };
+    for (const [phase, forbidden] of [["ORCHESTRATE", "CREATE"], ["CREATE", "VALIDATE"], ["VALIDATE", "QUALITY_GATE"], ["QUALITY_GATE", "PROBLEM_HUDDLE"]] as const) {
+      interrupted = phase; seen.length = 0;
+      const result = await waitFor(teams.startRun("team_accounting", `Test ${phase}`, { maxRounds: 1 }).id);
+      assert.equal(result.status, "needs-attention", phase);
+      assert.match(result.finalReport ?? "", /requested input|without a usable final response/i);
+      assert.ok(seen.includes(phase), phase);
+      assert.ok(!seen.includes(forbidden), `${forbidden} must not run after ${phase}`);
+      if (phase === "CREATE") assert.equal(seen.filter(v => v === "CREATE").length, 1);
+    }
+    interrupted = ""; lowReviewer = true; seen.length = 0;
+    const low = await waitFor(teams.startRun("team_accounting", "Review low score", { maxRounds: 1 }).id);
+    assert.ok(seen.includes("QUALITY_GATE"));
+    assert.equal(low.status, "needs-attention");
+    assert.match(low.finalReport ?? "", /every agent review gate/);
+    assert.ok((low.qualityScore ?? 0) >= 85, "average can be high despite a below-threshold reviewer");
+
+    interrupted = "PROBLEM_HUDDLE"; lowReviewer = false; seen.length = 0;
+    await assert.rejects(() => teams.discussProblem({ teamId: "team_accounting", problem: "Inspect totals", mode: "all" }), /requested input/);
+    assert.equal(seen.filter(v => v === "PROBLEM_HUDDLE").length, 1);
+    assert.ok(!seen.includes("PROBLEM_HUDDLE_CONSENSUS"));
+  } finally {
+    if (previous === undefined) delete process.env.OPENCREW_DATA_DIR; else process.env.OPENCREW_DATA_DIR = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("cancelling a team run aborts its active task and blocks later phases", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opencrew-team-cancel-"));
+  const previous = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = dir;
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const store = new Store(join(dir, "db.json"));
+    await store.ready;
+    store.updateSettings({ workspacesRoot: join(dir, "ws"), autoContinue: false });
+    const runtime = new AgentRuntime(store);
+    const teams = new TeamOrchestrator(store, runtime);
+    await teams.ensurePrebuiltTeams();
+    let calls = 0; let aborted = false; let activeAgent = "";
+    runtime.executeTurn = async (agent, _task, _reply, _workspace, _sessionId, signal) => {
+      calls++; activeAgent = agent.id;
+      signal.addEventListener("abort", () => { aborted = true; }, { once: true });
+      await hold; // Simulates a provider that has not confirmed cancellation yet.
+      return { text: "Late answer", exitCode: 0 };
+    };
+    const run = teams.startRun("team_accounting", "Review accounts", { maxRounds: 1 });
+    for (let i = 0; i < 200 && calls === 0; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(calls, 1);
+    teams.cancelRun(run.id);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(aborted, true);
+    assert.equal(store.teamRun(run.id)?.status, "cancelled");
+    assert.ok(runtime.activeRun(activeAgent), "active slot remains held until provider exits");
+    assert.equal(calls, 1);
+    release();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(store.teamRun(run.id)?.status, "cancelled");
+    assert.equal(calls, 1);
+    assert.equal(runtime.activeRun(activeAgent), undefined);
+    assert.ok(store.messages.some(m => m.conversationId === run.conversationId && /Active work may continue remotely/.test(m.text)));
+
+    let releaseHuddle!: () => void;
+    const holdHuddle = new Promise<void>(resolve => { releaseHuddle = resolve; });
+    const phases: string[] = [];
+    let huddleAborted = false;
+    runtime.executeTurn = async (_agent, task, _reply, _workspace, _sessionId, signal) => {
+      const phase = /\[TEAM_PHASE: ([A-Z_-]+)/.exec(task.prompt)?.[1] ?? "unknown";
+      phases.push(phase);
+      if (phase === "PROBLEM_HUDDLE") {
+        signal.addEventListener("abort", () => { huddleAborted = true; }, { once: true });
+        await holdHuddle;
+        return { text: "Late huddle reply", exitCode: 0 };
+      }
+      if (phase === "VALIDATE") return { text: "VERDICT: NEEDS_FIX\nSCORE: 30\nISSUES: Missing evidence\nFIXES: Review evidence", exitCode: 0 };
+      return { text: "Work attempted", exitCode: 0 };
+    };
+    const huddleRun = teams.startRun("team_accounting", "Review with huddle", { maxRounds: 2 });
+    try {
+      for (let i = 0; i < 300 && !phases.includes("PROBLEM_HUDDLE"); i++) await new Promise(resolve => setTimeout(resolve, 20));
+      assert.ok(phases.includes("PROBLEM_HUDDLE"));
+      teams.cancelRun(huddleRun.id);
+      await new Promise(resolve => setTimeout(resolve, 60));
+      assert.equal(huddleAborted, true);
+      releaseHuddle();
+      await new Promise(resolve => setTimeout(resolve, 150));
+      assert.equal(store.teamRun(huddleRun.id)?.status, "cancelled");
+      assert.equal(phases.filter(v => v === "PROBLEM_HUDDLE").length, 1);
+      assert.ok(!phases.includes("PROBLEM_HUDDLE_CONSENSUS"));
+      assert.ok(!phases.includes("TRIAL-ERROR"));
+    } finally { releaseHuddle(); }
+  } finally {
+    release();
+    if (previous === undefined) delete process.env.OPENCREW_DATA_DIR; else process.env.OPENCREW_DATA_DIR = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("interrupted team runs fail on restart and are not replayed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opencrew-team-recovery-"));
+  const previous = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = dir;
+  try {
+    const store = new Store(join(dir, "db.json")); await store.ready;
+    const runtime = new AgentRuntime(store);
+    const teams = new TeamOrchestrator(store, runtime);
+    const original = { id: "old-run", teamId: "team-a", conversationId: "conv", goal: "Work", status: "running" as const, currentRound: 1, maxRounds: 2, currentPhase: "create" as const, lessonsLearned: [], entries: [], startedAt: new Date().toISOString() };
+    store.upsertTeamRun(original);
+    store.upsertTeamRun({ ...original, id: "done-run", status: "passed" });
+    teams.recoverInterruptedRuns();
+    assert.equal(store.teamRun("old-run")?.status, "failed");
+    assert.match(store.teamRun("old-run")?.finalReport ?? "", /Inspect partial work/);
+    assert.equal(store.teamRun("done-run")?.status, "passed");
+    assert.equal(teams.cancelRun("done-run")?.status, "passed");
+  } finally {
+    if (previous === undefined) delete process.env.OPENCREW_DATA_DIR; else process.env.OPENCREW_DATA_DIR = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

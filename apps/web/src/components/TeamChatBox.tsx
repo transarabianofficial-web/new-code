@@ -1,3 +1,4 @@
+import { TaskPlanCard } from "./TaskPlanCard";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
@@ -11,12 +12,13 @@ import {
   Users,
   Volume2,
   X,
+  Zap,
 } from "lucide-react";
-import type { Agent, AgentTeam, Attachment, Message, TeamMemberRole } from "@opencrew/contracts";
+import { optimizeMessageForAgent, type Agent, type AgentTeam, type Attachment, type Message, type TeamMemberRole } from "@opencrew/contracts";
 import { Avatar, Badge, Button, Input, Modal } from "./ui";
 import { VoiceOrbCanvas } from "./MotionStudio";
 import { Markdown } from "../lib/markdown";
-import { cx, formatBytes, timeAgo } from "../lib/format";
+import { cx, formatBytes, safeHref, timeAgo } from "../lib/format";
 import { playTone, speakReply } from "../lib/sound";
 import { useStore } from "../lib/store";
 
@@ -57,6 +59,18 @@ export function TeamChatBox({
   const [listening, setListening] = useState(false);
   const [autoSpeakReplies, setAutoSpeakReplies] = useState(false);
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [expandedRawIds, setExpandedRawIds] = useState<Record<string, boolean>>({});
+
+  const autoOptimizeMessages = store.settings.autoOptimizeMessages !== false;
+  const liveOptimization = useMemo(
+    () =>
+      optimizeMessageForAgent(text, {
+        agentName: focusedAgent?.name ?? team.name,
+        agentRole: focusedAgent?.role ?? team.domain,
+        enabled: autoOptimizeMessages,
+      }),
+    [text, focusedAgent?.name, focusedAgent?.role, team.name, team.domain, autoOptimizeMessages],
+  );
 
   const listRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -180,6 +194,12 @@ export function TeamChatBox({
         ? `\n\nAttached files:\n${sentAttachments.map((a) => `- ${a.name} (${a.path})`).join("\n")}`
         : "";
     const effectiveText = raw || `Attached: ${sentAttachments.map((a) => a.name).join(", ")}`;
+    const preOpt = optimizeMessageForAgent(effectiveText, {
+      agentName: focusedAgent?.name ?? team.name,
+      agentRole: focusedAgent?.role ?? team.domain,
+      enabled: autoOptimizeMessages,
+    });
+    const optimizedEffective = preOpt.applied ? preOpt.optimizedText : effectiveText;
 
     if (store.settings.actionSounds === "subtle") playTone("subtle");
     setSending(true);
@@ -188,7 +208,7 @@ export function TeamChatBox({
 
     try {
       if (!focusedAgent && dispatchMode === "task") {
-        const goalWithFiles = `${effectiveText}${attachmentSummary}`;
+        const goalWithFiles = `${optimizedEffective}${attachmentSummary}`;
         if (onLaunchTask) {
           await onLaunchTask(goalWithFiles, sentAttachments);
         } else {
@@ -196,7 +216,7 @@ export function TeamChatBox({
         }
         store.pushToast("success", `Dispatched team task on ${team.name}`);
       } else if (!focusedAgent && dispatchMode === "huddle") {
-        const problemWithFiles = `${effectiveText}${attachmentSummary}`;
+        const problemWithFiles = `${optimizedEffective}${attachmentSummary}`;
         if (onStartHuddle) {
           await onStartHuddle(problemWithFiles);
         } else {
@@ -208,6 +228,7 @@ export function TeamChatBox({
           conversationId,
           text: effectiveText,
           attachments: sentAttachments,
+          skipOptimize: !autoOptimizeMessages,
         });
       }
     } catch (err) {
@@ -480,6 +501,8 @@ export function TeamChatBox({
                   </div>
                 </div>
 
+                {msg.role === "agent" && <TaskPlanCard plan={msg.taskPlan} />}
+
                 {msg.text ? (
                   <div className="text-ink-200 leading-relaxed break-words">
                     <Markdown text={msg.text} />
@@ -492,43 +515,85 @@ export function TeamChatBox({
 
                 {msg.stoppedEarly && (
                   <div className="flex items-center gap-2 pt-1">
-                    <Button
-                      size="sm"
-                      variant="soft"
-                      onClick={() => void store.request({ type: "keep-working", messageId: msg.id })}
-                    >
-                      <Play size={11} /> Keep working
-                    </Button>
+                    {msg.stopReason === "cancelled" ? <span className="text-xs text-amber-300">Cancelled; output may be partial or late. Inspect external effects before retrying.</span> : (
+                      <Button
+                        size="sm"
+                        variant="soft"
+                        onClick={() => void store.request({ type: "keep-working", messageId: msg.id })}
+                      >
+                        <Play size={11} /> Keep working
+                      </Button>
+                    )}
+                  </div>
+                )}
+
+                {msg.role === "user" && msg.promptOptimization?.applied && (
+                  <div className="pt-1 flex flex-col gap-1">
+                    <div className="inline-flex flex-wrap items-center gap-1.5 text-[10.5px] text-emerald-300/90 bg-emerald-500/10 border border-emerald-400/25 rounded-full px-2 py-0.5 self-start">
+                      <Zap size={10} />
+                      <span>Optimized for agent</span>
+                      {msg.promptOptimization.savedTokens > 0 && (
+                        <span className="font-mono tabular-nums text-emerald-200">
+                          -{msg.promptOptimization.savingsPct}% ({msg.promptOptimization.rawTokens}→{msg.promptOptimization.optimizedTokens} tok)
+                        </span>
+                      )}
+                      {msg.promptOptimization.rawText && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedRawIds((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
+                          }
+                          className="text-ink-300 hover:text-white underline ml-0.5"
+                        >
+                          {expandedRawIds[msg.id] ? "Hide original" : "Original"}
+                        </button>
+                      )}
+                    </div>
+                    {expandedRawIds[msg.id] && msg.promptOptimization.rawText && (
+                      <div className="text-[11px] text-ink-400 bg-[var(--chip-bg)] border border-[var(--line-subtle)] rounded-xl px-2.5 py-1.5">
+                        <span className="font-semibold text-ink-300">Typed before optimize: </span>
+                        {msg.promptOptimization.rawText}
+                      </div>
+                    )}
                   </div>
                 )}
 
                 {msg.attachments.length > 0 && (
                   <div className="pt-1 flex flex-wrap gap-2">
-                    {msg.attachments.map((file) => (
-                      <div key={file.id}>
-                        {file.kind === "image" && file.url ? (
-                          <img
-                            src={file.url}
-                            alt={file.name}
-                            className="max-h-48 rounded-xl border border-[var(--line-subtle)] object-contain"
-                          />
-                        ) : file.kind === "audio" && file.url ? (
-                          <audio controls src={file.url} className="max-w-xs" />
-                        ) : file.kind === "video" && file.url ? (
-                          <video controls src={file.url} className="max-h-48 rounded-xl" />
-                        ) : (
-                          <a
-                            href={file.url}
-                            download={file.name}
-                            className="inline-flex items-center gap-2 text-xs bg-[var(--chip-bg)] border border-[var(--line-subtle)] rounded-xl px-2.5 py-1.5 hover:bg-[var(--chip-hover)] text-ink-200"
-                          >
-                            <FileText size={13} />
-                            <span className="truncate max-w-[200px]">{file.name}</span>
-                            {file.size > 0 && <span className="text-[10px] text-ink-400">{formatBytes(file.size)}</span>}
-                          </a>
-                        )}
-                      </div>
-                    ))}
+                    {msg.attachments.map((file) => {
+                      const fileHref = safeHref(file.url);
+                      return (
+                        <div key={file.id}>
+                          {file.kind === "image" && fileHref ? (
+                            <img
+                              src={fileHref}
+                              alt={file.name}
+                              className="max-h-48 rounded-xl border border-[var(--line-subtle)] object-contain"
+                            />
+                          ) : file.kind === "audio" && fileHref ? (
+                            <audio controls src={fileHref} className="max-w-xs" />
+                          ) : file.kind === "video" && fileHref ? (
+                            <video controls src={fileHref} className="max-h-48 rounded-xl" />
+                          ) : fileHref ? (
+                            <a
+                              href={fileHref}
+                              download={file.name}
+                              rel="noreferrer noopener"
+                              className="inline-flex items-center gap-2 text-xs bg-[var(--chip-bg)] border border-[var(--line-subtle)] rounded-xl px-2.5 py-1.5 hover:bg-[var(--chip-hover)] text-ink-200"
+                            >
+                              <FileText size={13} />
+                              <span className="truncate max-w-[200px]">{file.name}</span>
+                              {file.size > 0 && <span className="text-[10px] text-ink-400">{formatBytes(file.size)}</span>}
+                            </a>
+                          ) : (
+                            <div className="inline-flex items-center gap-2 text-xs bg-[var(--chip-bg)] border border-[var(--line-subtle)] rounded-xl px-2.5 py-1.5 text-ink-200">
+                              <FileText size={13} />
+                              <span className="truncate max-w-[200px]">{file.name}</span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -540,27 +605,30 @@ export function TeamChatBox({
       {/* Pending Attachment Chips */}
       {attachments.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {attachments.map((att) => (
-            <div
-              key={att.id}
-              className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[var(--chip-bg)] border border-[var(--line-strong)] text-xs"
-            >
-              {att.kind === "image" && att.url ? (
-                <img src={att.url} alt={att.name} className="h-6 w-6 rounded object-cover" />
-              ) : (
-                <FileText size={13} className="text-ink-400 shrink-0" />
-              )}
-              <span className="max-w-[160px] truncate text-ink-100">{att.name}</span>
-              <button
-                type="button"
-                aria-label={`Remove ${att.name}`}
-                onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== att.id))}
-                className="text-ink-400 hover:text-ink-100"
+          {attachments.map((att) => {
+            const attachmentHref = safeHref(att.url);
+            return (
+              <div
+                key={att.id}
+                className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[var(--chip-bg)] border border-[var(--line-strong)] text-xs"
               >
-                <X size={12} />
-              </button>
-            </div>
-          ))}
+                {att.kind === "image" && attachmentHref ? (
+                  <img src={attachmentHref} alt={att.name} className="h-6 w-6 rounded object-cover" />
+                ) : (
+                  <FileText size={13} className="text-ink-400 shrink-0" />
+                )}
+                <span className="max-w-[160px] truncate text-ink-100">{att.name}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${att.name}`}
+                  onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                  className="text-ink-400 hover:text-ink-100"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -656,6 +724,46 @@ export function TeamChatBox({
           )}
         >
           {listening ? <MicOff size={15} /> : <Mic size={15} />}
+        </button>
+
+        {autoOptimizeMessages && liveOptimization.applied && liveOptimization.savedTokens > 0 && (
+          <button
+            type="button"
+            data-testid="team-optimize-preview-pill"
+            onClick={() => setText(liveOptimization.optimizedText)}
+            title={`Click to preview token-optimized prompt (${liveOptimization.rawTokens} → ${liveOptimization.optimizedTokens} tok, -${liveOptimization.savingsPct}%):\n${liveOptimization.optimizedText}`}
+            className="h-7 px-2 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10.5px] font-medium inline-flex items-center gap-1 hover:bg-emerald-500/25 transition-colors shrink-0"
+          >
+            <Zap size={10} />
+            <span className="tabular-nums">
+              -{liveOptimization.savingsPct}% ({liveOptimization.rawTokens}→{liveOptimization.optimizedTokens})
+            </span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          data-testid="team-auto-optimize-toggle"
+          onClick={() =>
+            void store.request({
+              type: "settings.update",
+              patch: { autoOptimizeMessages: !autoOptimizeMessages },
+            })
+          }
+          title={
+            autoOptimizeMessages
+              ? "Duplicate prompt reduction ON: no prompt paraphrasing; an identical current request may be omitted from conversation history. Security screening still applies. Click to turn off."
+              : "Duplicate prompt reduction OFF: no prompt paraphrasing; recent history is included. Security screening still applies. Click to turn on."
+          }
+          className={cx(
+            "h-8 px-2 shrink-0 rounded-full border text-[11px] font-medium inline-flex items-center gap-1 transition-all",
+            autoOptimizeMessages
+              ? "bg-emerald-500/14 border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/22"
+              : "bevel-btn border-transparent text-ink-400 hover:text-ink-200",
+          )}
+        >
+          <Zap size={12} />
+          <span className="hidden sm:inline">{autoOptimizeMessages ? "Efficient" : "Full"}</span>
         </button>
 
         <button

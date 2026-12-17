@@ -1,16 +1,17 @@
-import type { Agent, McpServer } from "@opencrew/contracts";
+import { join } from "node:path";
+import type { Agent, McpServer, ReaCraftMode, ReaCraftProject } from "@opencrew/contracts";
 import { DEFAULT_REA_MCP } from "./catalog";
+import { CRAFT_REA_MCP_ID, detectTargetType } from "./craft-rea";
 import type { AgentRuntime } from "./runtime";
 import type { Store } from "./store";
 import { id, now } from "./util";
 
 /**
- * REA (Reverse Engineer Anything) integration, from github.com/morluto/rea.
+ * REA (Reverse Engineer Anything) & Craft Studio integration.
  *
- * Two surfaces:
- *  1. An MCP server attached to agents so they can call REA tools directly.
- *  2. A one-shot "analyze this target" task that runs the REA CLI and asks the
- *     agent to explain the evidence and build an equivalent.
+ * Equips agents with both `mcp_craft_rea` (built-in 3-viewport/OpenAPI/binary/ASAR/SQLite
+ * Evidence Ledger & parity evaluator) and optional external `mcp_rea` CLI/MCP tools,
+ * and tracks every investigation in `store.craftProjects` (Study -> Build -> Check -> Ready).
  */
 export class ReaIntegration {
   constructor(
@@ -33,6 +34,7 @@ export class ReaIntegration {
       this.store.upsertMcp(mcp);
     }
     if (!agent.mcpServers.includes(mcp.id)) agent.mcpServers.push(mcp.id);
+    if (!agent.mcpServers.includes(CRAFT_REA_MCP_ID)) agent.mcpServers.push(CRAFT_REA_MCP_ID);
     if (!agent.skills.includes("skill_rea_reverse_engineer")) {
       agent.skills.push("skill_rea_reverse_engineer");
     }
@@ -41,42 +43,69 @@ export class ReaIntegration {
   }
 
   /**
-   * Queue a reverse-engineering investigation. The agent is told to use REA,
-   * gather evidence, then implement an equivalent in its workspace.
+   * Queue a reverse-engineering & clean-room reconstruction investigation.
    */
-  async analyze(input: { agentId: string; target: string; question: string }): Promise<{ taskId: string; conversationId: string }> {
+  async analyze(input: {
+    agentId: string;
+    target: string;
+    question: string;
+    mode?: ReaCraftMode;
+  }): Promise<{ taskId: string; conversationId: string; projectId: string }> {
     const agent = this.enableForAgent(input.agentId);
     const conversation = this.runtime.ensureDm(agent.id);
+    const mode: ReaCraftMode = input.mode === "deep" ? "deep" : "clean-room";
+    const ws = this.runtime.workspaceFor(agent);
+    const project: ReaCraftProject = {
+      id: id("craft"),
+      title: `${input.target.slice(0, 38)} (${mode})`,
+      target: input.target,
+      targetType: detectTargetType(input.target),
+      mode,
+      stage: "study",
+      agentId: agent.id,
+      conversationId: conversation.id,
+      workspaceDir: join(ws, "craft-rea"),
+      question: input.question,
+      evidence: [],
+      unknowns: [],
+      limitations: [],
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    this.store.upsertCraftProject(project);
+
     const prompt = [
-      `Reverse-engineer this target with REA: ${input.target}`,
+      `Craft & REA Investigation [${mode.toUpperCase()} MODE] (Project ID: ${project.id})`,
+      `Target: ${input.target} (${project.targetType})`,
+      `Goal: ${input.question}`,
       "",
-      `Question: ${input.question}`,
-      "",
-      "Workflow:",
-      "1. Use the REA MCP tools or the REA CLI to inspect the target.",
-      "   - Web app: capture network calls, routes, and UI behavior.",
-      "   - Electron/JS app: `npx -y rea-agents@latest analyze-javascript-application <path> --json`.",
-      "   - Native binary: use REA's Ghidra/IDA/Hopper bridge.",
-      "2. Write EVIDENCE.md with the modules, functions, requests, strings and screenshots that support each finding.",
-      "3. Explain how the feature works and list limitations.",
-      "4. Build an equivalent implementation in this workspace (no proprietary assets).",
-      "5. Verify it runs and summarize what you built.",
+      "Workflow (Study -> Build -> Check -> Ready):",
+      `1. STUDY: Call \`craft_inspect_target(target=${JSON.stringify(input.target)}, question=..., mode=${JSON.stringify(mode)})\` and/or REA tools to inspect the target and populate EVIDENCE.md + unknowns + OpenAPI contract.`,
+      "   - Web app: capture 3-viewport layout (375/768/1440), DOM palette/fonts, network calls & API routes.",
+      "   - Electron/JS app: inspect ASAR manifest or run `npx -y rea-agents@latest analyze-javascript-application <path> --json`.",
+      "   - Native binary / archive / SQLite: extract headers, strings, archive/table schemas.",
+      "2. BUILD: Build a clean-room equivalent inside this workspace (zero proprietary assets or secrets).",
+      `3. CHECK: Verify tests/build and call \`craft_check_parity(projectId=${JSON.stringify(project.id)}, previewUrl=...)\`.`,
+      "4. HANDOFF: Summarize evidence paths, test results, and remaining unknowns. The checklist does not establish parity or readiness; compare behavior independently.",
     ].join("\n");
     const task = await this.runtime.enqueueTask({
       agentId: agent.id,
       conversationId: conversation.id,
-      title: `REA: ${input.question.slice(0, 60)}`,
+      title: `Craft & REA: ${input.question.slice(0, 54)}`,
       prompt,
     });
+    project.taskId = task.id;
+    project.updatedAt = now();
+    this.store.upsertCraftProject(project);
     this.store.logActivity({
       kind: "rea.started",
       agentId: agent.id,
-      summary: `${agent.name} is reverse-engineering ${input.target}`,
+      summary: `${agent.name} started ${mode} Craft & REA study on ${input.target}`,
     });
-    return { taskId: task.id, conversationId: conversation.id };
+    return { taskId: task.id, conversationId: conversation.id, projectId: project.id };
   }
 
-  /** Write a .mcp.json snippet so external CLIs (Claude/Gemini/OpenCode) can use REA too. */
+  /** Write a .mcp.json snippet so supported external CLIs can connect to REA too. */
   mcpConfigSnippet(): Record<string, unknown> {
     return {
       mcpServers: {

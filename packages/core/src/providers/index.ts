@@ -1,4 +1,6 @@
 import type { ProviderAccount, ProviderId } from "@opencrew/contracts";
+import { providerDescriptor } from "@opencrew/contracts";
+import { AnthropicHttpAdapter } from "./anthropic-http";
 import { ClaudeAdapter } from "./claude";
 import { CodexAdapter } from "./codex";
 import { GeminiAdapter } from "./gemini";
@@ -9,16 +11,21 @@ import { QwenAdapter } from "./qwen";
 import type { ProviderAdapter } from "./types";
 
 export * from "./types";
+export * from "./mcp-config";
 export * from "./acp";
-export * from "./opencode";
-export * from "./opencode-runtime";
-export * from "./opencode-acp";
+export * from "./acp-command";
+export * from "./cli-utils";
+export * from "./anthropic-http";
 export * from "./gemini";
 export * from "./claude";
 export * from "./codex";
 export * from "./qwen";
 export * from "./grok";
 export * from "./openai-http";
+export * from "./opencode";
+export * from "./opencode-runtime";
+export * from "./opencode-acp";
+export * from "./provider-safety";
 
 const staticAdapters = new Map<ProviderId, ProviderAdapter>([
   ["opencode", new OpenCodeAdapter()],
@@ -39,38 +46,49 @@ export interface AdapterOptions {
   };
 }
 
-/**
- * Resolve the adapter for a provider. HTTP providers need runtime config (base URL/key),
- * so they're constructed per-call; CLI providers are singletons.
- */
+/** Construct native HTTP adapters from provider metadata and the selected account. */
 export function adapterFor(provider: ProviderId, options: AdapterOptions = {}): ProviderAdapter {
   const existing = staticAdapters.get(provider);
   if (existing) return existing;
 
-  if (provider === "openrouter") {
+  const descriptor = providerDescriptor(provider);
+  const account = options.account;
+  const ownsCustomEndpoint = provider === "openai-compatible" && Boolean(account?.baseUrl?.trim());
+  const envKey = descriptor.apiKeyEnv && !ownsCustomEndpoint ? process.env[descriptor.apiKeyEnv] : undefined;
+  const apiKey = (account?.apiKey && !account.apiKey.startsWith("••••") ? account.apiKey : undefined)
+    ?? envKey
+    ?? (provider === "openai-compatible" && !ownsCustomEndpoint ? options.settings?.openAiApiKey ?? process.env.OPENAI_API_KEY : undefined);
+
+  const endpointOverride = provider === "ollama"
+    ? options.settings?.ollamaUrl ?? process.env.OLLAMA_URL
+    : provider === "lmstudio"
+      ? options.settings?.lmStudioUrl ?? process.env.LMSTUDIO_URL
+      : provider === "openai-compatible"
+        ? account?.baseUrl ?? options.settings?.openAiBaseUrl ?? process.env.OPENAI_BASE_URL
+        : undefined;
+  const baseUrl = account?.baseUrl?.trim() || endpointOverride || descriptor.apiBaseUrl;
+
+  if (descriptor.transport === "anthropic-http") {
+    return new AnthropicHttpAdapter(baseUrl ?? "https://api.anthropic.com/v1", apiKey);
+  }
+  if (provider === "acp") {
     return new OpenAiHttpAdapter(
-      "openrouter",
-      "https://openrouter.ai/api/v1",
-      options.account?.apiKey ?? process.env.OPENROUTER_API_KEY,
+      "acp",
+      options.settings?.openAiBaseUrl ?? process.env.OPENAI_BASE_URL ?? "http://127.0.0.1:11434/v1",
+      apiKey,
     );
   }
-  if (provider === "ollama") {
-    return new OpenAiHttpAdapter("ollama", options.settings?.ollamaUrl ?? "http://127.0.0.1:11434/v1");
+  if (descriptor.transport === "openai-http") {
+    const fallback = provider === "openai-compatible" ? "https://api.openai.com/v1" : "";
+    const headers: Record<string, string> = provider === "openrouter"
+      ? { "http-referer": "https://opencrew.ai", "x-title": "OpenCrew" }
+      : {};
+    return new OpenAiHttpAdapter(provider, baseUrl ?? fallback, apiKey, headers);
   }
-  if (provider === "lmstudio") {
-    return new OpenAiHttpAdapter("lmstudio", options.settings?.lmStudioUrl ?? "http://127.0.0.1:1234/v1");
-  }
-  if (provider === "openai-compatible") {
-    return new OpenAiHttpAdapter(
-      "openai-compatible",
-      options.settings?.openAiBaseUrl ?? process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1",
-      options.account?.apiKey ?? options.settings?.openAiApiKey ?? process.env.OPENAI_API_KEY,
-    );
-  }
-  // "acp" is handled by the AcpRunner in the runtime, not a plain adapter.
-  return staticAdapters.get("opencode")!;
+  throw new Error(`Provider ${provider} does not use a direct HTTP adapter`);
 }
 
 export function isCliProvider(provider: ProviderId): boolean {
-  return staticAdapters.has(provider);
+  const descriptor = providerDescriptor(provider);
+  return descriptor.transport === "cli-json" || descriptor.transport === "cli-text";
 }

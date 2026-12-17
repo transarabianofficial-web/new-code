@@ -12,10 +12,27 @@ import type {
   BrowserStatus,
   BrowserTab,
   BrowserViewport,
+  DetectedBrowserChallenge,
 } from "@opencrew/contracts";
+import { CHALLENGE_EVAL_SCRIPT, computeWidgetCheckbox, parseChallengeEvaluation } from "./security-check";
 import { dataPaths } from "../paths";
+import { mcpEnvironmentWithoutControlCredentials } from "../providers/mcp-config";
+import { redactText } from "../redact";
 import { resolveChromium } from "./chromium";
+import {
+  assertBrowserNavigationUrl,
+  assertBrowserNavigationUrlAsync,
+  buildSafeChromiumArgs,
+  clampViewport,
+  sanitizeConsoleText,
+  sanitizeNetworkUrl,
+  shouldBlockBrowserSubrequest,
+  validateBrowserExpression,
+  validateSelector,
+} from "./security";
 import { id, now } from "../util";
+
+const MAX_BROWSER_TABS = 24;
 
 interface PendingCall {
   resolve: (value: unknown) => void;
@@ -34,9 +51,12 @@ interface PageSession {
   sessionId: string;
   /** Target id from CDP. */
   targetId: string;
+  browserContextId?: string;
+  explicitNavigateUrl?: string;
   viewport: BrowserViewport;
   console: BrowserConsoleEntry[];
   network: Map<string, BrowserNetworkEntry>;
+  requestUrls: Map<string, string>;
   screencasting: boolean;
   /** Frame ids acknowledged to keep the screencast flowing. */
   lastFrame?: number;
@@ -48,7 +68,8 @@ const DEFAULT_VIEWPORT: BrowserViewport = { width: 1280, height: 800, deviceScal
  * Headless Chromium browser runtime driven over the Chrome DevTools Protocol.
  *
  * One Chromium process hosts all tabs. Each tab is a page target with its own CDP session
- * so navigation, input, evaluation, screenshots, console and network capture stay isolated.
+ * and per-agent ephemeral BrowserContext so navigation, cookies, storage, input,
+ * evaluation, screenshots, console and network capture stay isolated.
  */
 export class CdpBrowserRuntime implements BrowserRuntime {
   readonly kind = "cdp" as const;
@@ -58,6 +79,7 @@ export class CdpBrowserRuntime implements BrowserRuntime {
   #nextId = 1;
   #sessions = new Map<string, PageSession>();
   #targetToTab = new Map<string, string>();
+  #agentContexts = new Map<string, string>();
   #frameListeners = new Set<(frame: BrowserFrame) => void>();
   #tabListeners = new Set<(tabs: BrowserTab[]) => void>();
   #executable: string | null = null;
@@ -92,34 +114,10 @@ export class CdpBrowserRuntime implements BrowserRuntime {
     }
     const executable = resolved.executable;
     this.#executable = executable;
-    await mkdir(this.#profileDir, { recursive: true });
-    const args = [
-      ...resolved.args.filter((arg) => !arg.startsWith("--headless")),
-      "--remote-debugging-port=0",
-      "--remote-debugging-address=127.0.0.1",
-      `--user-data-dir=${this.#profileDir}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-background-networking",
-      "--disable-component-update",
-      "--disable-default-apps",
-      "--disable-extensions",
-      "--disable-features=Translate,MediaRouter,OptimizationHints",
-      "--disable-sync",
-      "--metrics-recording-only",
-      "--no-pings",
-      "--password-store=basic",
-      "--use-mock-keychain",
-      "--hide-scrollbars",
-      "--mute-audio",
-      "--window-size=1280,800",
-      "--headless=new",
-      "--disable-gpu",
-      "--no-sandbox",
-      "about:blank",
-    ];
+    await mkdir(this.#profileDir, { recursive: true, mode: 0o700 });
+    const args = buildSafeChromiumArgs(resolved.args, this.#profileDir);
     const child = spawn(executable, args, {
-      env: { ...process.env, ...resolved.env, NO_COLOR: "1" },
+      env: mcpEnvironmentWithoutControlCredentials({ ...process.env, ...resolved.env, NO_COLOR: "1" }),
       stdio: ["ignore", "ignore", "pipe"],
     });
     this.#child = child;
@@ -149,12 +147,15 @@ export class CdpBrowserRuntime implements BrowserRuntime {
     await this.#connectBrowser(wsUrl);
     this.#connected = true;
     this.#restartCount = 0;
+    await this.#browserCall("Target.setDiscoverTargets", { discover: true }).catch(() => undefined);
+    await this.#browserCall("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => undefined);
     const version = await this.#browserCall<{ product?: string }>("Browser.getVersion").catch(() => null);
     this.#version = version?.product;
     child.on("exit", () => {
       this.#connected = false;
       this.#sessions.clear();
       this.#targetToTab.clear();
+      this.#agentContexts.clear();
       this.#emitTabs();
     });
   }
@@ -188,6 +189,14 @@ export class CdpBrowserRuntime implements BrowserRuntime {
   }
 
   async #onBrowserEvent(event: CdpEvent): Promise<void> {
+    if (event.method === "Target.targetCreated") {
+      const info = (event.params as { targetInfo?: { targetId?: string; type?: string; openerId?: string } })?.targetInfo;
+      if (info?.targetId && info.openerId && this.#targetToTab.has(info.openerId)) {
+        // Close unauthorized popups / window.open windows opened by untrusted pages.
+        void this.#browserCall("Target.closeTarget", { targetId: info.targetId }).catch(() => undefined);
+      }
+      return;
+    }
     if (event.method === "Target.targetDestroyed" || event.method === "Target.detachedFromTarget") {
       const targetId = String((event.params as { targetId?: string })?.targetId ?? "");
       const tabId = this.#targetToTab.get(targetId);
@@ -219,6 +228,22 @@ export class CdpBrowserRuntime implements BrowserRuntime {
   #onSessionEvent(session: PageSession, event: CdpEvent): void {
     const params = event.params ?? {};
     switch (event.method) {
+      case "Fetch.requestPaused": {
+        void this.#handleFetchPaused(session, params);
+        break;
+      }
+      case "Page.javascriptDialogOpening": {
+        const msg = sanitizeConsoleText(String(params.message ?? ""));
+        session.console.push({
+          tabId: session.tab.id,
+          level: "warning",
+          text: `[security] Auto-dismissed JS dialog (${String(params.type ?? "alert")}): ${msg}`,
+          at: now(),
+        });
+        if (session.console.length > 500) session.console.splice(0, session.console.length - 500);
+        void this.#sessionCall(session, "Page.handleJavaScriptDialog", { accept: false }).catch(() => undefined);
+        break;
+      }
       case "Page.frameNavigated": {
         const frame = params.frame as { url?: string; parentId?: string } | undefined;
         if (frame && !frame.parentId && frame.url) {
@@ -260,14 +285,13 @@ export class CdpBrowserRuntime implements BrowserRuntime {
       case "Runtime.consoleAPICalled": {
         const type = String(params.type ?? "log");
         const args = (params.args as { value?: unknown; description?: string }[] | undefined) ?? [];
-        const text = args
+        const rawText = args
           .map((arg) => (arg.value !== undefined ? String(arg.value) : arg.description ?? ""))
-          .join(" ")
-          .slice(0, 4_000);
+          .join(" ");
         session.console.push({
           tabId: session.tab.id,
           level: type === "error" ? "error" : type === "warning" ? "warning" : type === "debug" ? "debug" : type === "info" ? "info" : "log",
-          text,
+          text: sanitizeConsoleText(rawText),
           at: now(),
         });
         if (session.console.length > 500) session.console.splice(0, session.console.length - 500);
@@ -278,9 +302,10 @@ export class CdpBrowserRuntime implements BrowserRuntime {
         session.console.push({
           tabId: session.tab.id,
           level: "error",
-          text: (details?.exception?.description ?? details?.text ?? "Uncaught exception").slice(0, 4_000),
+          text: sanitizeConsoleText(details?.exception?.description ?? details?.text ?? "Uncaught exception"),
           at: now(),
         });
+        if (session.console.length > 500) session.console.splice(0, session.console.length - 500);
         break;
       }
       case "Network.requestWillBeSent": {
@@ -290,7 +315,7 @@ export class CdpBrowserRuntime implements BrowserRuntime {
         session.network.set(requestId, {
           tabId: session.tab.id,
           requestId,
-          url: request.url,
+          url: sanitizeNetworkUrl(request.url),
           method: request.method ?? "GET",
           startedAt: now(),
         });
@@ -323,6 +348,58 @@ export class CdpBrowserRuntime implements BrowserRuntime {
       }
       default:
         break;
+    }
+  }
+
+  async #handleFetchPaused(session: PageSession, params: Record<string, unknown>): Promise<void> {
+    const requestId = String(params.requestId ?? "");
+    if (!requestId) return;
+    const request = (params.request as { url?: string; headers?: Record<string, string> } | undefined) ?? {};
+    const requestUrl = String(request.url ?? "");
+    const redirectedRequestId = typeof params.redirectedRequestId === "string" ? params.redirectedRequestId : undefined;
+
+    try {
+      session.requestUrls.set(requestId, requestUrl);
+      if (session.requestUrls.size > 500) {
+        const oldest = session.requestUrls.keys().next().value;
+        if (oldest) session.requestUrls.delete(oldest);
+      }
+
+      const headers = request.headers ?? {};
+      const originHeader = headers.Origin ?? headers.origin ?? headers.Referer ?? headers.referer;
+      let initiatorOrigin: string | undefined;
+      if (originHeader) {
+        try {
+          initiatorOrigin = new URL(originHeader).origin;
+        } catch {
+          initiatorOrigin = undefined;
+        }
+      }
+      const redirectedFromUrl = redirectedRequestId ? session.requestUrls.get(redirectedRequestId) : undefined;
+      const blockedReason = await shouldBlockBrowserSubrequest({
+        requestUrl,
+        agentId: session.tab.agentId,
+        tabUrl: session.tab.url,
+        explicitNavigateUrl: session.explicitNavigateUrl,
+        initiatorOrigin,
+        redirectedFromUrl,
+        resourceType: typeof params.resourceType === "string" ? params.resourceType : undefined,
+      });
+
+      if (blockedReason) {
+        session.console.push({
+          tabId: session.tab.id,
+          level: "warning",
+          text: `[security] ${blockedReason}: ${sanitizeNetworkUrl(requestUrl)}`,
+          at: now(),
+        });
+        if (session.console.length > 500) session.console.splice(0, session.console.length - 500);
+        await this.#sessionCall(session, "Fetch.failRequest", { requestId, errorReason: "AccessDenied" }).catch(() => undefined);
+        return;
+      }
+      await this.#sessionCall(session, "Fetch.continueRequest", { requestId }).catch(() => undefined);
+    } catch {
+      await this.#sessionCall(session, "Fetch.failRequest", { requestId, errorReason: "AccessDenied" }).catch(() => undefined);
     }
   }
 
@@ -373,6 +450,7 @@ export class CdpBrowserRuntime implements BrowserRuntime {
     }
     this.#sessions.clear();
     this.#targetToTab.clear();
+    this.#agentContexts.clear();
   }
 
   async status(): Promise<BrowserStatus> {
@@ -390,13 +468,38 @@ export class CdpBrowserRuntime implements BrowserRuntime {
     return [...this.#sessions.values()].map((s) => ({ ...s.tab }));
   }
 
+  async #contextForAgent(agentId?: string): Promise<string | undefined> {
+    if (!agentId) return undefined;
+    const existing = this.#agentContexts.get(agentId);
+    if (existing) return existing;
+    const created = await this.#browserCall<{ browserContextId: string }>("Target.createBrowserContext", {
+      disposeOnDetach: true,
+    }).catch(() => null);
+    if (!created?.browserContextId) return undefined;
+    this.#agentContexts.set(agentId, created.browserContextId);
+    await this.#browserCall("Browser.setDownloadBehavior", {
+      behavior: "deny",
+      browserContextId: created.browserContextId,
+    }).catch(() => undefined);
+    return created.browserContextId;
+  }
+
   async createTab(input: { url?: string; agentId?: string; viewport?: BrowserViewport } = {}): Promise<BrowserTab> {
+    if (this.#sessions.size >= MAX_BROWSER_TABS) {
+      throw new Error(`Browser tab limit reached (${MAX_BROWSER_TABS})`);
+    }
+    const initialTarget = input.url && input.url !== "about:blank" ? normalizeUrl(input.url) : undefined;
+    if (initialTarget) {
+      await assertBrowserNavigationUrlAsync(initialTarget, { agentId: input.agentId });
+    }
     await this.start();
-    const viewport = { ...DEFAULT_VIEWPORT, ...input.viewport };
+    const viewport = clampViewport(input.viewport);
+    const browserContextId = await this.#contextForAgent(input.agentId);
     const { targetId } = await this.#browserCall<{ targetId: string }>("Target.createTarget", {
       url: "about:blank",
       width: viewport.width,
       height: viewport.height,
+      ...(browserContextId ? { browserContextId } : {}),
     });
     const { sessionId } = await this.#browserCall<{ sessionId: string }>("Target.attachToTarget", {
       targetId,
@@ -418,16 +521,22 @@ export class CdpBrowserRuntime implements BrowserRuntime {
       tab,
       sessionId,
       targetId,
+      browserContextId,
       viewport,
       console: [],
       network: new Map(),
+      requestUrls: new Map(),
       screencasting: false,
     };
     this.#sessions.set(tab.id, session);
     this.#targetToTab.set(targetId, tab.id);
     await this.#sessionCall(session, "Page.enable");
     await this.#sessionCall(session, "Runtime.enable");
+    await this.#sessionCall(session, "DOM.enable").catch(() => undefined);
     await this.#sessionCall(session, "Network.enable", { maxTotalBufferSize: 10_000_000 });
+    await this.#sessionCall(session, "Fetch.enable", {
+      patterns: [{ urlPattern: "*", requestStage: "Request" }],
+    });
     await this.#sessionCall(session, "Emulation.setDeviceMetricsOverride", {
       width: viewport.width,
       height: viewport.height,
@@ -436,8 +545,13 @@ export class CdpBrowserRuntime implements BrowserRuntime {
     });
     if (this.#screencast) await this.#startScreencast(session, viewport);
     this.#emitTabs();
-    if (input.url && input.url !== "about:blank") {
-      return this.navigate(tab.id, input.url);
+    if (initialTarget) {
+      try {
+        return await this.navigate(tab.id, initialTarget);
+      } catch (err) {
+        await this.closeTab(tab.id).catch(() => undefined);
+        throw err;
+      }
     }
     return { ...tab };
   }
@@ -473,6 +587,8 @@ export class CdpBrowserRuntime implements BrowserRuntime {
   async navigate(tabId: string, url: string): Promise<BrowserTab> {
     const session = this.#require(tabId);
     const target = normalizeUrl(url);
+    await assertBrowserNavigationUrlAsync(target, { agentId: session.tab.agentId });
+    session.explicitNavigateUrl = target;
     session.tab.loading = true;
     session.tab.error = undefined;
     session.tab.updatedAt = now();
@@ -517,6 +633,8 @@ export class CdpBrowserRuntime implements BrowserRuntime {
     const history = await this.#sessionCall<{ currentIndex: number; entries: { id: number; url: string }[] }>(session, "Page.getNavigationHistory");
     const entry = history.entries[history.currentIndex + delta];
     if (!entry) return { ...session.tab };
+    await assertBrowserNavigationUrlAsync(entry.url, { agentId: session.tab.agentId });
+    session.explicitNavigateUrl = entry.url;
     await this.#sessionCall(session, "Page.navigateToHistoryEntry", { entryId: entry.id });
     await this.#waitUntilReady(session, 30_000);
     session.tab.url = entry.url;
@@ -527,7 +645,7 @@ export class CdpBrowserRuntime implements BrowserRuntime {
 
   async setViewport(tabId: string, viewport: BrowserViewport): Promise<void> {
     const session = this.#require(tabId);
-    session.viewport = { ...session.viewport, ...viewport };
+    session.viewport = clampViewport({ ...session.viewport, ...viewport });
     await this.#sessionCall(session, "Emulation.setDeviceMetricsOverride", {
       width: session.viewport.width,
       height: session.viewport.height,
@@ -568,11 +686,12 @@ export class CdpBrowserRuntime implements BrowserRuntime {
 
   async evaluate(tabId: string, expression: string): Promise<{ ok: boolean; value?: unknown; error?: string }> {
     const session = this.#require(tabId);
+    const safeExpr = validateBrowserExpression(expression);
     const result = await this.#sessionCall<{
       result?: { value?: unknown; description?: string; subtype?: string };
       exceptionDetails?: { text?: string; exception?: { description?: string } };
     }>(session, "Runtime.evaluate", {
-      expression,
+      expression: safeExpr,
       returnByValue: true,
       awaitPromise: true,
       userGesture: true,
@@ -581,18 +700,19 @@ export class CdpBrowserRuntime implements BrowserRuntime {
     if (result.exceptionDetails) {
       return {
         ok: false,
-        error: result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "Evaluation failed",
+        error: redactText(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "Evaluation failed"),
       };
     }
-    const value = result.result?.value ?? result.result?.description;
-    return { ok: true, value };
+    const rawValue = result.result?.value ?? result.result?.description;
+    return { ok: true, value: redactStringsDeep(rawValue) };
   }
 
   async click(tabId: string, selector: string): Promise<void> {
     const session = this.#require(tabId);
+    const safeSelector = validateSelector(selector);
     const expression = `(() => {
-      const el = document.querySelector(${JSON.stringify(selector)});
-      if (!el) throw new Error('No element matches ' + ${JSON.stringify(selector)});
+      const el = document.querySelector(${JSON.stringify(safeSelector)});
+      if (!el) throw new Error('No element matches ' + ${JSON.stringify(safeSelector)});
       el.scrollIntoView({ block: 'center', inline: 'center' });
       const rect = el.getBoundingClientRect();
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
@@ -600,10 +720,10 @@ export class CdpBrowserRuntime implements BrowserRuntime {
     const point = await this.#sessionCall<{ result?: { value?: { x: number; y: number } }; exceptionDetails?: { text?: string } }>(
       session,
       "Runtime.evaluate",
-      { expression, returnByValue: true, awaitPromise: true },
+      { expression, returnByValue: true, awaitPromise: true, timeout: 10_000 },
     );
     if (point.exceptionDetails || !point.result?.value) {
-      throw new Error(`No element matches ${selector}`);
+      throw new Error(`No element matches ${safeSelector}`);
     }
     const { x, y } = point.result.value;
     await this.clickAt(tabId, x, y);
@@ -611,9 +731,30 @@ export class CdpBrowserRuntime implements BrowserRuntime {
 
   async clickAt(tabId: string, x: number, y: number): Promise<void> {
     const session = this.#require(tabId);
-    await this.#sessionCall(session, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-    await this.#sessionCall(session, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
-    await this.#sessionCall(session, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+    const cx = Number.isFinite(x) ? Math.max(0, Math.min(3840, x)) : 0;
+    const cy = Number.isFinite(y) ? Math.max(0, Math.min(2160, y)) : 0;
+    await this.#sessionCall(session, "Input.dispatchMouseEvent", { type: "mouseMoved", x: cx, y: cy });
+    await this.#sessionCall(session, "Input.dispatchMouseEvent", { type: "mousePressed", x: cx, y: cy, button: "left", clickCount: 1 });
+    await this.#sessionCall(session, "Input.dispatchMouseEvent", { type: "mouseReleased", x: cx, y: cy, button: "left", clickCount: 1 });
+    session.tab.lastActiveAt = now();
+  }
+
+  async drag(tabId: string, fromX: number, fromY: number, toX: number, toY: number): Promise<void> {
+    const session = this.#require(tabId);
+    const sx = Number.isFinite(fromX) ? Math.max(0, Math.min(3840, fromX)) : 0;
+    const sy = Number.isFinite(fromY) ? Math.max(0, Math.min(2160, fromY)) : 0;
+    const ex = Number.isFinite(toX) ? Math.max(0, Math.min(3840, toX)) : 0;
+    const ey = Number.isFinite(toY) ? Math.max(0, Math.min(2160, toY)) : 0;
+    await this.#sessionCall(session, "Input.dispatchMouseEvent", { type: "mouseMoved", x: sx, y: sy });
+    await this.#sessionCall(session, "Input.dispatchMouseEvent", { type: "mousePressed", x: sx, y: sy, button: "left", clickCount: 1 });
+    const steps = 10;
+    for (let i = 1; i <= steps; i++) {
+      const mx = Math.round(sx + ((ex - sx) * i) / steps);
+      const my = Math.round(sy + ((ey - sy) * i) / steps);
+      await this.#sessionCall(session, "Input.dispatchMouseEvent", { type: "mouseMoved", x: mx, y: my, buttons: 1 });
+      await delay(16);
+    }
+    await this.#sessionCall(session, "Input.dispatchMouseEvent", { type: "mouseReleased", x: ex, y: ey, button: "left", clickCount: 1 });
     session.tab.lastActiveAt = now();
   }
 
@@ -621,10 +762,10 @@ export class CdpBrowserRuntime implements BrowserRuntime {
     const session = this.#require(tabId);
     await this.#sessionCall(session, "Input.dispatchMouseEvent", {
       type: "mouseWheel",
-      x,
-      y,
-      deltaX,
-      deltaY,
+      x: Number.isFinite(x) ? Math.max(0, Math.min(3840, x)) : 0,
+      y: Number.isFinite(y) ? Math.max(0, Math.min(2160, y)) : 0,
+      deltaX: Number.isFinite(deltaX) ? Math.max(-5000, Math.min(5000, deltaX)) : 0,
+      deltaY: Number.isFinite(deltaY) ? Math.max(-5000, Math.min(5000, deltaY)) : 0,
     });
     session.tab.lastActiveAt = now();
   }
@@ -658,19 +799,26 @@ export class CdpBrowserRuntime implements BrowserRuntime {
         windowsVirtualKeyCode: mapped.vk,
         nativeVirtualKeyCode: mapped.vk,
       });
-    } else if (text ?? (key.length === 1 ? key : "")) {
-      await this.#sessionCall(session, "Input.insertText", { text: text ?? key });
+    } else {
+      const insertValue = (text ?? (key.length === 1 ? key : "")).slice(0, 10_000);
+      if (insertValue) {
+        await this.#sessionCall(session, "Input.insertText", { text: insertValue });
+      }
     }
     session.tab.lastActiveAt = now();
   }
 
   async type(tabId: string, selector: string, text: string, options: { submit?: boolean; clear?: boolean } = {}): Promise<void> {
-    const session = this.#require(tabId);
+    this.#require(tabId);
+    const safeSelector = validateSelector(selector);
+    if (typeof text !== "string" || text.length > 100_000) {
+      throw new Error("Input text must be a string up to 100 KB");
+    }
     const focus = await this.evaluate(
       tabId,
       `(() => {
-        const el = document.querySelector(${JSON.stringify(selector)});
-        if (!el) throw new Error('No element matches ' + ${JSON.stringify(selector)});
+        const el = document.querySelector(${JSON.stringify(safeSelector)});
+        if (!el) throw new Error('No element matches ' + ${JSON.stringify(safeSelector)});
         el.scrollIntoView({ block: 'center', inline: 'center' });
         el.focus();
         if (${options.clear ? "true" : "false"}) {
@@ -680,27 +828,29 @@ export class CdpBrowserRuntime implements BrowserRuntime {
         return true;
       })()`,
     );
-    if (!focus.ok) throw new Error(focus.error ?? `No element matches ${selector}`);
-    await this.#sessionCall(session, "Input.insertText", { text });
+    if (!focus.ok) throw new Error(focus.error ?? `No element matches ${safeSelector}`);
+    await this.#sessionCall(this.#require(tabId), "Input.insertText", { text });
     if (options.submit) {
-      await this.#sessionCall(session, "Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
-      await this.#sessionCall(session, "Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+      await this.#sessionCall(this.#require(tabId), "Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+      await this.#sessionCall(this.#require(tabId), "Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
     }
-    session.tab.lastActiveAt = now();
+    this.#require(tabId).tab.lastActiveAt = now();
   }
 
   async waitFor(tabId: string, selector: string, timeoutMs = 15_000): Promise<void> {
-    const session = this.#require(tabId);
-    const deadline = Date.now() + timeoutMs;
+    this.#require(tabId);
+    const safeSelector = validateSelector(selector);
+    const boundedTimeout = Number.isFinite(timeoutMs) ? Math.max(100, Math.min(60_000, timeoutMs)) : 15_000;
+    const deadline = Date.now() + boundedTimeout;
     while (Date.now() < deadline) {
       const result = await this.evaluate(
         tabId,
-        `Boolean(document.querySelector(${JSON.stringify(selector)}))`,
+        `Boolean(document.querySelector(${JSON.stringify(safeSelector)}))`,
       );
       if (result.ok && result.value === true) return;
       await delay(200);
     }
-    throw new Error(`Timed out waiting for ${selector}`);
+    throw new Error(`Timed out waiting for ${safeSelector}`);
   }
 
   async getContent(tabId: string): Promise<{ url: string; title: string; text: string; html: string }> {
@@ -717,14 +867,113 @@ export class CdpBrowserRuntime implements BrowserRuntime {
     return value;
   }
 
+  async detectChallenge(tabId: string): Promise<DetectedBrowserChallenge | null> {
+    const session = this.#require(tabId);
+    if (!session.tab.url.startsWith("http://") && !session.tab.url.startsWith("https://")) {
+      return null;
+    }
+    try {
+      const result = await this.#sessionCall<{ result?: { value?: unknown } }>(
+        session,
+        "Runtime.evaluate",
+        { expression: CHALLENGE_EVAL_SCRIPT, returnByValue: true, awaitPromise: false, timeout: 1_000 },
+        1_500,
+      );
+      const parsed = parseChallengeEvaluation(result?.result?.value);
+      if (!parsed.detected) return null;
+      if (!parsed.turnstileField || parsed.detected.puzzle) return parsed.detected;
+      const box = await this.#findTurnstileFrameBox(session);
+      if (!box) return parsed.detected.signal === "turnstile-field" ? null : parsed.detected;
+      return {
+        ...parsed.detected,
+        checkbox: computeWidgetCheckbox(box, parsed.viewport),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async #findTurnstileFrameBox(
+    session: PageSession,
+  ): Promise<{ left: number; top: number; width: number; height: number } | null> {
+    try {
+      const frameIds: string[] = [];
+      const collect = (node: { frame?: { id?: string }; childFrames?: unknown[] } | undefined) => {
+        if (!node) return;
+        if (node.frame?.id) frameIds.push(node.frame.id);
+        for (const child of node.childFrames ?? []) {
+          collect(child as { frame?: { id?: string }; childFrames?: unknown[] });
+        }
+      };
+      const treeRes = await this.#sessionCall<{ frameTree?: { frame?: { id?: string }; childFrames?: unknown[] } }>(
+        session,
+        "Page.getFrameTree",
+        {},
+        1_000,
+      ).catch(() => null);
+      collect(treeRes?.frameTree);
+      const targetRes = await this.#browserCall<{ targetInfos?: { targetId: string; type: string }[] }>(
+        "Target.getTargets",
+        {},
+        1_000,
+      ).catch(() => null);
+      for (const info of targetRes?.targetInfos ?? []) {
+        if (info.type === "iframe" && info.targetId) frameIds.push(info.targetId);
+      }
+      const rootId = treeRes?.frameTree?.frame?.id;
+      const candidateIds = Array.from(new Set(frameIds.filter((fid) => fid !== rootId))).slice(0, 12);
+      for (const frameId of candidateIds) {
+        const owner = await this.#sessionCall<{ backendNodeId?: number }>(session, "DOM.getFrameOwner", { frameId }, 800).catch(
+          () => null,
+        );
+        if (!owner?.backendNodeId) continue;
+        const described = await this.#sessionCall<{ node?: { attributes?: string[] } }>(
+          session,
+          "DOM.describeNode",
+          { backendNodeId: owner.backendNodeId },
+          800,
+        ).catch(() => null);
+        const attrs = described?.node?.attributes ?? [];
+        let src = "";
+        for (let i = 0; i < attrs.length - 1; i += 2) {
+          if (attrs[i] === "src") {
+            src = attrs[i + 1] ?? "";
+            break;
+          }
+        }
+        if (!/challenges\.cloudflare\.com/.test(src)) continue;
+        const model = await this.#sessionCall<{ model?: { border?: number[] } }>(
+          session,
+          "DOM.getBoxModel",
+          { backendNodeId: owner.backendNodeId },
+          800,
+        ).catch(() => null);
+        const border = model?.model?.border;
+        if (!Array.isArray(border) || border.length < 8) continue;
+        const xs = border.filter((_, idx) => idx % 2 === 0);
+        const ys = border.filter((_, idx) => idx % 2 === 1);
+        const left = Math.min(...xs);
+        const top = Math.min(...ys);
+        const width = Math.max(...xs) - left;
+        const height = Math.max(...ys) - top;
+        if (width > 20 && height > 20) return { left, top, width, height };
+      }
+    } catch {
+      // Ignore frame inspection failure
+    }
+    return null;
+  }
+
   consoleEntries(tabId: string, limit = 100): BrowserConsoleEntry[] {
     const session = this.#require(tabId);
-    return session.console.slice(-limit);
+    const bounded = Number.isFinite(limit) ? Math.max(1, Math.min(500, Math.floor(limit))) : 100;
+    return session.console.slice(-bounded);
   }
 
   networkEntries(tabId: string, limit = 100): BrowserNetworkEntry[] {
     const session = this.#require(tabId);
-    return [...session.network.values()].slice(-limit);
+    const bounded = Number.isFinite(limit) ? Math.max(1, Math.min(500, Math.floor(limit))) : 100;
+    return [...session.network.values()].slice(-bounded);
   }
 
   onFrame(listener: (frame: BrowserFrame) => void): () => void {
@@ -788,11 +1037,41 @@ export function findChromiumExecutable(env: NodeJS.ProcessEnv = process.env): st
 }
 
 export function normalizeUrl(input: string): string {
+  if (/[\x00-\x1f\x7f]/.test(input)) {
+    throw new Error("Blocked browser URL containing control characters");
+  }
   const trimmed = input.trim();
-  if (!trimmed) return "about:blank";
-  if (/^(https?:\/\/|about:|file:|data:)/i.test(trimmed)) return trimmed;
-  if (/^[\w-]+(\.[\w-]+)+([/?#].*)?$/i.test(trimmed)) return `https://${trimmed}`;
+  if (!trimmed || trimmed === "about:blank") return "about:blank";
+  if (/^(?:file|javascript|vbscript|chrome|chrome-extension|chrome-untrusted|devtools|view-source|blob|filesystem|about):/i.test(trimmed)) {
+    throw new Error(`Blocked unsafe URL scheme in browser navigation`);
+  }
+  if (/^(https?:\/\/|data:text\/(?:html|plain)|data:image\/(?:png|jpeg|webp|gif))/i.test(trimmed)) {
+    assertBrowserNavigationUrl(trimmed);
+    return trimmed;
+  }
+  if (/^data:/i.test(trimmed)) {
+    throw new Error("Blocked non-text/non-image data URL in browser navigation");
+  }
+  if (/^[\w-]+(\.[\w-]+)+([/?#].*)?$/i.test(trimmed)) {
+    const candidate = `https://${trimmed}`;
+    assertBrowserNavigationUrl(candidate);
+    return candidate;
+  }
   return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
+}
+
+function redactStringsDeep(value: unknown, depth = 0): unknown {
+  if (depth > 16 || value === null || value === undefined) return value;
+  if (typeof value === "string") return redactText(value);
+  if (Array.isArray(value)) return value.map((item) => redactStringsDeep(item, depth + 1));
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = redactStringsDeep(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
 }
 
 function delay(ms: number): Promise<void> {

@@ -1,5 +1,7 @@
 export * from "./cdp";
+export * from "./security-check";
 export * from "./service";
+export * from "./security";
 
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -26,7 +28,7 @@ export function browserMcpConfig(env: {
     args: env.args ?? bridge.args,
     env: {
       OPENCREW_BROWSER_URL: env.serverUrl,
-      OPENCREW_BROWSER_TOKEN: env.token,
+      OPENCREW_BROWSER_TOKEN: "",
       ...(env.agentId ? { OPENCREW_AGENT_ID: env.agentId } : {}),
     },
   });

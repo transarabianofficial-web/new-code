@@ -4,7 +4,7 @@ import type { LibraryCategory, LibraryFile, LibraryListing } from "@opencrew/con
 import type { AgentRuntime } from "./runtime";
 import type { Store } from "./store";
 
-const SYSTEM_INSTRUCTION_FILES = new Set(["AGENTS.md", "CLAUDE.md", "GEMINI.md"]);
+const SYSTEM_INSTRUCTION_FILES = new Set(["AGENTS.md", "CLAUDE.md", "GEMINI.md", "REVIEW.md"]);
 
 const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"]);
 const SPREADSHEET_EXTS = new Set([".xlsx", ".xls", ".csv", ".tsv", ".ods", ".numbers"]);

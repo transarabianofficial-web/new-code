@@ -1,4 +1,4 @@
-import type { Agent, AgentStep, ProviderId, TurnUsage } from "@opencrew/contracts";
+import type { Agent, AgentStep, ProviderId, TaskPlanEntry, TurnUsage } from "@opencrew/contracts";
 
 export interface RunContext {
   agent: Agent;
@@ -15,10 +15,14 @@ export interface RunContext {
   mcpServers: import("@opencrew/contracts").McpServer[];
   signal: AbortSignal;
   onStep: (step: AgentStep) => void;
+  /** Native provider plan updates; statuses are provider-reported, not verified. */
+  onPlan?: (entries: TaskPlanEntry[]) => void;
   onText: (text: string) => void;
   onSessionId: (sessionId: string) => void;
   onUsage: (usage: TurnUsage) => void;
   onLog: (line: string) => void;
+  /** Optional live human review for ACP permission requests. */
+  onPermission?: (request: { options: { optionId: string; kind: string }[]; toolCall?: unknown; signal?: AbortSignal }) => Promise<{ outcome: "selected"; optionId: string } | { outcome: "cancelled" }>;
 }
 
 export interface RunResult {
@@ -30,6 +34,8 @@ export interface RunResult {
   /** True when output suggests the task is unfinished. */
   stoppedEarly?: boolean;
   stopReason?: string;
+  /** Structured provider-level error, independent of the process exit code. */
+  providerError?: string;
   exitCode: number | null;
 }
 

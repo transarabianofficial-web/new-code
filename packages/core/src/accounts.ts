@@ -1,28 +1,30 @@
 import type { ModelOption, ProviderAccount, ProviderId } from "@opencrew/contracts";
-import { modelsForProvider as builtinModelsForProvider, PROVIDERS } from "@opencrew/contracts";
+import {
+  isFreeModelName,
+  modelsForProvider as builtinModelsForProvider,
+  providerDescriptor,
+  PROVIDERS,
+} from "@opencrew/contracts";
 import { adapterFor } from "./providers";
 import { listGeminiModels } from "./providers/gemini";
+import { listAnthropicModels } from "./providers/anthropic-http";
 import { listOpenCodeModels, openCodeLoggedIn } from "./providers/opencode";
 import { listOpenAiModels } from "./providers/openai-http";
 import type { Store } from "./store";
 import { id, now } from "./util";
 
-/**
- * Account pool. OpenCrew supports up to 100 accounts per provider with two strategies:
- *  - fill-first: keep using the first healthy account until it is limited.
- *  - spread: pick the account with the most headroom.
- */
+/** Account pools retain the configured fill-first or least-used selection strategy. */
 export class AccountPool {
   constructor(private readonly store: Store) {}
 
   accountsFor(provider: ProviderId): ProviderAccount[] {
     return this.store.accounts
-      .filter((a) => a.provider === provider)
+      .filter((account) => account.provider === provider)
       .sort((a, b) => b.priority - a.priority || a.createdAt.localeCompare(b.createdAt));
   }
 
   select(provider: ProviderId): ProviderAccount | undefined {
-    const accounts = this.accountsFor(provider).filter((a) => a.status !== "error" && a.status !== "needs-login");
+    const accounts = this.accountsFor(provider).filter((account) => account.status !== "error" && account.status !== "needs-login");
     if (accounts.length === 0) return undefined;
     if (this.store.settings.accountPoolStrategy === "spread") {
       return [...accounts].sort((a, b) => (a.usage?.usedPct ?? 0) - (b.usage?.usedPct ?? 0))[0];
@@ -41,20 +43,23 @@ export class AccountPool {
 
   async refreshStatuses(): Promise<void> {
     for (const descriptor of PROVIDERS) {
-      const adapter = adapterFor(descriptor.id);
-      if (descriptor.transport === "cli-json" || descriptor.transport === "cli-text") {
-        const status = await adapter.detect().catch(() => ({ installed: false as boolean, version: undefined as string | undefined, detail: undefined as string | undefined }));
-        const accounts = this.accountsFor(descriptor.id);
-        if (accounts.length === 0) continue;
-        for (const account of accounts) {
-          if (descriptor.authKind === "none") {
-            account.status = status.installed ? "connected" : "needs-login";
-            account.statusMessage = status.installed ? status.version : status.detail;
-          } else if (account.kind === "api-key" && !account.apiKey) {
-            account.status = "needs-login";
-          }
-          this.store.upsertAccount(account);
+      const accounts = this.accountsFor(descriptor.id);
+      if (accounts.length === 0 || descriptor.transport === "acp") continue;
+      for (const account of accounts) {
+        const hasUnauthenticatedCustomEndpoint = descriptor.id === "openai-compatible" && Boolean(account.baseUrl?.trim());
+        const hasKey = Boolean(account.apiKey || (!hasUnauthenticatedCustomEndpoint && descriptor.apiKeyEnv && process.env[descriptor.apiKeyEnv]));
+        const status: { installed: boolean; version?: string; detail?: string } = await adapterFor(descriptor.id, { account }).detect().catch(() => ({ installed: false }));
+        if (descriptor.authKind === "api-key" && !hasKey && !hasUnauthenticatedCustomEndpoint) {
+          account.status = "needs-login";
+          account.statusMessage = `Add a key for ${descriptor.name}`;
+        } else if (descriptor.authKind === "none" || descriptor.authKind === "local") {
+          account.status = status.installed ? "connected" : "needs-login";
+          account.statusMessage = status.installed ? status.version : status.detail;
+        } else {
+          account.status = status.installed ? "connected" : "error";
+          account.statusMessage = status.version ?? status.detail;
         }
+        this.store.upsertAccount(account);
       }
     }
     const opencodeAccounts = this.accountsFor("opencode");
@@ -71,14 +76,14 @@ export class AccountPool {
   ensureDefaultAccounts(): void {
     for (const descriptor of PROVIDERS) {
       if (this.accountsFor(descriptor.id).length > 0) continue;
-      if (descriptor.id === "openai-compatible" || descriptor.id === "lmstudio") continue;
+      if (descriptor.id === "openai-compatible" || descriptor.id === "lmstudio" || descriptor.id === "acp") continue;
       const account: ProviderAccount = {
         id: id("acct"),
         provider: descriptor.id,
         label: descriptor.name,
         kind: descriptor.authKind === "api-key" ? "api-key" : descriptor.authKind === "local" || descriptor.authKind === "none" ? "none" : "oauth",
         priority: 0,
-        status: "unknown",
+        status: descriptor.apiKeyEnv && process.env[descriptor.apiKeyEnv] ? "connected" : "unknown",
         createdAt: now(),
       };
       this.store.upsertAccount(account);
@@ -89,66 +94,90 @@ export class AccountPool {
 export async function providerStatuses(): Promise<
   { provider: ProviderId; installed: boolean; version?: string; binaryPath?: string; detail?: string }[]
 > {
-  return Promise.all(
-    PROVIDERS.map(async (descriptor) => {
-      if (descriptor.transport === "openai-http") {
-        const adapter = adapterFor(descriptor.id);
-        const status = await adapter.detect().catch(() => ({ installed: false }));
+  return Promise.all(PROVIDERS.map(async (descriptor) => {
+    if (descriptor.transport === "acp") {
+      return { provider: descriptor.id, installed: true, detail: "Configure a command per agent" };
+    }
+    if (descriptor.transport === "openai-http" || descriptor.transport === "anthropic-http") {
+      if (descriptor.authKind === "local") {
+        const status = await adapterFor(descriptor.id).detect().catch(() => ({ installed: false }));
         return { provider: descriptor.id, ...status };
       }
-      if (descriptor.transport === "acp") {
-        return { provider: descriptor.id, installed: true, detail: "Configure a command per agent" };
-      }
-      const adapter = adapterFor(descriptor.id);
-      const status = await adapter.detect().catch(() => ({ installed: false }));
-      return { provider: descriptor.id, ...status };
-    }),
-  );
+      const hasEnvironmentKey = Boolean(descriptor.apiKeyEnv && process.env[descriptor.apiKeyEnv]);
+      return {
+        provider: descriptor.id,
+        installed: true,
+        detail: hasEnvironmentKey ? "Direct API integration available" : "Add an API key in Provider Accounts",
+      };
+    }
+    const status = await adapterFor(descriptor.id).detect().catch(() => ({ installed: false }));
+    return { provider: descriptor.id, ...status };
+  }));
+}
+
+function openSourceModel(idValue: string): boolean {
+  return /deepseek|qwen|llama|gemma|mistral|nemotron|gpt-oss|glm|phi|codestral/i.test(idValue);
 }
 
 export async function modelsForProvider(
   provider: ProviderId,
+  account?: ProviderAccount,
 ): Promise<{ id: string; name: string; free?: boolean; openSource?: boolean; description?: string }[]> {
   if (provider === "opencode") return listOpenCodeModels();
   if (provider === "gemini") return listGeminiModels();
-
+  const descriptor = providerDescriptor(provider);
   const builtins: ModelOption[] = [...builtinModelsForProvider(provider)];
   const mergeWithBuiltins = (live: { id: string; name: string }[]) => {
-    const seen = new Set(builtins.map((m) => m.id.toLowerCase()));
-    const merged: { id: string; name: string; free?: boolean; openSource?: boolean; description?: string }[] = builtins.map((m) => ({
-      id: m.id,
-      name: m.name,
-      free: m.free,
-      openSource: m.openSource,
-      description: m.description,
+    const seen = new Set(builtins.map((model) => model.id.toLowerCase()));
+    const merged: { id: string; name: string; free?: boolean; openSource?: boolean; description?: string }[] = builtins.map((model) => ({
+      id: model.id,
+      name: model.name,
+      free: model.free,
+      openSource: model.openSource,
+      description: model.description,
     }));
-    for (const m of live) {
-      if (seen.has(m.id.toLowerCase())) continue;
-      seen.add(m.id.toLowerCase());
+    for (const model of live) {
+      if (seen.has(model.id.toLowerCase())) continue;
+      seen.add(model.id.toLowerCase());
       merged.unshift({
-        id: m.id,
-        name: m.name,
-        free: provider === "ollama" || provider === "lmstudio" || m.id.endsWith(":free"),
-        openSource: provider === "ollama" || provider === "lmstudio" || /deepseek|qwen|llama|gemma|mistral|nemotron|gpt-oss/i.test(m.id),
+        id: model.id,
+        name: model.name,
+        free: provider === "ollama" || provider === "lmstudio" || isFreeModelName(model.id),
+        openSource: provider === "ollama" || provider === "lmstudio" || openSourceModel(model.id),
       });
     }
     return merged;
   };
 
-  if (provider === "ollama") return mergeWithBuiltins(await listOpenAiModels(process.env.OLLAMA_URL ?? "http://127.0.0.1:11434/v1"));
-  if (provider === "lmstudio") return mergeWithBuiltins(await listOpenAiModels(process.env.LMSTUDIO_URL ?? "http://127.0.0.1:1234/v1"));
-  if (provider === "openrouter") {
-    const live = await listOpenAiModels("https://openrouter.ai/api/v1", process.env.OPENROUTER_API_KEY);
-    return mergeWithBuiltins(live.filter((m) => m.id.endsWith(":free")).slice(0, 30));
+  const ownsCustomEndpoint = provider === "openai-compatible" && Boolean(account?.baseUrl?.trim());
+  const apiKey = account?.apiKey && !account.apiKey.startsWith("••••")
+    ? account.apiKey
+    : !ownsCustomEndpoint && descriptor.apiKeyEnv ? process.env[descriptor.apiKeyEnv] : undefined;
+  const baseUrl = account?.baseUrl?.trim()
+    || (provider === "openai-compatible" ? process.env.OPENAI_BASE_URL : undefined)
+    || (provider === "ollama" ? process.env.OLLAMA_URL ?? "http://127.0.0.1:11434/v1" : undefined)
+    || (provider === "lmstudio" ? process.env.LMSTUDIO_URL ?? "http://127.0.0.1:1234/v1" : undefined)
+    || descriptor.apiBaseUrl;
+
+  if (descriptor.transport === "anthropic-http") {
+    const live = await listAnthropicModels(baseUrl ?? "https://api.anthropic.com/v1", apiKey);
+    return mergeWithBuiltins(live);
   }
-  if (provider === "openai-compatible") {
-    return listOpenAiModels(process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1", process.env.OPENAI_API_KEY);
+  if (descriptor.transport === "openai-http" && baseUrl) {
+    // Remote providers that require a key retain their curated/free catalog when no
+    // account is configured. An explicitly configured compatible endpoint may be
+    // unauthenticated, as is common for local vLLM/llama.cpp/LocalAI servers.
+    const hasUnauthenticatedCustomEndpoint = provider === "openai-compatible" && Boolean(account?.baseUrl?.trim() || process.env.OPENAI_BASE_URL?.trim());
+    if (descriptor.authKind === "api-key" && !apiKey && !hasUnauthenticatedCustomEndpoint) return mergeWithBuiltins([]);
+    const extraHeaders: Record<string, string> = provider === "openrouter"
+      ? { "http-referer": "https://opencrew.ai", "x-title": "OpenCrew" }
+      : {};
+    const live = await listOpenAiModels(baseUrl, apiKey, extraHeaders);
+    // Groq's /models endpoint also includes transcription, speech, and guard models.
+    const chatModels = provider === "groq"
+      ? live.filter(({ id: modelId }) => !/(?:whisper|orpheus|prompt.?guard)/i.test(modelId))
+      : live;
+    return mergeWithBuiltins(chatModels);
   }
-  return builtins.map((m) => ({
-    id: m.id,
-    name: m.name,
-    free: m.free,
-    openSource: m.openSource,
-    description: m.description,
-  }));
+  return mergeWithBuiltins([]);
 }

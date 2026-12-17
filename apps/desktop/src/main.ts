@@ -12,9 +12,31 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { startServer } from "@opencrew/server/server";
-import { setBrowserRuntimeFactory, setBrowserService, browserService, BrowserService } from "@opencrew/core";
-import { ElectronBrowserRuntime, type ElectronBrowserHost, type ElectronTabHandle } from "@opencrew/core";
+import {
+  assertBrowserNavigationUrl,
+  BrowserService,
+  ElectronBrowserRuntime,
+  registerProtectedBrowserOrigin,
+  setBrowserRuntimeFactory,
+  setBrowserService,
+  unregisterProtectedBrowserOrigin,
+  type ElectronBrowserHost,
+  type ElectronTabHandle,
+} from "@opencrew/core";
 import type { ElectronLike, BaseWindowLike, WebContentsViewLike } from "./electron-shim";
+
+function isSafeDesktopNavigationUrl(rawUrl: string, agentId?: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed === "about:blank") return true;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    assertBrowserNavigationUrl(trimmed, { agentId });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 async function loadElectron(): Promise<ElectronLike> {
   const moduleName = "electron";
@@ -41,12 +63,18 @@ function makeHost(electron: ElectronLike, window: BaseWindowLike): ElectronBrows
   window.on("resize", layout);
 
   return {
-    async createTab({ url, show, width, height }) {
+    async createTab({ url, show, width, height, agentId }) {
+      const partition = agentId
+        ? `opencrew-agent-${agentId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "agent"}`
+        : undefined;
       const view = new electron.WebContentsView({
         webPreferences: {
           sandbox: true,
           contextIsolation: true,
           nodeIntegration: false,
+          webSecurity: true,
+          allowRunningInsecureContent: false,
+          ...(partition ? { partition } : {}),
         },
       });
       const id = `electron_tab_${Date.now().toString(36)}_${++sequence}`;
@@ -56,9 +84,23 @@ function makeHost(electron: ElectronLike, window: BaseWindowLike): ElectronBrows
       visibleTabId = show ? id : null;
       layout();
       const wc = view.webContents;
+      wc.session?.setPermissionRequestHandler?.((_wc, _permission, callback) => callback(false));
+      wc.setWindowOpenHandler?.(() => ({ action: "deny" }));
+      const guardNav = (event: unknown, targetUrl: unknown) => {
+        if (typeof targetUrl === "string" && !isSafeDesktopNavigationUrl(targetUrl, agentId)) {
+          (event as { preventDefault?: () => void })?.preventDefault?.();
+        }
+      };
+      wc.on("will-navigate", guardNav);
+      wc.on("will-redirect", guardNav);
       const handle: ElectronTabHandle = {
         id,
-        loadURL: (target) => wc.loadURL(target),
+        loadURL: (target) => {
+          if (!isSafeDesktopNavigationUrl(target, agentId)) {
+            return Promise.reject(new Error(`Blocked unsafe navigation URL: ${target}`));
+          }
+          return wc.loadURL(target);
+        },
         reload: () => wc.reload(),
         goBack: () => wc.goBack(),
         goForward: () => wc.goForward(),
@@ -79,7 +121,7 @@ function makeHost(electron: ElectronLike, window: BaseWindowLike): ElectronBrows
         insertText: (text) => wc.insertText(text),
         focus: () => wc.focus(),
       };
-      if (url && url !== "about:blank") await wc.loadURL(url);
+      if (url && url !== "about:blank" && isSafeDesktopNavigationUrl(url, agentId)) await wc.loadURL(url);
       void width;
       void height;
       return handle;
@@ -97,6 +139,13 @@ async function main(): Promise<void> {
     height: 920,
     title: "OpenCrew",
     backgroundColor: "#0b0d12",
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+    },
   });
 
   const host = makeHost(electron, window);
@@ -108,13 +157,36 @@ async function main(): Promise<void> {
 
   const staticDir = process.env.OPENCREW_WEB_DIR ?? resolve(import.meta.dirname, "../../web/dist");
   const server = await startServer({ port, host: "127.0.0.1", staticDir: existsSync(staticDir) ? staticDir : undefined });
-  await window.loadURL(`http://127.0.0.1:${server.port}`);
+  const appOrigin = `http://127.0.0.1:${server.port}`;
+  registerProtectedBrowserOrigin(appOrigin);
+  window.webContents?.setWindowOpenHandler?.((details) => {
+    if (isSafeDesktopNavigationUrl(details.url) && /^https?:\/\//i.test(details.url)) {
+      void electron.shell?.openExternal(details.url);
+    }
+    return { action: "deny" };
+  });
+  const guardShellNav = (event: unknown, targetUrl: unknown) => {
+    if (typeof targetUrl !== "string") return;
+    let sameOrigin = false;
+    try {
+      sameOrigin = new URL(targetUrl).origin === appOrigin;
+    } catch {
+      sameOrigin = false;
+    }
+    if (!sameOrigin) {
+      (event as { preventDefault?: () => void })?.preventDefault?.();
+    }
+  };
+  window.webContents?.on("will-navigate", guardShellNav);
+  window.webContents?.on("will-redirect", guardShellNav);
+  await window.loadURL(appOrigin);
   window.show();
 
   electron.app.on("window-all-closed", () => {
     if (process.platform !== "darwin") electron.app.quit();
   });
   electron.app.on("before-quit", () => {
+    unregisterProtectedBrowserOrigin(appOrigin);
     void server.close();
   });
 }

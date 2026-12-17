@@ -1,0 +1,7 @@
+# Skill bundle security review
+
+The existing OpenCrew skill scanner checks individual skill and MCP inputs for known patterns and is used in existing import paths. Cisco AI Defense's [Skill Scanner](https://github.com/cisco-ai-defense/skill-scanner), reviewed at commit `86d13d3c8d77e8fbf7f1d9890dbc31528ecdb5b7` (Apache-2.0), also describes multi-file behavioral analysis and highlights the limits of static scanning.
+
+OpenCrew's independently written `sec_scan_skill_bundle` tool, available on `mcp_security_guard`, accepts an explicit array of `{path, content}` text files. It reports file/line indicators when sensitive-access and network patterns co-occur, even in different files. It does not return source lines, execute the supplied content, fetch files, or modify the workspace. Input is capped at 64 files, 256 KiB per file, and 1 MiB total; output indicators are capped as well. Callers must supply all files they want reviewed.
+
+**This is an advisory heuristic, not Cisco's scanner or dataflow analysis.** Co-occurrence does not establish that files are related, code executes, credentials leave the machine, or intent is malicious; comments and legitimate code may trigger findings. No finding does not establish safety. The tool does not automatically run during imports or block installation. Review results alongside the existing per-file scanner and manual analysis. Cisco's scanner supports additional AST/dataflow, optional LLM and other analyzers that this tool does not implement; no equivalence or detection rate is claimed.

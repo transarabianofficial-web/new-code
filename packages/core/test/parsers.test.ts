@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseOpenCodeLine, parseOpenCodeFinal, detectStoppedEarly } from "../src/providers/opencode";
+import { detectStoppedEarly, parseOpenCodeFinal, parseOpenCodeLine } from "../src/providers/opencode";
 import { parseGeminiLine } from "../src/providers/gemini";
 import { parseClaudeLine } from "../src/providers/claude";
 import { parseCodexLine } from "../src/providers/codex";
@@ -18,27 +18,21 @@ test("opencode: text, session, tool, usage events", () => {
     JSON.stringify({ type: "tool_use", part: { tool: "bash", state: { status: "completed", input: { command: "ls -la" }, output: "a\nb" } } }),
     JSON.stringify({ type: "step_finish", part: { cost: 0.0042, tokens: { input: 100, output: 20 } } }),
   ]);
-  const text = events.find((e) => e.type === "text");
-  assert.deepEqual(text, { type: "text", text: "Hello" });
-  assert.ok(events.some((e) => e.type === "session" && e.sessionId === "ses_1"));
-  const step = events.find((e) => e.type === "step" && e.step.kind === "command");
-  assert.ok(step && step.type === "step" && step.step.title.includes("ls -la"));
-  const usage = events.find((e) => e.type === "usage");
-  assert.ok(usage && usage.type === "usage" && usage.usage.inputTokens === 100 && usage.usage.costUsd === 0.0042);
+  assert.ok(events.some((event) => event.type === "text" && event.text === "Hello"));
+  assert.ok(events.some((event) => event.type === "session" && event.sessionId === "ses_1"));
+  assert.ok(events.some((event) => event.type === "step" && event.step.kind === "command" && event.step.title.includes("ls -la")));
+  assert.ok(events.some((event) => event.type === "usage" && event.usage.inputTokens === 100 && event.usage.costUsd === 0.0042));
 });
 
-test("opencode: final parser extracts text from json stream", () => {
+test("opencode: final parser and stopped-early detection", () => {
   const stdout = [
     JSON.stringify({ type: "text", part: { text: "Part one. " } }),
-    JSON.stringify({ type: "text", part: { text: "Part two." }, sessionID: "s2" }),
+    JSON.stringify({ type: "text", part: { text: "Part two." }, sessionID: "ses_final" }),
   ].join("\n");
   const events: ParsedEvent[] = [];
-  const result = parseOpenCodeFinal(stdout, (e) => events.push(e));
+  const result = parseOpenCodeFinal(stdout, (event) => events.push(event));
   assert.equal(result.text, "Part one. Part two.");
-  assert.equal(result.sessionId, "s2");
-});
-
-test("opencode: stopped-early detection", () => {
+  assert.equal(result.sessionId, "ses_final");
   assert.equal(detectStoppedEarly("I fixed the bug. Would you like me to add tests?"), true);
   assert.equal(detectStoppedEarly("Done. All tests pass. DONE"), false);
 });
@@ -86,4 +80,14 @@ test("codex: thread, command, file change, turn usage", () => {
   assert.ok(events.some((e) => e.type === "step" && e.step.kind === "command"));
   assert.ok(events.some((e) => e.type === "step" && e.step.path === "a.ts"));
   assert.ok(events.some((e) => e.type === "usage" && e.usage.inputTokens === 7));
+});
+
+test("codex distinguishes transient error events from a failed turn", () => {
+  const events = collect(parseCodexLine, [
+    JSON.stringify({ type: "error", message: "reconnecting" }),
+    JSON.stringify({ type: "turn.completed" }),
+  ]);
+  assert.ok(events.some((event) => event.type === "step" && event.step.detail === "reconnecting"));
+  assert.equal(events.some((event) => event.type === "error"), false);
+  assert.ok(collect(parseCodexLine, [JSON.stringify({ type: "turn.failed", error: { message: "failed" } })]).some((event) => event.type === "error"));
 });

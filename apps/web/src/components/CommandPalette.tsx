@@ -76,6 +76,8 @@ export function CommandPaletteModal({
   const items = useMemo(() => {
     const q = query.trim().toLowerCase();
     const entries: { id: string; group: string; label: string; sub?: string; icon: React.ReactNode; run: () => void }[] = [
+      { id: "nav-command-center", group: "Views", label: "Command Center", sub: "Inbox approvals, fleet healthcheck & shared brain", icon: <Section3DIcon name="tasks" size="xs" />, run: () => store.setView({ kind: "command-center" }) },
+      { id: "nav-marketplace", group: "Views", label: "Crew Marketplace", sub: "24+ ready bots, Dr. Eggbot Architect & safe template export", icon: <Section3DIcon name="agents" size="xs" />, run: () => store.setView({ kind: "marketplace" }) },
       { id: "nav-teams", group: "Views", label: "Agent Teams", sub: "Multi-agent crews & Create -> Trial -> Validate -> Recheck quality loops", icon: <Section3DIcon name="teams" size="xs" />, run: () => store.setView({ kind: "teams" }) },
       { id: "nav-workflows", group: "Views", label: "Workflows", sub: "Templates, canvas & schedules", icon: <Section3DIcon name="workflows" size="xs" />, run: () => store.setView({ kind: "workflows" }) },
       { id: "nav-threads", group: "Views", label: "Threads", sub: "Triage & quick dispatch", icon: <Section3DIcon name="threads" size="xs" />, run: () => store.setView({ kind: "threads" }) },
@@ -86,7 +88,8 @@ export function CommandPaletteModal({
       { id: "nav-browser", group: "Views", label: "Virtual Browser", sub: "Live Chromium & Computer Use", icon: <Section3DIcon name="browser" size="xs" />, run: () => store.setView({ kind: "browser" }) },
       { id: "nav-agents", group: "Views", label: "Agents", sub: "Manage AI teammates", icon: <Section3DIcon name="agents" size="xs" />, run: () => store.setView({ kind: "agents" }) },
       { id: "nav-tasks", group: "Views", label: "Tasks", sub: "Queue & running turns", icon: <Section3DIcon name="tasks" size="xs" />, run: () => store.setView({ kind: "tasks" }) },
-      { id: "nav-rea", group: "Views", label: "REA Lab", sub: "Reverse engineering analysis", icon: <Section3DIcon name="rea" size="xs" />, run: () => store.setView({ kind: "rea" }) },
+      { id: "nav-rea", group: "Views", label: "Craft & REA Studio", sub: "Clean-Room & Deep reverse engineering, Evidence Ledger & Parity", icon: <Section3DIcon name="rea" size="xs" />, run: () => store.setView({ kind: "rea" }) },
+      { id: "nav-security", group: "Views", label: "Security Posture & Guardrails", sub: "Agentic/MCP guardrails, built-in skill package scanner, DLP, audit & access controls", icon: <Section3DIcon name="providers" size="xs" />, run: () => store.setView({ kind: "security" }) },
       { id: "nav-settings", group: "Views", label: "Your settings", sub: "Appearance, voice, profile, notifications", icon: <Section3DIcon name="settings" size="xs" />, run: () => store.setView({ kind: "settings", scope: "user", tab: "general" }) },
       { id: "nav-server-settings", group: "Views", label: "Local server settings", sub: "Providers, privacy, account pool, skills", icon: <Section3DIcon name="providers" size="xs" />, run: () => store.setView({ kind: "settings", scope: "server", tab: "server-general" }) },
       { id: "act-new-agent", group: "Actions", label: "New AI teammate", sub: "Create an agent", icon: <Plus size={15} />, run: onNewAgent },

@@ -1,6 +1,12 @@
+import { normalizeAcpPlan } from "../task-plan";
+import { resolveAcpPermission } from "./acp-permissions";
 import type { ProviderId } from "@opencrew/contracts";
 import { spawn, type ChildProcess } from "node:child_process";
+import { realpathSync, statSync } from "node:fs";
+import { resolve } from "node:path";
+import { resolveRealPathInsideRoot } from "../path-safety";
 import { id, now } from "../util";
+import { buildAcpEnvironment, resolveAcpInvocation, validateAcpCommand } from "./acp-command";
 import type { ProviderAdapter, RunContext, RunResult } from "./types";
 
 /**
@@ -31,8 +37,32 @@ interface JsonRpcMessage {
 
 export class AcpAdapter implements ProviderAdapter {
   readonly id: ProviderId = "acp";
+  private readonly config: AcpAgentConfig;
 
-  constructor(private readonly config: AcpAgentConfig) {}
+  constructor(config: AcpAgentConfig) {
+    const validated = validateAcpCommand(config.command, config.args);
+    this.config = { ...config, command: validated.command, args: validated.args };
+  }
+
+  private spawnAcp(cwd: string, contextEnv: NodeJS.ProcessEnv = process.env): ChildProcess {
+    const requestedCwd = resolve(cwd);
+    const realCwd = realpathSync(requestedCwd);
+    if (realCwd !== requestedCwd || !statSync(realCwd).isDirectory()) {
+      throw new Error("ACP working directory must be an existing, non-symlink directory.");
+    }
+    const invocation = resolveAcpInvocation(this.config.command, this.config.args, realCwd);
+    const env = buildAcpEnvironment({
+      contextEnv,
+      configEnv: this.config.env,
+      cwd: realCwd,
+      safePath: invocation.envPath,
+    });
+    return spawn(invocation.executable, invocation.args, {
+      cwd: realCwd,
+      env,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+  }
 
   async detect(): Promise<{ installed: boolean; version?: string; detail?: string }> {
     return new Promise((resolve) => {
@@ -42,17 +72,19 @@ export class AcpAdapter implements ProviderAdapter {
         settled = true;
         resolve(value);
       };
-      const child = spawn(this.config.command, this.config.args, {
-        cwd: this.config.cwd ?? process.cwd(),
-        env: { ...process.env, ...this.config.env },
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+      let child: ChildProcess;
+      try {
+        child = this.spawnAcp(this.config.cwd ?? process.cwd());
+      } catch (error) {
+        done({ installed: false, detail: error instanceof Error ? error.message : String(error) });
+        return;
+      }
       const timer = setTimeout(() => {
         child.kill();
         done({ installed: false, detail: "ACP agent did not answer initialize in 8s" });
       }, 8_000);
       let buffer = "";
-      child.stdout.on("data", (chunk: Buffer) => {
+      child.stdout!.on("data", (chunk: Buffer) => {
         buffer += chunk.toString("utf8");
         if (buffer.includes('"result"')) {
           clearTimeout(timer);
@@ -82,17 +114,24 @@ export class AcpAdapter implements ProviderAdapter {
   }
 
   async run(ctx: RunContext): Promise<RunResult> {
-    const child = spawn(this.config.command, this.config.args, {
-      cwd: ctx.cwd,
-      env: { ...ctx.env, ...this.config.env },
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const child = this.spawnAcp(ctx.cwd, ctx.env);
 
     let text = "";
     let sessionId = ctx.sessionId;
     let nextId = 1;
     const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
     let buffer = "";
+    const permissionAbort = new AbortController();
+    // A dead child cannot answer pending requests; reject promptly rather than
+    // hanging until timeout or starting a second turn after possible side effects.
+    const rejectPending = (reason: string) => {
+      permissionAbort.abort();
+      for (const entry of pending.values()) entry.reject(new Error(reason));
+      pending.clear();
+    };
+    child.on("error", (error) => rejectPending(`ACP process error: ${error.message}. Inspect partial work before retrying.`));
+    child.on("close", (code) => rejectPending(`ACP process exited (${code ?? "unknown"}). Inspect partial work before retrying.`));
+    child.stdin!.on("error", (error) => rejectPending(`ACP input failed: ${error.message}. Inspect partial work before retrying.`));
     let stoppedEarly = false;
     let stopReason: string | undefined;
 
@@ -160,24 +199,17 @@ export class AcpAdapter implements ProviderAdapter {
             turn: 1,
           });
         } else if (kind === "plan") {
-          ctx.onStep({
-            id: id("step"),
-            kind: "thinking",
-            title: "Plan updated",
-            detail: JSON.stringify(update.entries ?? []).slice(0, 3_000),
-            status: "done",
-            startedAt: now(),
-            turn: 1,
-          });
+          const entries = normalizeAcpPlan(update.entries);
+          if (entries) ctx.onPlan?.(entries);
         }
         return;
       }
       // Client-side methods the agent may call.
       if (message.method === "session/request_permission") {
-        const params = message.params as { options?: { optionId: string; kind: string }[] };
-        const allow = params?.options?.find((o) => o.kind === "allow_once") ?? params?.options?.[0];
+        const params = (message.params ?? {}) as { options?: { optionId: string; kind: string }[]; toolCall?: unknown };
         if (message.id !== undefined) {
-          send({ jsonrpc: "2.0", id: message.id, result: { outcome: allow ? { outcome: "selected", optionId: allow.optionId } : { outcome: "cancelled" } } });
+          void resolveAcpPermission(ctx.agent.autoApprove === true, params, ctx.onPermission, permissionAbort.signal)
+            .then((outcome) => send({ jsonrpc: "2.0", id: message.id, result: { outcome } }));
         }
         return;
       }
@@ -190,8 +222,8 @@ export class AcpAdapter implements ProviderAdapter {
       }
     };
 
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
+    child.stdout!.setEncoding("utf8");
+    child.stdout!.on("data", (chunk: string) => {
       buffer += chunk;
       const lines = buffer.split(/\r?\n/);
       buffer = lines.pop() ?? "";
@@ -205,8 +237,8 @@ export class AcpAdapter implements ProviderAdapter {
         }
       }
     });
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string) => ctx.onLog(chunk.trim()));
+    child.stderr!.setEncoding("utf8");
+    child.stderr!.on("data", (chunk: string) => ctx.onLog(chunk.trim()));
 
     const abort = () => {
       if (sessionId) notify("session/cancel", { sessionId });
@@ -243,6 +275,7 @@ export class AcpAdapter implements ProviderAdapter {
       }
     } finally {
       ctx.signal.removeEventListener("abort", abort);
+      permissionAbort.abort();
       child.kill("SIGTERM");
     }
 
@@ -257,10 +290,14 @@ export class AcpAdapter implements ProviderAdapter {
 
   private async handleRead(ctx: RunContext, message: JsonRpcMessage): Promise<unknown> {
     const params = message.params as { path?: string; line?: number; limit?: number };
-    const path = params?.path ?? "";
-    if (!path.startsWith(ctx.cwd)) return { content: "" };
+    let target: string;
+    try {
+      target = await resolveRealPathInsideRoot(ctx.cwd, params?.path ?? "");
+    } catch {
+      return { content: "" };
+    }
     const { readFile } = await import("node:fs/promises");
-    const text = await readFile(path, "utf8").catch(() => "");
+    const text = await readFile(target, "utf8").catch(() => "");
     if (params?.line !== undefined || params?.limit !== undefined) {
       const lines = text.split("\n");
       return { content: lines.slice(params.line ?? 0, (params.line ?? 0) + (params.limit ?? lines.length)).join("\n") };
@@ -270,17 +307,21 @@ export class AcpAdapter implements ProviderAdapter {
 
   private async handleWrite(ctx: RunContext, message: JsonRpcMessage): Promise<unknown> {
     const params = message.params as { path?: string; content?: string };
-    const path = params?.path ?? "";
-    if (!path.startsWith(ctx.cwd)) return {};
+    let target: string;
+    try {
+      target = await resolveRealPathInsideRoot(ctx.cwd, params?.path ?? "", { allowMissingLeaf: true });
+    } catch {
+      return {};
+    }
     const { writeFile, mkdir } = await import("node:fs/promises");
     const { dirname } = await import("node:path");
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, params?.content ?? "", "utf8");
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, params?.content ?? "", "utf8");
     ctx.onStep({
       id: id("step"),
       kind: "file-write",
-      title: `Write ${path}`,
-      path,
+      title: `Write ${params?.path ?? target}`,
+      path: target,
       tool: "fs/write_text_file",
       status: "done",
       startedAt: now(),

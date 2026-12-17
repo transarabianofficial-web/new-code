@@ -1,3 +1,4 @@
+import { TaskPlanCard } from "../components/TaskPlanCard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -19,7 +20,9 @@ import {
   GraduationCap,
   HelpCircle,
   KeyRound,
+  Laptop,
   Loader2,
+  MessageSquare,
   MessageSquarePlus,
   Mic,
   MicOff,
@@ -30,44 +33,80 @@ import {
   Pin,
   Play,
   Plus,
+  RotateCcw,
   Search,
+  Server,
   Smile,
   Sparkles,
   Square,
   Star,
   Terminal,
+  Users,
   Volume2,
   Wand2,
   X,
   Zap,
 } from "lucide-react";
-import type { Agent, AgentStep, Attachment, Message, ProviderId, Skill, WorkspaceFile } from "@opencrew/contracts";
-import { PROVIDERS, defaultSpecializedTasksForRole, modelsForProvider } from "@opencrew/contracts";
+import type {
+  Agent,
+  AgentStep,
+  Attachment,
+  Message,
+  ProviderId,
+  RecordedSkillStep,
+  Skill,
+  TurnUsage,
+  WorkspaceFile,
+} from "@opencrew/contracts";
+import {
+  PROVIDERS,
+  contextWindowForModel,
+  defaultSpecializedTasksForRole,
+  formatCompactTokens,
+  isProviderId,
+  modelsForProvider,
+  optimizeMessageForAgent,
+} from "@opencrew/contracts";
 import { SubSectionIcon } from "../components/Bevel3DIcons";
+import { AgentEnvironmentPanel } from "../components/AgentEnvironmentPanel";
 import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
 import { AgentStage3D, Avatar, Badge, Button, EmptyState, IconButton, Input, Modal, Textarea, StatusDot } from "../components/ui";
 import { MotionFade, MotionPopover, VoiceOrbCanvas, triggerAnimePop } from "../components/MotionStudio";
 import { Markdown } from "../lib/markdown";
 import { useStore, useConversationMessages } from "../lib/store";
-import { clock, cx, formatBytes, timeAgo, tokens, usd } from "../lib/format";
+import { clock, cx, formatBytes, safeBackdropHref, safeHexColor, safeHref, timeAgo, tokens, usd } from "../lib/format";
 import { playTone, speakReply } from "../lib/sound";
 
 const SWITCHER_PROVIDERS: ProviderId[] = [
-  "opencode",
-  "gemini",
-  "claude",
-  "codex",
-  "qwen",
-  "openrouter",
-  "ollama",
-  "lmstudio",
+  "opencode", "openrouter", "nvidia", "groq", "deepseek", "glm", "openai", "anthropic-api", "gemini-api",
+  "gemini", "claude", "codex", "qwen", "grok", "ollama", "lmstudio", "openai-compatible", "acp",
 ];
 
 export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   const store = useStore();
   const conversation = store.conversations.find((c) => c.id === store.activeConversationId);
+  const channelTeam =
+    conversation?.kind === "channel" && conversation.teamId
+      ? store.teams.find((t) => t.id === conversation.teamId)
+      : undefined;
+  const channelAgents = useMemo(() => {
+    if (!channelTeam) return [] as Agent[];
+    return channelTeam.members
+      .map((m) => store.agents.find((a) => a.id === m.agentId))
+      .filter((a): a is Agent => Boolean(a));
+  }, [channelTeam, store.agents]);
   const agent = store.agents.find((a) => a.id === conversation?.agentIds[0]);
-  const messages = useConversationMessages(conversation?.id);
+  const liveMessages = useConversationMessages(conversation?.id);
+  const [history, setHistory] = useState<{ conversationId: string; messages: Message[]; beforeId: string | null; omittedCount: number; loading: boolean; error?: string } | null>(null);
+  const historyGeneration = useRef(0);
+  const [historyReload, setHistoryReload] = useState(0);
+  const messages = useMemo(() => {
+    const byId = new Map<string, Message>();
+    if (history && history.conversationId === conversation?.id) for (const message of history.messages) byId.set(message.id, message);
+    // Live events and the initial snapshot take precedence over fetched pages.
+    for (const message of liveMessages) byId.set(message.id, message);
+    return [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }, [history, conversation?.id, liveMessages]);
 
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<Message | null>(null);
@@ -77,7 +116,9 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
 
   // OPEN33 dual-pane provider + model switcher state
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
-  const [browseProvider, setBrowseProvider] = useState<ProviderId>(agent?.provider ?? "opencode");
+  const [browseProvider, setBrowseProvider] = useState<ProviderId>(
+    isProviderId(agent?.provider) ? agent.provider : store.settings.defaultProvider,
+  );
   const [modelSearch, setModelSearch] = useState("");
   const [liveModels, setLiveModels] = useState<{ id: string; name: string; free?: boolean; openSource?: boolean }[]>([]);
   const [addKeyOpen, setAddKeyOpen] = useState(false);
@@ -86,12 +127,47 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   // OPEN31 composer "+" menu + submenus
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
-  const [teachModalOpen, setTeachModalOpen] = useState(false);
-  const [teachGoal, setTeachGoal] = useState("");
-  const [sideQuestionActive, setSideQuestionActive] = useState(false);
+  const [teachMenuOpen, setTeachMenuOpen] = useState(false);
+  const [teachLocalModalOpen, setTeachLocalModalOpen] = useState(false);
+  const [localSkillName, setLocalSkillName] = useState("");
+  const [localSkillGoal, setLocalSkillGoal] = useState("");
+  const [localRecording, setLocalRecording] = useState(false);
+  const [localRecordedSteps, setLocalRecordedSteps] = useState<RecordedSkillStep[]>([]);
+  const [localCommandInput, setLocalCommandInput] = useState("");
+  const [localNoteInput, setLocalNoteInput] = useState("");
+  const [localSaving, setLocalSaving] = useState(false);
+  const [localRunningCmd, setLocalRunningCmd] = useState(false);
+  const localBeforeFilesRef = useRef<Map<string, number>>(new Map());
+
+  // Main-panel embedded Side Chat state
+  interface SideChatEntry {
+    id: string;
+    role: "user" | "agent";
+    text: string;
+    at: string;
+    usage?: TurnUsage;
+  }
+  const [sideChatOpen, setSideChatOpen] = useState(false);
+  const [sideMessagesByConv, setSideMessagesByConv] = useState<Record<string, SideChatEntry[]>>({});
+  const [sideInput, setSideInput] = useState("");
+  const [sideLoading, setSideLoading] = useState(false);
+  const sideInputRef = useRef<HTMLTextAreaElement>(null);
+  const sideScrollRef = useRef<HTMLDivElement>(null);
+
+  // Per-agent / per-model context token popover state
+  const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
+  const [structuringSpec, setStructuringSpec] = useState(false);
+  const pendingAgentApprovals = useMemo(
+    () =>
+      store.approvals.filter(
+        (a) => a.status === "pending" && (!agent || a.agentId === agent.id),
+      ),
+    [store.approvals, agent],
+  );
 
   // Voice conversation modal
   const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [vmModalOpen, setVmModalOpen] = useState(false);
 
   // Inline agent rename state in chat header
   const [renamingAgent, setRenamingAgent] = useState(false);
@@ -115,8 +191,8 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   const tasks = store.tasks.filter((t) => t.agentId === agent?.id && (t.status === "queued" || t.status === "running"));
 
   useEffect(() => {
-    if (agent?.provider) setBrowseProvider(agent.provider);
-  }, [agent?.id, agent?.provider]);
+    setBrowseProvider(isProviderId(agent?.provider) ? agent.provider : store.settings.defaultProvider);
+  }, [agent?.id, agent?.provider, store.settings.defaultProvider]);
 
   useEffect(() => {
     setRenamingAgent(false);
@@ -139,10 +215,17 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
     () =>
       agent
         ? store.conversations
-            .filter((c) => c.agentIds.includes(agent.id) && !c.archived)
+            .filter((c) => c.agentIds.includes(agent.id))
             .sort((a, b) => (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt))
         : [],
     [store.conversations, agent],
+  );
+
+  const rolloverSource = useMemo(
+    () => conversation?.rolloverFromConversationId
+      ? store.conversations.find((thread) => thread.id === conversation.rolloverFromConversationId)
+      : undefined,
+    [conversation?.rolloverFromConversationId, store.conversations],
   );
 
   const agentMemories = useMemo(
@@ -168,7 +251,39 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
 
   const { request } = store;
   useEffect(() => {
-    const activeProv = modelDropdownOpen ? browseProvider : agent?.provider;
+    const generation = ++historyGeneration.current;
+    const conversationId = conversation?.id;
+    if (!conversationId || !store.connected) { setHistory(null); return; }
+    setHistory({ conversationId, messages: [], beforeId: null, omittedCount: 0, loading: true });
+    void request<{ messages: Message[]; beforeId: string | null; omittedCount: number }>({ type: "conversation.history", id: conversationId })
+      .then(page => {
+        if (generation === historyGeneration.current) setHistory({ conversationId, messages: page.messages, beforeId: page.beforeId, omittedCount: page.omittedCount, loading: false });
+      })
+      .catch(error => {
+        if (generation === historyGeneration.current) setHistory({ conversationId, messages: [], beforeId: null, omittedCount: 0, loading: false, error: error instanceof Error ? error.message : String(error) });
+      });
+    return () => { historyGeneration.current++; };
+  }, [conversation?.id, store.connected, request, historyReload]);
+
+  async function loadOlderHistory() {
+    if (!history || history.loading || !history.beforeId || history.conversationId !== conversation?.id) return;
+    const { conversationId, beforeId } = history;
+    const generation = historyGeneration.current;
+    setHistory(current => current ? { ...current, loading: true, error: undefined } : current);
+    try {
+      const page = await request<{ messages: Message[]; beforeId: string | null; omittedCount: number }>({ type: "conversation.history", id: conversationId, beforeId });
+      if (generation !== historyGeneration.current) return;
+      setHistory(current => current?.conversationId === conversationId ? { ...current, messages: [...page.messages, ...current.messages], beforeId: page.beforeId, omittedCount: current.omittedCount + page.omittedCount, loading: false } : current);
+    } catch (error) {
+      if (generation !== historyGeneration.current) return;
+      setHistory(current => current?.conversationId === conversationId ? { ...current, loading: false, error: error instanceof Error ? error.message : String(error) } : current);
+    }
+  }
+
+  useEffect(() => {
+    const activeProv = modelDropdownOpen
+      ? browseProvider
+      : isProviderId(agent?.provider) ? agent.provider : undefined;
     if (!activeProv) {
       setLiveModels([]);
       return;
@@ -209,22 +324,132 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
       liveModels.length > 0
         ? liveModels
         : staticModels.map((m) => ({ id: m.id, name: m.name, free: m.free, openSource: m.openSource }));
-    if (browseProvider === "opencode") {
-      return raw.filter((m) => m.free !== false);
-    }
-    return raw;
+    return browseProvider === "opencode" ? raw.filter((model) => model.free !== false) : raw;
   }, [liveModels, staticModels, browseProvider]);
 
   const filteredModels = modelSearch.trim()
     ? availableModels.filter((m) => `${m.name} ${m.id}`.toLowerCase().includes(modelSearch.trim().toLowerCase()))
     : availableModels;
 
+  const contextStats = useMemo(() => {
+    const activeProvider = isProviderId(agent?.provider) ? agent.provider : store.settings.defaultProvider;
+    const activeModel = isProviderId(agent?.provider) ? agent?.model ?? store.settings.defaultModel : store.settings.defaultModel;
+    const limit = contextWindowForModel(activeProvider, activeModel);
+    const est = (s?: string) => (s ? Math.max(1, Math.ceil(s.length / 4)) : 0);
+
+    let baseline = agent ? est(agent.instructions) + Math.min(4_000, agent.skills.length * 160) : 0;
+    if (agent && baseline > 0) baseline = Math.max(400, baseline);
+
+    let estimated = baseline;
+    let latestUsageIndex = -1;
+    let latestUsageTokens = 0;
+
+    for (let i = 0; i < messages.length; i += 1) {
+      const m = messages[i]!;
+      const stepTokens = m.steps.reduce((acc, s) => acc + est(s.title) + est(s.detail), 0);
+      estimated += est(m.text) + Math.min(2_500, stepTokens);
+      if (m.usage) {
+        const reported = (m.usage.inputTokens ?? 0) + (m.usage.outputTokens ?? 0);
+        if (reported > 0) {
+          latestUsageIndex = i;
+          latestUsageTokens = reported;
+        }
+      }
+    }
+
+    let delta = 0;
+    if (latestUsageIndex >= 0) {
+      for (let i = latestUsageIndex + 1; i < messages.length; i += 1) {
+        delta += est(messages[i]!.text);
+      }
+    }
+    const liveRun = agent
+      ? store.tokenMonitor?.liveSessions.find((r) => r.agentId === agent.id)
+      : undefined;
+    const liveTokens = liveRun ? liveRun.inputTokens + liveRun.outputTokens : 0;
+
+    const used = Math.max(
+      messages.length > 0 ? estimated : 0,
+      latestUsageIndex >= 0 ? latestUsageTokens + delta : 0,
+      liveTokens,
+    );
+    const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+    return { used, limit, pct, provider: activeProvider, model: activeModel };
+  }, [agent, messages, store.tokenMonitor?.liveSessions]);
+
+  const agentModelBreakdown = useMemo(() => {
+    if (!agent) return [];
+    const map = new Map<
+      string,
+      {
+        provider: ProviderId;
+        model: string;
+        inputTokens: number;
+        outputTokens: number;
+        cachedTokens: number;
+        totalTokens: number;
+        turns: number;
+        contextWindow: number;
+      }
+    >();
+    const activeKey = `${agent.provider}\u0000${agent.model}`;
+    map.set(activeKey, {
+      provider: agent.provider,
+      model: agent.model,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      totalTokens: 0,
+      turns: 0,
+      contextWindow: contextWindowForModel(agent.provider, agent.model),
+    });
+    for (const msg of store.messages) {
+      if (msg.authorId !== agent.id || msg.role !== "agent" || !msg.usage) continue;
+      const prov = msg.usage.provider || agent.provider;
+      const mod = msg.usage.model || agent.model;
+      const key = `${prov}\u0000${mod}`;
+      const row = map.get(key) ?? {
+        provider: prov,
+        model: mod,
+        inputTokens: 0,
+        outputTokens: 0,
+        cachedTokens: 0,
+        totalTokens: 0,
+        turns: 0,
+        contextWindow: contextWindowForModel(prov, mod),
+      };
+      row.inputTokens += msg.usage.inputTokens ?? 0;
+      row.outputTokens += msg.usage.outputTokens ?? 0;
+      row.cachedTokens += msg.usage.cachedTokens ?? 0;
+      row.totalTokens += (msg.usage.inputTokens ?? 0) + (msg.usage.outputTokens ?? 0);
+      row.turns += 1;
+      map.set(key, row);
+    }
+    return [...map.values()].sort((a, b) => {
+      const aAct = a.provider === agent.provider && a.model === agent.model ? 1 : 0;
+      const bAct = b.provider === agent.provider && b.model === agent.model ? 1 : 0;
+      if (aAct !== bAct) return bAct - aAct;
+      return b.totalTokens - a.totalTokens;
+    });
+  }, [agent, store.messages]);
+
+  const autoOptimizeMessages = store.settings.autoOptimizeMessages !== false;
+  const liveOptimization = useMemo(
+    () =>
+      optimizeMessageForAgent(text, {
+        agentName: agent?.name,
+        agentRole: agent?.role,
+        enabled: autoOptimizeMessages,
+      }),
+    [text, agent?.name, agent?.role, autoOptimizeMessages],
+  );
+
   if (!conversation) {
     return (
       <EmptyState
         icon={<AgentStage3D value="/avatars/atlas.png" size={140} color="#6c5ce7" />}
         title="Welcome to OpenCrew"
-        body="Create your first AI teammate. It runs on OpenCode's free & GLM models by default — no account needed."
+        body="Create your first AI teammate. Choose local models, free hosted tiers, or paid model APIs from the provider selector."
         action={<Button variant="primary" onClick={() => store.setView({ kind: "agents" })}>Create an agent</Button>}
       />
     );
@@ -276,22 +501,27 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   const send = async (overrideText?: string) => {
     const raw = (overrideText ?? text).trim();
     if (!raw && attachments.length === 0) return;
-    const value = sideQuestionActive && raw && !raw.startsWith("[Side question]") ? `[Side question] ${raw}` : raw;
     if (store.settings.actionSounds === "subtle") playTone("subtle");
     const sentAttachments = attachments;
+    const baseText =
+      raw || (sentAttachments.length > 0 ? `Attached: ${sentAttachments.map((a) => a.name).join(", ")}` : "");
     setText("");
     setReplyTo(null);
     setAttachments([]);
-    setSideQuestionActive(false);
-    await store
-      .request({
+    const sent = await store
+      .request<{ conversationId?: string }>({
         type: "message.send",
         conversationId: conversation.id,
-        text: value || (sentAttachments.length > 0 ? `Attached: ${sentAttachments.map((a) => a.name).join(", ")}` : ""),
+        text: baseText,
         replyTo: replyTo?.id,
         attachments: sentAttachments,
+        skipOptimize: !autoOptimizeMessages,
       })
       .catch(() => undefined);
+    if (sent?.conversationId && sent.conversationId !== conversation.id) {
+      store.setActiveConversationId(sent.conversationId);
+      store.pushToast("info", "Context was getting full, so this message started a fresh chat. The earlier transcript is still available in Threads.");
+    }
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -356,7 +586,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
     if (!agent) return;
     const created = await store.request<{ id: string }>({
       type: "conversation.create",
-      input: { kind: "dm", title: `${agent.name} · Chat`, agentIds: [agent.id] },
+      input: { kind: "dm", title: `${agent.name} · Fresh chat · ${new Date().toLocaleDateString()}`, agentIds: [agent.id] },
     });
     if (created?.id) {
       store.setActiveConversationId(created.id);
@@ -393,6 +623,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
 
   const applySkillToChat = async (skill: Skill) => {
     setSkillMenuOpen(false);
+    setTeachMenuOpen(false);
     setPlusMenuOpen(false);
     if (agent && !agent.skills.includes(skill.id)) {
       await store.request({ type: "agent.update", id: agent.id, patch: { skills: [...agent.skills, skill.id] } });
@@ -402,18 +633,246 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
     store.pushToast("info", `Skill "${skill.name}" ready for ${agent?.name ?? "agent"}.`);
   };
 
-  const submitTeachTask = async () => {
-    const clean = teachGoal.trim();
-    if (!clean) return;
-    const generated = await store.request<Skill>({
-      type: "skill.generate",
-      goal: clean,
-      agentId: agent?.id,
-    });
-    setTeachGoal("");
-    setTeachModalOpen(false);
+  const launchBrowserTeaching = async () => {
+    if (!agent) return;
+    setTeachMenuOpen(false);
+    setSkillMenuOpen(false);
     setPlusMenuOpen(false);
-    store.pushToast("success", `Taught skill "${generated.name}" to ${agent?.name ?? "crew"}!`);
+    store.startBrowserTeaching(agent, conversation.id);
+    void store
+      .request({ type: "browser.ensureAgentTab", agentId: agent.id, url: "https://example.com" })
+      .catch(() => undefined);
+    store.setView({ kind: "browser", agentId: agent.id });
+  };
+
+  const openTeachLocalModal = () => {
+    setTeachMenuOpen(false);
+    setSkillMenuOpen(false);
+    setPlusMenuOpen(false);
+    if (agent) {
+      store.startComputerTeaching(agent, conversation.id);
+      store.setView({ kind: "computer", agentId: agent.id });
+      return;
+    }
+    setLocalSkillName("");
+    setLocalSkillGoal("");
+    setLocalRecordedSteps([]);
+    setLocalRecording(false);
+    setLocalCommandInput("");
+    setLocalNoteInput("");
+    setTeachLocalModalOpen(true);
+  };
+
+  const startLocalRecording = async () => {
+    localBeforeFilesRef.current = new Map();
+    if (agent) {
+      const res = await store
+        .request<{ files: WorkspaceFile[] }>({ type: "workspace.files", agentId: agent.id })
+        .catch(() => ({ files: [] }));
+      for (const f of res.files) {
+        if (!f.dir) localBeforeFilesRef.current.set(f.path, f.size);
+      }
+    }
+    setLocalRecording(true);
+  };
+
+  const scanLocalWorkspaceDiff = async () => {
+    if (!agent) return;
+    const res = await store
+      .request<{ files: WorkspaceFile[] }>({ type: "workspace.files", agentId: agent.id })
+      .catch(() => ({ files: [] }));
+    const prev = localBeforeFilesRef.current;
+    const discovered: RecordedSkillStep[] = [];
+    for (const f of res.files) {
+      if (f.dir) continue;
+      const prevSize = prev.get(f.path);
+      if (prevSize === undefined || prevSize !== f.size) {
+        discovered.push({
+          id: `rstep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          order: localRecordedSteps.length + discovered.length + 1,
+          kind: "file",
+          title: prevSize === undefined ? `Create/copy local file ${f.name}` : `Modify local file ${f.name}`,
+          path: f.path,
+          detail: `${formatBytes(f.size)}`,
+          at: new Date().toISOString(),
+        });
+        prev.set(f.path, f.size);
+      }
+    }
+    if (discovered.length > 0) {
+      setLocalRecordedSteps((steps) => [...steps, ...discovered]);
+      store.pushToast("info", `Captured ${discovered.length} changed local file${discovered.length === 1 ? "" : "s"}.`);
+    } else {
+      store.pushToast("info", "No new workspace file changes detected yet.");
+    }
+  };
+
+  const stopLocalRecording = async () => {
+    await scanLocalWorkspaceDiff();
+    setLocalRecording(false);
+  };
+
+  const runAndRecordLocalCommand = async () => {
+    const cmd = localCommandInput.trim();
+    if (!cmd || !agent || localRunningCmd) return;
+    setLocalRunningCmd(true);
+    try {
+      const res = await store.request<{ ok: boolean; exitCode: number; stdout?: string; stderr?: string }>({
+        type: "vm.exec",
+        agentId: agent.id,
+        command: cmd,
+      });
+      const outSnippet = (res.stdout || res.stderr || "").trim().slice(0, 140);
+      setLocalRecordedSteps((prev) => [
+        ...prev,
+        {
+          id: `rstep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          order: prev.length + 1,
+          kind: "command",
+          title: `Run command: ${cmd}`,
+          text: cmd,
+          detail: `exit ${res.exitCode}${outSnippet ? ` · ${outSnippet}` : ""}`,
+          at: new Date().toISOString(),
+        },
+      ]);
+      setLocalCommandInput("");
+      await scanLocalWorkspaceDiff();
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : String(err));
+    } finally {
+      setLocalRunningCmd(false);
+    }
+  };
+
+  const addLocalManualStep = (kind: RecordedSkillStep["kind"], titleText: string) => {
+    const clean = titleText.trim();
+    if (!clean) return;
+    setLocalRecordedSteps((prev) => [
+      ...prev,
+      {
+        id: `rstep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        order: prev.length + 1,
+        kind,
+        title: clean,
+        at: new Date().toISOString(),
+      },
+    ]);
+    setLocalNoteInput("");
+  };
+
+  const submitLocalLearnedSkill = async () => {
+    if (localSaving) return;
+    const finalName =
+      localSkillName.trim() ||
+      (localSkillGoal.trim() ? localSkillGoal.trim().split(/\s+/).slice(0, 5).join(" ") : "Local Workflow Skill");
+    if (localRecordedSteps.length === 0 && !localSkillGoal.trim()) return;
+    setLocalSaving(true);
+    try {
+      const stepsToSave: RecordedSkillStep[] =
+        localRecordedSteps.length > 0
+          ? localRecordedSteps
+          : [
+              {
+                id: `rstep_${Date.now()}`,
+                order: 1,
+                kind: "note",
+                title: localSkillGoal.trim(),
+                at: new Date().toISOString(),
+              },
+            ];
+      const skill = await store.request<Skill>({
+        type: "skill.learnFromSteps",
+        name: finalName,
+        description: localSkillGoal.trim(),
+        source: "local",
+        steps: stepsToSave,
+        agentId: agent?.id,
+      });
+      setTeachLocalModalOpen(false);
+      setLocalRecording(false);
+      store.pushToast("success", `Learned local skill "${skill.name}" (${stepsToSave.length} steps).`);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : String(err));
+    } finally {
+      setLocalSaving(false);
+    }
+  };
+
+  const sideMessages = conversation ? sideMessagesByConv[conversation.id] ?? [] : [];
+
+  const sendSideQuestion = async (override?: string) => {
+    if (!conversation || !agent || sideLoading) return;
+    const q = (override ?? sideInput).trim();
+    if (!q) return;
+    const convId = conversation.id;
+    const userEntry: SideChatEntry = {
+      id: `side_${Date.now()}_u`,
+      role: "user",
+      text: q,
+      at: new Date().toISOString(),
+    };
+    const priorHistory = sideMessages.map((m) => ({ role: m.role, text: m.text }));
+    setSideMessagesByConv((prev) => ({ ...prev, [convId]: [...(prev[convId] ?? []), userEntry] }));
+    setSideInput("");
+    setSideLoading(true);
+    setTimeout(() => sideScrollRef.current?.scrollTo({ top: sideScrollRef.current.scrollHeight, behavior: "smooth" }), 40);
+    try {
+      const res = await store.request<{ answer: string; usage?: TurnUsage }>({
+        type: "chat.sideQuestion",
+        conversationId: convId,
+        agentId: agent.id,
+        question: q,
+        history: priorHistory,
+      });
+      const replyEntry: SideChatEntry = {
+        id: `side_${Date.now()}_a`,
+        role: "agent",
+        text: res.answer,
+        at: new Date().toISOString(),
+        usage: res.usage,
+      };
+      setSideMessagesByConv((prev) => ({ ...prev, [convId]: [...(prev[convId] ?? []), replyEntry] }));
+      setTimeout(() => sideScrollRef.current?.scrollTo({ top: sideScrollRef.current.scrollHeight, behavior: "smooth" }), 40);
+    } catch (err) {
+      const errEntry: SideChatEntry = {
+        id: `side_${Date.now()}_e`,
+        role: "agent",
+        text: `Error: ${err instanceof Error ? err.message : String(err)}`,
+        at: new Date().toISOString(),
+      };
+      setSideMessagesByConv((prev) => ({ ...prev, [convId]: [...(prev[convId] ?? []), errEntry] }));
+    } finally {
+      setSideLoading(false);
+    }
+  };
+
+  const handleRambleToSpec = async () => {
+    const raw = text.trim();
+    if (!raw || structuringSpec) return;
+    setStructuringSpec(true);
+    try {
+      const spec = await store.request<{
+        goal: string;
+        deliverables: string[];
+        constraints?: string[];
+        guardrails?: string[];
+        structuredText?: string;
+        compactPrompt?: string;
+      }>({
+        type: "chat.rambleToSpec",
+        text: raw,
+        agentId: agent?.id,
+      });
+      const finalPrompt = spec?.structuredText ?? spec?.compactPrompt;
+      if (finalPrompt) {
+        setText(finalPrompt);
+        store.pushToast("success", "Structured ramble into crisp Goal · Deliverables · Constraints (0 tokens).");
+      }
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : String(err));
+    } finally {
+      setStructuringSpec(false);
+    }
   };
 
   const toggleStar = async () => {
@@ -436,7 +895,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
     store.pushToast("info", !conversation.saved ? "Saved conversation separately" : "Removed from Saved");
   };
 
-  const hasBackdrop = store.settings.backdrop && store.settings.backdrop !== "none";
+  const backdropHref = safeBackdropHref(store.settings.backdrop);
   const agentTabs = agent ? store.browserTabs.filter((t) => t.agentId === agent.id) : [];
   const browserConnected = Boolean(store.settings.autoConnectBrowser && agent?.mcpServers.includes("mcp_browser"));
 
@@ -446,14 +905,16 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
       onClick={() => {
         setPlusMenuOpen(false);
         setSkillMenuOpen(false);
+        setTeachMenuOpen(false);
+        setContextPopoverOpen(false);
         setModelDropdownOpen(false);
         setThreadDropdownOpen(false);
       }}
     >
-      {hasBackdrop && (
+      {backdropHref && (
         <div
           className="absolute inset-0 pointer-events-none opacity-25 bg-cover bg-center"
-          style={{ backgroundImage: `url(${store.settings.backdrop})` }}
+          style={{ backgroundImage: `url("${backdropHref}")` }}
         />
       )}
 
@@ -465,7 +926,20 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
         >
           <Avatar value={agent?.avatar ?? "/avatars/atlas.png"} size={40} color={agent?.color ?? "#7c6cff"} status={agent?.status} />
 
-          {agent && renamingAgent ? (
+          {channelTeam ? (
+            <div className="inline-flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => store.setView({ kind: "teams", teamId: channelTeam.id })}
+                title="Open Team Studio"
+                className="text-xs font-semibold px-2.5 py-1 rounded-xl bevel-pill text-ink-100 hover:border-[var(--color-accent)] transition-colors inline-flex items-center gap-1.5 min-w-0 max-w-[230px] overflow-hidden"
+              >
+                <Users size={12} className="text-[var(--color-accent-soft)] shrink-0" />
+                <span className="truncate">{channelTeam.name}</span>
+              </button>
+              <Badge tone="blue" className="shrink-0 whitespace-nowrap">{channelAgents.length} agents</Badge>
+            </div>
+          ) : agent && renamingAgent ? (
             <form
               className="flex items-center gap-1"
               onSubmit={(e) => {
@@ -508,7 +982,8 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
             </div>
           )}
 
-          {/* Thread switcher */}
+          {/* Thread switcher (for single-agent DMs; team channels show Team Studio link + roster bar) */}
+          {!channelTeam && (
           <div className="relative flex items-center gap-1 min-w-0">
             <GitBranch size={12} className="text-ink-400 shrink-0" />
             <button
@@ -525,7 +1000,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
               <button
                 onClick={() => void createNewThreadForAgent()}
                 className="h-5 w-5 rounded hover:bg-[var(--chip-hover)] flex items-center justify-center text-ink-400 hover:text-ink-100"
-                title="New chat with this agent"
+                title="Start a fresh context; this chat stays in your history"
               >
                 <span className="text-xs font-semibold">+</span>
               </button>
@@ -552,20 +1027,46 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                   <span className="flex-1 truncate">{t.title}</span>
                   {t.starred && <Star size={10} className="text-amber-400 fill-amber-400 shrink-0" />}
                   {t.saved && <Bookmark size={10} className="text-sky-400 fill-sky-400 shrink-0" />}
+                  {t.rolloverFromConversationId && <span className="text-[9px] text-sky-300">fresh context</span>}
+                  {t.archived && <span className="text-[9px] text-ink-500">archived</span>}
                   <span className="text-[10px] text-ink-500">{timeAgo(t.lastMessageAt ?? t.createdAt)}</span>
                 </button>
               ))}
             </MotionPopover>
           </div>
+          )}
 
           {agent && <StatusDot status={agent.status} />}
 
-          {/* Auto-Connected Virtual Browser Badge */}
+          {/* Auto-Connected Virtual Browser, Computer Use & Dedicated VM Badges */}
+          {agent && (
+            <button
+              type="button"
+              onClick={() => setVmModalOpen(true)}
+              className="hidden lg:inline-flex items-center gap-1.5 h-6 px-2 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[10px] font-medium hover:brightness-110 transition-all"
+              title={`Open ${agent.name}'s dedicated Virtual Machine`}
+            >
+              <Server size={10} />
+              <span>VM</span>
+            </button>
+          )}
+          {agent && (
+            <button
+              type="button"
+              data-testid="chat-computer-use-pill"
+              onClick={() => store.setView({ kind: "computer", agentId: agent.id })}
+              className="hidden md:inline-flex items-center gap-1.5 h-6 px-2 rounded-full bg-purple-500/15 border border-purple-400/30 text-purple-200 text-[10px] font-medium hover:brightness-110 transition-all"
+              title={`Open ${agent.name}'s Live Computer Use desktop & local video learner`}
+            >
+              <Laptop size={10} />
+              <span>Computer Use</span>
+            </button>
+          )}
           {browserConnected && (
             <button
-              onClick={() => store.setView({ kind: "browser" })}
+              onClick={() => store.setView({ kind: "browser", agentId: agent?.id })}
               className="hidden md:inline-flex items-center gap-1.5 h-6 px-2 rounded-full bg-[var(--badge-green-bg)] border border-[var(--badge-green-border)] text-[var(--badge-green-fg)] text-[10px] font-medium hover:brightness-110 transition-all"
-              title="Virtual Browser auto-connected — click to inspect live preview"
+              title="Open this agent's isolated Virtual Browser"
             >
               <Globe size={10} />
               <span>Browser live</span>
@@ -585,7 +1086,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                 <button
                   onClick={() => {
                     setThreadDropdownOpen(false);
-                    setBrowseProvider(agent.provider);
+                    setBrowseProvider(isProviderId(agent.provider) ? agent.provider : store.settings.defaultProvider);
                     setModelDropdownOpen((v) => !v);
                   }}
                   title={
@@ -676,7 +1177,8 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-400">
                         {PROVIDERS.find((p) => p.id === browseProvider)?.name ?? browseProvider} models ({availableModels.length})
                       </span>
-                      {browseProvider === "opencode" && <Badge tone="green">Free + GLM</Badge>}
+                      {browseProvider === "openrouter" && <Badge tone="green">Free + paid</Badge>}
+                      {browseProvider === "opencode" && <Badge tone="green">Free models</Badge>}
                     </div>
 
                     {addKeyOpen ? (
@@ -729,6 +1231,9 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                                   <div className="truncate text-[10px] font-mono text-ink-500">{m.id}</div>
                                 </div>
                                 <span className="flex items-center gap-1 shrink-0">
+                                  <span className="text-[10px] font-mono text-ink-400 px-1.5 py-0.5 rounded bg-ink-900/80 border border-[var(--line-subtle)]">
+                                    {formatCompactTokens(contextWindowForModel(browseProvider, m.id))}
+                                  </span>
                                   {isGlm && <Badge tone="purple">GLM</Badge>}
                                   {m.openSource && <Badge tone="blue">OSS</Badge>}
                                   {m.free && <Badge tone="green">free</Badge>}
@@ -775,6 +1280,19 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
               <Search size={14} />
             </IconButton>
 
+            {agent && (
+              <IconButton
+                label={sideChatOpen ? "Close Side Chat" : "Open Side Chat (isolated Q&A)"}
+                onClick={() => {
+                  setSideChatOpen((v) => !v);
+                  setTimeout(() => sideInputRef.current?.focus(), 60);
+                }}
+                active={sideChatOpen}
+              >
+                <MessageSquare size={14} />
+              </IconButton>
+            )}
+
             <IconButton
               label={conversation.pinned ? "Unpin chat" : "Pin chat"}
               active={conversation.pinned}
@@ -788,6 +1306,39 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
             </IconButton>
           </div>
         </header>
+
+        {agent && !isProviderId(agent.provider) && (
+          <div className="px-4 py-2 border-b border-amber-400/20 bg-amber-500/10 text-xs text-amber-200 flex items-center justify-between gap-3">
+            <span>Saved provider “{String(agent.provider)}” is no longer supported. Your saved agent and chat data are unchanged; choose a provider to continue.</span>
+            <button type="button" className="shrink-0 underline" onClick={() => {
+              setBrowseProvider(store.settings.defaultProvider);
+              setModelDropdownOpen(true);
+            }}>Choose provider</button>
+          </div>
+        )}
+
+        {channelTeam && channelAgents.length > 0 && (
+          <div className="px-4 py-2 border-b border-[var(--line-subtle)] bg-[var(--panel-surface)]/45 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium text-ink-400 mr-1">
+              Team roster ({channelAgents.length}):
+            </span>
+            {channelAgents.map((ag) => (
+              <button
+                key={ag.id}
+                type="button"
+                onClick={() => {
+                  setText((prev) => (prev.trim() ? `${prev} @${ag.name} ` : `@${ag.name} `));
+                  inputRef.current?.focus();
+                }}
+                title={`Mention @${ag.name} (${ag.role})`}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--chip-bg)] border border-[var(--line-subtle)] text-[11px] text-ink-200 hover:text-ink-100 hover:border-[var(--color-accent)]/50 transition-colors"
+              >
+                <Avatar value={ag.avatar} size={15} color={ag.color} status={ag.status} interactive={false} />
+                <span>{ag.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {searchOpen && (
           <div className="px-5 py-2 border-b border-[var(--line-subtle)] bg-ink-900/90 flex items-center gap-2">
@@ -805,9 +1356,32 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
           </div>
         )}
 
+        {/* Main Chat Body + Embedded Side Chat Split */}
+        <div className="flex-1 min-h-0 flex">
+          <div className="flex-1 min-w-0 flex flex-col">
         {/* Messages stream */}
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
           <div className="max-w-3xl mx-auto px-5 py-6 space-y-5">
+            <div className="text-center text-[11px] text-ink-500" role="status">
+              {history?.conversationId === conversation.id && history.loading && "Loading saved history…"}
+              {history?.conversationId === conversation.id && history.error && <span className="text-red-400">History could not be loaded: {history.error} <button className="underline" onClick={() => setHistoryReload(n => n + 1)}>Reload history</button> </span>}
+              {history?.conversationId === conversation.id && history.beforeId && !history.loading && <button className="text-ink-200 underline" onClick={() => void loadOlderHistory()}>Load older messages</button>}
+              {history?.conversationId === conversation.id && !history.beforeId && !history.loading && !history.error && history.omittedCount === 0 && "All currently saved messages loaded. Previously deleted messages cannot be recovered here."}
+              {history?.conversationId === conversation.id && history.omittedCount > 0 && <span className="text-amber-400"> {history.omittedCount} saved message{history.omittedCount === 1 ? " was" : "s were"} skipped by the history loader because of size; {history.omittedCount === 1 ? "it remains" : "they remain"} stored but may not appear here. Earlier messages can still be loaded.</span>}
+              {searchOpen && " Search covers loaded messages only."}
+            </div>
+            {rolloverSource && (
+              <div className="rounded-xl border border-sky-400/25 bg-sky-500/10 px-3 py-2.5 text-xs text-sky-100 flex flex-wrap items-center justify-between gap-2" role="status">
+                <span>This chat was started automatically to keep context fresh. The earlier transcript remains saved and can still be opened.</span>
+                <button
+                  type="button"
+                  className="underline underline-offset-2 hover:text-white"
+                  onClick={() => store.setActiveConversationId(rolloverSource.id)}
+                >
+                  Open “{rolloverSource.title}”
+                </button>
+              </div>
+            )}
             {visibleMessages.length === 0 ? (
               <MotionFade className="text-center py-10">
                 <div data-agent-track="1" className="py-2">
@@ -819,9 +1393,13 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                       status={agent?.status}
                     />
                   </div>
-                  <h2 className="mt-2 text-2xl font-semibold tracking-tight">{agent?.name ?? conversation.title}</h2>
+                  <h2 className="mt-2 text-2xl font-semibold tracking-tight">
+                    {channelTeam ? channelTeam.name : (agent?.name ?? conversation.title)}
+                  </h2>
                 <p className="text-sm text-ink-400 mt-1 max-w-md mx-auto">
-                  {agent?.role ?? "AI teammate"} · Works with any model provider, with persistent memory, Virtual Browser &amp; Composio apps.
+                  {channelTeam
+                    ? `${channelAgents.length} specialized agents collaborating in this team channel — @mention any teammate or message the whole crew.`
+                    : `${agent?.role ?? "AI teammate"} · Works with any model provider, with persistent memory, Virtual Browser & Composio apps.`}
                 </p>
                 {agent && (
                   <div className="mt-3 flex flex-wrap justify-center gap-1.5 max-w-xl mx-auto">
@@ -906,11 +1484,41 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
         {/* Composer */}
         <div className="shrink-0 px-5 pb-4 pt-2 relative" onClick={(e) => e.stopPropagation()}>
           <div className="max-w-3xl mx-auto relative">
-            {sideQuestionActive && (
-              <div className="mb-2 inline-flex items-center gap-2 text-xs bg-[var(--badge-blue-bg)] border border-[var(--badge-blue-border)] text-[var(--badge-blue-fg)] rounded-full px-3 py-1">
-                <HelpCircle size={12} />
-                <span>Side question mode active</span>
-                <button onClick={() => setSideQuestionActive(false)} className="hover:opacity-75"><X size={11} /></button>
+            {pendingAgentApprovals.length > 0 && (
+              <div className="mb-2.5 space-y-1.5">
+                {pendingAgentApprovals.slice(0, 2).map((appr) => (
+                  <div
+                    key={appr.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-400/35 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-amber-200 flex items-center gap-1.5">
+                        <AlertCircle size={13} />
+                        <span>Approval Gate ({appr.category}): {appr.title}</span>
+                      </div>
+                      <p className="text-[11px] text-ink-300 truncate mt-0.5">{appr.payloadPreview}</p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button size="sm" variant="ghost" onClick={() => store.setView({ kind: "command-center" })}>
+                        Inspect
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() => void store.request({ type: "approval.resolve", id: appr.id, decision: "rejected" })}
+                      >
+                        Reject
+                      </Button>
+                      {appr.source !== "acp-permission" && <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => void store.request({ type: "approval.resolve", id: appr.id, decision: "approved" })}
+                      >
+                        Approve
+                      </Button>}
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
 
@@ -926,21 +1534,24 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
 
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
-                {attachments.map((att) => (
-                  <div key={att.id} className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-ink-800 border border-[var(--line-strong)] text-xs">
-                    {att.kind === "image" && att.url && (
-                      <img src={att.url} alt={att.name} className="h-7 w-7 rounded object-cover" />
-                    )}
-                    <span className="max-w-[140px] truncate">{att.name}</span>
-                    <button onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== att.id))} className="text-ink-400 hover:text-ink-100">
-                      <X size={12} />
-                    </button>
-                  </div>
-                ))}
+                {attachments.map((att) => {
+                  const attachmentHref = safeHref(att.url);
+                  return (
+                    <div key={att.id} className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-ink-800 border border-[var(--line-strong)] text-xs">
+                      {att.kind === "image" && attachmentHref && (
+                        <img src={attachmentHref} alt={att.name} className="h-7 w-7 rounded object-cover" />
+                      )}
+                      <span className="max-w-[140px] truncate">{att.name}</span>
+                      <button onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== att.id))} className="text-ink-400 hover:text-ink-100">
+                        <X size={12} />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
 
-            {/* OPEN31.jpg Composer "+" Action Menu */}
+            {/* MAIN CHAT PANEL.jpg Composer "+" Action Menu */}
             <MotionPopover
               open={plusMenuOpen}
               className="absolute left-0 bottom-14 z-40 w-60 rounded-2xl border border-[var(--line-strong)] glass-popover p-1.5 shadow-2xl"
@@ -951,6 +1562,8 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                   label="Attach files"
                   onClick={() => {
                     setPlusMenuOpen(false);
+                    setSkillMenuOpen(false);
+                    setTeachMenuOpen(false);
                     fileInputRef.current?.click();
                   }}
                 />
@@ -959,7 +1572,10 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                     icon={<SubSectionIcon name="skills-mcp" size="xs" />}
                     label="Use a skill"
                     trailing={<ChevronRight size={13} className="text-ink-400" />}
-                    onClick={() => setSkillMenuOpen((v) => !v)}
+                    onClick={() => {
+                      setTeachMenuOpen(false);
+                      setSkillMenuOpen((v) => !v);
+                    }}
                   />
                   {skillMenuOpen && (
                     <div className="absolute left-[236px] -top-1 w-64 rounded-2xl border border-[var(--line-strong)] glass-popover p-1.5 shadow-2xl max-h-64 overflow-y-auto">
@@ -979,21 +1595,65 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                     </div>
                   )}
                 </div>
-                <ComposerMenuRow
-                  icon={<SubSectionIcon name="teach" size="xs" />}
-                  label="Teach a task"
-                  onClick={() => {
-                    setPlusMenuOpen(false);
-                    setTeachModalOpen(true);
-                  }}
-                />
+                <div className="relative">
+                  <ComposerMenuRow
+                    icon={<SubSectionIcon name="teach" size="xs" />}
+                    label="Teach a skill"
+                    trailing={<ChevronRight size={13} className="text-ink-400" />}
+                    onClick={() => {
+                      setSkillMenuOpen(false);
+                      setTeachMenuOpen((v) => !v);
+                    }}
+                  />
+                  {teachMenuOpen && (
+                    <div
+                      data-testid="teach-skill-submenu"
+                      className="absolute left-[236px] -top-6 w-72 rounded-2xl border border-[var(--line-strong)] glass-popover p-1.5 shadow-2xl"
+                    >
+                      <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-400">
+                        Choose how to teach {agent?.name ?? "agent"}
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="teach-skill-locally-btn"
+                        onClick={openTeachLocalModal}
+                        className="w-full text-left px-2.5 py-2.5 rounded-xl hover:bg-[var(--chip-hover)] text-xs flex items-start gap-2.5 transition-colors"
+                      >
+                        <Laptop size={15} className="text-amber-300 shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <div className="font-medium text-ink-100">Teach a skill locally</div>
+                          <div className="text-[10.5px] text-ink-400 leading-snug mt-0.5">
+                            Open {agent?.name ?? "agent"} live Computer Use desktop, course videos &amp; local files.
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="teach-skill-browser-btn"
+                        onClick={() => void launchBrowserTeaching()}
+                        disabled={!agent}
+                        className="w-full text-left px-2.5 py-2.5 rounded-xl hover:bg-[var(--chip-hover)] text-xs flex items-start gap-2.5 transition-colors disabled:opacity-45"
+                      >
+                        <Globe size={15} className="text-sky-300 shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <div className="font-medium text-ink-100">Teach a skill from using browser</div>
+                          <div className="text-[10.5px] text-ink-400 leading-snug mt-0.5">
+                            Demonstrate steps in Virtual Browser — {agent?.name ?? "agent"} records &amp; learns them.
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <ComposerMenuRow
                   icon={<SubSectionIcon name="side-question" size="xs" />}
-                  label={sideQuestionActive ? "Side question (active)" : "Side question"}
+                  label={sideChatOpen ? "Side question (open)" : "Side question"}
                   onClick={() => {
-                    setSideQuestionActive((v) => !v);
+                    setSideChatOpen(true);
                     setPlusMenuOpen(false);
-                    inputRef.current?.focus();
+                    setSkillMenuOpen(false);
+                    setTeachMenuOpen(false);
+                    setTimeout(() => sideInputRef.current?.focus(), 60);
                   }}
                 />
                 <ComposerMenuRow
@@ -1001,7 +1661,21 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                   label="Voice"
                   onClick={() => {
                     setPlusMenuOpen(false);
+                    setSkillMenuOpen(false);
+                    setTeachMenuOpen(false);
                     setVoiceModalOpen(true);
+                  }}
+                />
+                <ComposerMenuRow
+                  icon={<Users size={14} className="text-sky-300" />}
+                  label="Handoff (/handoff @Bot)"
+                  onClick={() => {
+                    setPlusMenuOpen(false);
+                    setSkillMenuOpen(false);
+                    setTeachMenuOpen(false);
+                    const other = store.agents.find((a) => a.id !== agent?.id);
+                    setText(`/handoff @${other?.name ?? "Agent"} `);
+                    setTimeout(() => inputRef.current?.focus(), 40);
                   }}
                 />
                 <div className="my-1 border-t border-[var(--line-subtle)]" />
@@ -1010,6 +1684,8 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                   label="New chat"
                   onClick={() => {
                     setPlusMenuOpen(false);
+                    setSkillMenuOpen(false);
+                    setTeachMenuOpen(false);
                     void createNewThreadForAgent();
                   }}
                 />
@@ -1028,7 +1704,10 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                 }}
               />
               <button
-                onClick={() => setPlusMenuOpen((v) => !v)}
+                onClick={() => {
+                  setContextPopoverOpen(false);
+                  setPlusMenuOpen((v) => !v);
+                }}
                 disabled={uploading}
                 aria-label="Open composer actions"
                 className={cx(
@@ -1055,6 +1734,212 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                 }
                 className="flex-1 bg-transparent resize-none max-h-40 py-1.5 text-[14.5px] text-ink-100 placeholder:text-ink-400 focus:outline-none"
               />
+
+              {/* CHAT VIEW.jpg Per-Agent / Per-Model Circular Context Ring + Token Gauge Popover */}
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  data-testid="context-ring-button"
+                  onClick={() => {
+                    setPlusMenuOpen(false);
+                    setSkillMenuOpen(false);
+                    setTeachMenuOpen(false);
+                    setContextPopoverOpen((v) => !v);
+                  }}
+                  aria-label={`Context usage ${contextStats.pct}% full`}
+                  title={`${contextStats.pct}% context used (${formatCompactTokens(contextStats.used)} / ${formatCompactTokens(contextStats.limit)} tokens)`}
+                  className={cx(
+                    "h-8 w-8 rounded-full bevel-btn flex items-center justify-center relative transition-all",
+                    contextPopoverOpen && "ring-2 ring-[var(--color-accent)]/50",
+                  )}
+                >
+                  <svg viewBox="0 0 28 28" className="h-6 w-6 -rotate-90" aria-hidden="true">
+                    <circle
+                      cx="14"
+                      cy="14"
+                      r="10"
+                      fill="none"
+                      stroke="rgba(255,255,255,0.14)"
+                      strokeWidth="2.5"
+                    />
+                    <circle
+                      cx="14"
+                      cy="14"
+                      r="10"
+                      fill="none"
+                      stroke={
+                        contextStats.pct >= 80
+                          ? "#f43f5e"
+                          : contextStats.pct >= 60
+                            ? "#f59e0b"
+                            : "var(--color-accent)"
+                      }
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeDasharray={2 * Math.PI * 10}
+                      strokeDashoffset={
+                        2 * Math.PI * 10 * (1 - Math.min(100, Math.max(0, contextStats.pct)) / 100)
+                      }
+                    />
+                  </svg>
+                </button>
+
+                <MotionPopover
+                  open={contextPopoverOpen}
+                  data-testid="context-popover"
+                  className="absolute right-0 bottom-11 z-40 w-[336px] max-w-[90vw] rounded-2xl border border-[var(--line-strong)] glass-popover p-4 shadow-2xl space-y-3"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-ink-100">Context</span>
+                    <span className="font-mono text-ink-300">{contextStats.pct}% full</span>
+                  </div>
+
+                  <div className="relative h-2 rounded-full bg-white/10">
+                    <div
+                      className={cx(
+                        "h-full rounded-full transition-all",
+                        contextStats.pct >= 80
+                          ? "bg-rose-500"
+                          : contextStats.pct >= 60
+                            ? "bg-amber-400"
+                            : "bg-[var(--color-accent)]",
+                      )}
+                      style={{
+                        width: `${Math.max(contextStats.used > 0 ? 3 : 0, Math.min(100, contextStats.pct))}%`,
+                      }}
+                    />
+                    <div
+                      className="absolute -top-0.5 -bottom-0.5 w-[2px] bg-white/80 rounded-full"
+                      style={{ left: "80%" }}
+                      title="Caution threshold at 80%; start a fresh chat before reaching the limit"
+                    />
+                  </div>
+
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-medium text-ink-200 tabular-nums">
+                      {formatCompactTokens(contextStats.used)} of {formatCompactTokens(contextStats.limit)} tokens
+                      <span className="text-[10px] text-ink-400 ml-1.5">
+                        ({contextStats.used.toLocaleString()} / {contextStats.limit.toLocaleString()})
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-ink-400">
+                      Start a fresh chat before the context fills. This chat remains in your thread history; agent memories and recent earlier chats stay available.
+                    </div>
+                  </div>
+
+                  {agent && agentModelBreakdown.length > 0 && (
+                    <div className="pt-2 border-t border-[var(--line-subtle)] space-y-1.5">
+                      <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-ink-400">
+                        <span>{agent.name} · Tokens per Model</span>
+                        <span>Limit</span>
+                      </div>
+                      <div className="space-y-1 max-h-32 overflow-y-auto pr-0.5">
+                        {agentModelBreakdown.map((row) => {
+                          const isCurrent = row.provider === agent.provider && row.model === agent.model;
+                          return (
+                            <div
+                              key={`${row.provider}:${row.model}`}
+                              className={cx(
+                                "flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-[11px]",
+                                isCurrent
+                                  ? "bg-[var(--color-accent)]/15 border border-[var(--color-accent)]/35"
+                                  : "bg-[var(--chip-bg)] border border-transparent",
+                              )}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="font-mono text-ink-100 truncate flex items-center gap-1.5">
+                                  {isCurrent && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />}
+                                  <span className="truncate">{row.model}</span>
+                                </div>
+                                <div className="text-[10px] text-ink-400 tabular-nums">
+                                  {row.totalTokens > 0
+                                    ? `${row.totalTokens.toLocaleString()} tokens (${row.turns} turn${row.turns === 1 ? "" : "s"})`
+                                    : `${row.provider} · 0 logged turns`}
+                                </div>
+                              </div>
+                              <span className="text-[10px] font-mono text-ink-300 shrink-0">
+                                {formatCompactTokens(row.contextWindow)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="pt-2 border-t border-[var(--line-subtle)] flex items-center justify-between gap-2">
+                    <span className="text-xs text-ink-400" title="Starting a new chat preserves this conversation and its messages.">
+                      {contextStats.pct >= 70 ? "Fresh chat recommended" : "Start a fresh context anytime"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextPopoverOpen(false);
+                        void createNewThreadForAgent();
+                      }}
+                      className="text-xs font-medium text-ink-100 hover:text-[var(--color-accent-soft)] transition-colors"
+                    >
+                      Start fresh chat
+                    </button>
+                  </div>
+                </MotionPopover>
+              </div>
+
+              {/* Pre-send Prompt Clarification & Token Optimization Indicator / Toggle */}
+              <div className="flex items-center gap-1 shrink-0">
+                {autoOptimizeMessages && liveOptimization.applied && liveOptimization.savedTokens > 0 && (
+                  <button
+                    type="button"
+                    data-testid="chat-optimize-preview-pill"
+                    onClick={() => setText(liveOptimization.optimizedText)}
+                    title={`Click to preview token-optimized prompt (${liveOptimization.rawTokens} → ${liveOptimization.optimizedTokens} tok, -${liveOptimization.savingsPct}%):\n${liveOptimization.optimizedText}`}
+                    className="h-7 px-2 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10.5px] font-medium inline-flex items-center gap-1 hover:bg-emerald-500/25 transition-colors"
+                  >
+                    <Zap size={10} />
+                    <span className="tabular-nums">
+                      -{liveOptimization.savingsPct}% ({liveOptimization.rawTokens}→{liveOptimization.optimizedTokens})
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="chat-auto-optimize-toggle"
+                  onClick={() =>
+                    void store.request({
+                      type: "settings.update",
+                      patch: { autoOptimizeMessages: !autoOptimizeMessages },
+                    })
+                  }
+                  aria-label={autoOptimizeMessages ? "Duplicate prompt reduction ON" : "Duplicate prompt reduction OFF"}
+                  title={
+                    autoOptimizeMessages
+                      ? "Duplicate prompt reduction ON: no prompt paraphrasing; an identical current request may be omitted from conversation history. Security screening still applies. Click to turn off."
+                      : "Duplicate prompt reduction OFF: no prompt paraphrasing; recent history is included. Security screening still applies. Click to turn on."
+                  }
+                  className={cx(
+                    "h-8 px-2 rounded-full border text-[11px] font-medium inline-flex items-center gap-1 transition-all",
+                    autoOptimizeMessages
+                      ? "bg-emerald-500/14 border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/22"
+                      : "bevel-btn border-transparent text-ink-400 hover:text-ink-200",
+                  )}
+                >
+                  <Zap size={12} />
+                  <span className="hidden sm:inline">{autoOptimizeMessages ? "Efficient" : "Full"}</span>
+                </button>
+                {text.trim().length >= 16 && (
+                  <button
+                    type="button"
+                    data-testid="chat-ramble-to-spec-btn"
+                    onClick={() => void handleRambleToSpec()}
+                    disabled={structuringSpec}
+                    title="Restructure messy ramble into crisp Goal / Deliverables / Guardrails locally (0 tokens)"
+                    className="h-8 px-2.5 rounded-full bevel-btn text-violet-200 hover:text-white text-[11px] font-medium inline-flex items-center gap-1 transition-all"
+                  >
+                    <Wand2 size={12} />
+                    <span className="hidden sm:inline">{structuringSpec ? "..." : "Spec"}</span>
+                  </button>
+                )}
+              </div>
 
               <button
                 onClick={toggleDictation}
@@ -1086,6 +1971,153 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
               </button>
             </div>
           </div>
+        </div>
+          </div>
+
+          {/* Embedded Side Chat inside Main Chat Panel (MAIN CHAT PANEL.jpg) */}
+          {sideChatOpen && agent && (
+            <aside
+              data-testid="side-chat-panel"
+              onClick={(e) => e.stopPropagation()}
+              className="w-80 lg:w-96 shrink-0 border-l border-[var(--line-subtle)] bevel-panel flex flex-col min-h-0"
+            >
+              <div className="h-11 shrink-0 px-3.5 border-b border-[var(--line-subtle)] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <SubSectionIcon name="side-question" size="xs" />
+                  <span className="text-xs font-semibold text-ink-100 truncate">Side chat</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/25 shrink-0">
+                    Isolated
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  {sideMessages.length > 0 && (
+                    <button
+                      type="button"
+                      title="Clear side chat"
+                      onClick={() =>
+                        setSideMessagesByConv((prev) => ({ ...prev, [conversation.id]: [] }))
+                      }
+                      className="h-6 w-6 rounded-lg text-ink-400 hover:text-ink-100 hover:bg-[var(--chip-hover)] flex items-center justify-center"
+                    >
+                      <RotateCcw size={12} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Close side chat"
+                    onClick={() => setSideChatOpen(false)}
+                    className="h-6 w-6 rounded-lg text-ink-400 hover:text-ink-100 hover:bg-[var(--chip-hover)] flex items-center justify-center"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              </div>
+
+              <div ref={sideScrollRef} className="flex-1 overflow-y-auto p-3 space-y-3">
+                {sideMessages.length === 0 ? (
+                  <div className="py-8 px-2 text-center space-y-2">
+                    <div className="inline-flex h-10 w-10 rounded-2xl bg-cyan-500/15 border border-cyan-400/25 items-center justify-center mx-auto">
+                      <HelpCircle size={18} className="text-cyan-300" />
+                    </div>
+                    <div className="text-xs font-semibold text-ink-100">
+                      Side question with {agent.name}
+                    </div>
+                    <p className="text-[11px] text-ink-400 leading-relaxed">
+                      Ask quick follow-ups, double-check details, or explore tangents alongside the main thread without adding tokens to main context.
+                    </p>
+                  </div>
+                ) : (
+                  sideMessages.map((sm) => (
+                    <div
+                      key={sm.id}
+                      className={cx(
+                        "rounded-xl p-2.5 text-xs space-y-1.5",
+                        sm.role === "user"
+                          ? "bg-[var(--color-accent)]/18 border border-[var(--color-accent)]/30 ml-5"
+                          : "bg-[var(--chip-bg)] border border-[var(--line-subtle)] mr-3",
+                      )}
+                    >
+                      <div className="flex items-center justify-between text-[10px] text-ink-400">
+                        <span className="font-semibold text-ink-200">
+                          {sm.role === "user" ? "You" : agent.name}
+                        </span>
+                        <span>{clock(sm.at)}</span>
+                      </div>
+                      <div className="text-ink-100 leading-relaxed">
+                        {sm.role === "agent" ? <Markdown text={sm.text} /> : sm.text}
+                      </div>
+                      {sm.role === "agent" && (
+                        <div className="flex items-center gap-2 pt-1 border-t border-[var(--line-subtle)] text-[10px]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setText((prev) => (prev.trim() ? `${prev}\n${sm.text}` : sm.text));
+                              inputRef.current?.focus();
+                            }}
+                            className="text-[var(--color-accent-soft)] hover:underline"
+                          >
+                            Insert to main
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void store.request({
+                                type: "memory.upsert",
+                                entry: {
+                                  agentId: agent.id,
+                                  topic: "Side Chat Note",
+                                  summary: sm.text.slice(0, 500),
+                                  sourceConversationId: conversation.id,
+                                },
+                              });
+                              store.pushToast("success", "Saved side-chat note to memory.");
+                            }}
+                            className="text-ink-400 hover:text-ink-200"
+                          >
+                            Save to memory
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+                {sideLoading && (
+                  <div className="flex items-center gap-2 text-xs text-ink-400 px-2">
+                    <Loader2 size={12} className="animate-spin text-cyan-300" />
+                    <span>{agent.name} is thinking…</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-2.5 border-t border-[var(--line-subtle)]">
+                <div className="rounded-2xl bg-ink-950/65 border border-[var(--line-subtle)] focus-within:border-cyan-400/50 px-2.5 py-1.5 flex items-end gap-1.5">
+                  <textarea
+                    ref={sideInputRef}
+                    value={sideInput}
+                    onChange={(e) => setSideInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        void sendSideQuestion();
+                      }
+                    }}
+                    rows={1}
+                    placeholder={`Ask ${agent.name} a side question…`}
+                    className="flex-1 bg-transparent resize-none max-h-24 py-1 text-xs text-ink-100 placeholder:text-ink-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={sideLoading || !sideInput.trim()}
+                    onClick={() => void sendSideQuestion()}
+                    aria-label="Send side question"
+                    className="h-7 w-7 shrink-0 rounded-full btn-primary-sheen text-white flex items-center justify-center disabled:opacity-40"
+                  >
+                    <ArrowUp size={13} />
+                  </button>
+                </div>
+              </div>
+            </aside>
+          )}
         </div>
       </div>
 
@@ -1122,6 +2154,12 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
             <div className="flex justify-between text-ink-400">
               <span>Model</span>
               <span className="text-ink-200 font-mono truncate max-w-[140px]">{agent.model}</span>
+            </div>
+            <div className="flex justify-between text-ink-400">
+              <span>Context Window</span>
+              <span className="text-ink-200 font-mono">
+                {formatCompactTokens(contextStats.used)} / {formatCompactTokens(contextStats.limit)} ({contextStats.pct}%)
+              </span>
             </div>
             <div className="flex justify-between text-ink-400">
               <span>Skills</span>
@@ -1215,20 +2253,37 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                 <SubSectionIcon name="browser-tabs" size="xs" />
                 <span>Browser tabs ({agentTabs.length})</span>
               </span>
-              <button onClick={() => store.setView({ kind: "browser" })} className="text-[11px] text-[var(--color-accent-soft)] hover:underline">
+              <button
+                onClick={() => store.setView({ kind: "browser", agentId: agent.id })}
+                className="text-[11px] text-[var(--color-accent-soft)] hover:underline"
+              >
                 Open preview
               </button>
             </div>
             {agentTabs.map((tab) => (
               <button
                 key={tab.id}
-                onClick={() => store.setView({ kind: "browser" })}
+                onClick={() => store.setView({ kind: "browser", agentId: agent.id, tabId: tab.id })}
                 className="w-full text-left px-2.5 py-2 rounded-xl bg-[var(--chip-bg)] hover:bg-[var(--chip-hover)] border border-[var(--line-subtle)] text-xs flex items-center gap-2 transition-colors"
               >
                 <Avatar value={agent.avatar} size={18} color={agent.color} status={agent.status} />
                 <span className="truncate">{tab.title || tab.url}</span>
               </button>
             ))}
+          </div>
+
+          <div className="flex gap-2">
+            <Button size="sm" variant="secondary" className="flex-1" onClick={() => setVmModalOpen(true)}>
+              <Server size={12} /> Agent VM
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="flex-1"
+              onClick={() => store.setView({ kind: "browser", agentId: agent.id })}
+            >
+              <Globe size={12} /> Browser
+            </Button>
           </div>
 
           <div className="space-y-1.5">
@@ -1259,24 +2314,187 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
         </aside>
       )}
 
-      {/* Teach a Task / Auto-Skill Modal */}
-      <Modal open={teachModalOpen} onClose={() => setTeachModalOpen(false)} title="Teach a task (Auto-Generate Skill)" width="max-w-md">
+      {/* Teach a Skill Locally (Interactive Recording + Compilation Modal) */}
+      <Modal
+        open={teachLocalModalOpen}
+        onClose={() => {
+          setLocalRecording(false);
+          setTeachLocalModalOpen(false);
+        }}
+        title={`Teach a skill locally · ${agent?.name ?? "Agent"}`}
+        width="max-w-xl"
+      >
         <div className="space-y-4">
-          <p className="text-xs text-ink-400 leading-relaxed">
-            Describe a workflow or repeatable task. OpenCrew will automatically compile it into a structured skill and attach it to{" "}
-            <span className="text-ink-100 font-medium">{agent?.name ?? "your crew"}</span>.
-          </p>
-          <Textarea
-            value={teachGoal}
-            onChange={(e) => setTeachGoal(e.target.value)}
-            rows={4}
-            placeholder="e.g., Audit landing pages using Virtual Browser, capture mobile & desktop screenshots, and summarize CSS layout fixes"
-            autoFocus
-          />
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setTeachModalOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={!teachGoal.trim()} onClick={() => void submitTeachTask()}>
-              <Wand2 size={13} /> Generate &amp; teach skill
+          <div className="rounded-xl bg-[var(--chip-bg)] border border-[var(--line-subtle)] p-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={cx(
+                  "h-2.5 w-2.5 rounded-full shrink-0",
+                  localRecording ? "bg-red-500 animate-pulse" : "bg-amber-400",
+                )}
+              />
+              <span className="text-xs text-ink-200">
+                {localRecording
+                  ? `Recording local workflow (${localRecordedSteps.length} step${localRecordedSteps.length === 1 ? "" : "s"} captured)…`
+                  : "Record local workspace commands, file changes, or custom local app steps."}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {!localRecording ? (
+                <Button size="sm" variant="primary" onClick={() => void startLocalRecording()}>
+                  <Play size={11} /> Start local recording
+                </Button>
+              ) : (
+                <>
+                  <Button size="sm" variant="secondary" onClick={() => void scanLocalWorkspaceDiff()}>
+                    Scan file changes
+                  </Button>
+                  <Button size="sm" variant="danger" onClick={() => void stopLocalRecording()}>
+                    <Square size={11} /> Stop recording
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-[11px] font-medium text-ink-300 block mb-1">Skill name</label>
+              <Input
+                value={localSkillName}
+                onChange={(e) => setLocalSkillName(e.target.value)}
+                placeholder="e.g., Organize monthly invoices"
+              />
+            </div>
+            <div>
+              <label className="text-[11px] font-medium text-ink-300 block mb-1">Goal / trigger summary</label>
+              <Input
+                value={localSkillGoal}
+                onChange={(e) => setLocalSkillGoal(e.target.value)}
+                placeholder="What local workflow should this automate?"
+              />
+            </div>
+          </div>
+
+          {agent && (
+            <div className="space-y-2">
+              <label className="text-[11px] font-medium text-ink-300 block">
+                Execute &amp; record command in {agent.name}&apos;s VM/Workspace
+              </label>
+              <div className="flex gap-2">
+                <Input
+                  value={localCommandInput}
+                  onChange={(e) => setLocalCommandInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void runAndRecordLocalCommand();
+                    }
+                  }}
+                  placeholder="e.g., ls -la && mkdir -p output"
+                  className="font-mono text-xs flex-1"
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!localCommandInput.trim() || localRunningCmd}
+                  onClick={() => void runAndRecordLocalCommand()}
+                >
+                  {localRunningCmd ? <Loader2 size={12} className="animate-spin" /> : <Terminal size={12} />}
+                  Run &amp; record
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <label className="text-[11px] font-medium text-ink-300 block">
+              Add local instruction / desktop action step
+            </label>
+            <div className="flex gap-2">
+              <Input
+                value={localNoteInput}
+                onChange={(e) => setLocalNoteInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addLocalManualStep("note", localNoteInput);
+                  }
+                }}
+                placeholder="e.g., Cut files from ~/Desktop/Inbox to ~/Documents/Archive"
+                className="text-xs flex-1"
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!localNoteInput.trim()}
+                onClick={() => addLocalManualStep("note", localNoteInput)}
+              >
+                <Plus size={12} /> Add step
+              </Button>
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[11px] font-medium text-ink-300 mb-1">
+              Captured local steps ({localRecordedSteps.length})
+            </div>
+            <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
+              {localRecordedSteps.length === 0 ? (
+                <div className="text-xs text-ink-500 py-4 text-center border border-dashed border-[var(--line-subtle)] rounded-xl">
+                  Start recording, run a command, or add a local step above.
+                </div>
+              ) : (
+                localRecordedSteps.map((st, idx) => (
+                  <div
+                    key={st.id}
+                    className="flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--chip-bg)] border border-[var(--line-subtle)] text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-ink-800 text-ink-300">
+                          {idx + 1}. {st.kind}
+                        </span>
+                        <span className="text-ink-100 font-medium truncate">{st.title}</span>
+                      </div>
+                      {(st.path || st.detail) && (
+                        <div className="text-[10px] text-ink-400 font-mono truncate mt-0.5">
+                          {[st.path, st.detail].filter(Boolean).join(" · ")}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLocalRecordedSteps((prev) => prev.filter((item) => item.id !== st.id))
+                      }
+                      className="text-ink-500 hover:text-red-300 shrink-0"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setLocalRecording(false);
+                setTeachLocalModalOpen(false);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={localSaving || (localRecordedSteps.length === 0 && !localSkillGoal.trim())}
+              onClick={() => void submitLocalLearnedSkill()}
+            >
+              {localSaving ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
+              Learn &amp; attach local skill
             </Button>
           </div>
         </div>
@@ -1292,6 +2510,18 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
           messages={messages}
           onSendVoicePrompt={(spoken) => send(spoken)}
         />
+      )}
+
+      {/* Dedicated Agent Virtual Machine & Virtual Browser Modal */}
+      {agent && (
+        <Modal
+          open={vmModalOpen}
+          onClose={() => setVmModalOpen(false)}
+          title={`${agent.name} — Dedicated Virtual Machine & Browser`}
+          width="max-w-3xl"
+        >
+          <AgentEnvironmentPanel agent={agent} />
+        </Modal>
       )}
     </div>
   );
@@ -1335,6 +2565,7 @@ function VoiceConversationModal({
   onSendVoicePrompt: (prompt: string) => Promise<void>;
 }) {
   const store = useStore();
+  const effectiveSpeed = agent?.voiceSpeed ?? store.settings.ttsSpeed ?? 1;
   const [phase, setPhase] = useState<"idle" | "listening" | "thinking" | "speaking">("idle");
   const [transcript, setTranscript] = useState("");
   const [fallbackPrompt, setFallbackPrompt] = useState("");
@@ -1344,6 +2575,14 @@ function VoiceConversationModal({
   const recRef = useRef<any>(null);
   const pauseRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSpokenIdRef = useRef<string | null>(messages[messages.length - 1]?.id ?? null);
+
+  const setPlaybackSpeed = (rate: number) => {
+    if (agent) {
+      void store.request({ type: "agent.update", id: agent.id, patch: { voiceSpeed: rate } });
+    } else {
+      void store.request({ type: "settings.update", patch: { ttsSpeed: rate } });
+    }
+  };
 
   const latestAgentReply = [...messages].reverse().find((m) => m.role === "agent");
 
@@ -1440,7 +2679,7 @@ function VoiceConversationModal({
       setVoiceInfo(`${agent?.name ?? "Agent"} is speaking…`);
       speakReply(latestAgentReply.text, {
         voiceName: store.settings.ttsVoice,
-        rate: store.settings.ttsSpeed,
+        rate: effectiveSpeed,
       });
       const estMs = Math.min(8_000, Math.max(1_800, latestAgentReply.text.length * 40));
       const timer = setTimeout(() => {
@@ -1514,6 +2753,25 @@ function VoiceConversationModal({
           </Button>
         </form>
 
+        <div className="flex items-center justify-center gap-1.5 text-[11px] text-ink-400">
+          <span>Speed</span>
+          {[0.8, 1, 1.25, 1.5, 2].map((spd) => (
+            <button
+              key={spd}
+              type="button"
+              onClick={() => setPlaybackSpeed(spd)}
+              className={cx(
+                "px-2 py-0.5 rounded-full border transition",
+                Math.abs(effectiveSpeed - spd) < 0.05
+                  ? "border-accent-500/50 bg-accent-500/15 text-accent-300 font-semibold"
+                  : "border-[var(--line-subtle)] bg-[var(--chip-bg)] text-ink-300 hover:border-[var(--line-strong)]",
+              )}
+            >
+              {spd}x
+            </button>
+          ))}
+        </div>
+
         <div className="flex items-center justify-center gap-2 pt-1 w-full">
           <Button
             size="sm"
@@ -1541,7 +2799,7 @@ function VoiceConversationModal({
             <Button
               size="sm"
               variant="secondary"
-              onClick={() => speakReply(latestAgentReply.text, { voiceName: store.settings.ttsVoice, rate: store.settings.ttsSpeed })}
+              onClick={() => speakReply(latestAgentReply.text, { voiceName: store.settings.ttsVoice, rate: effectiveSpeed })}
             >
               <Volume2 size={13} /> Replay
             </Button>
@@ -1572,10 +2830,11 @@ function MessageBlock({
   const [showSteps, setShowSteps] = useState(true);
   const [copied, setCopied] = useState(false);
   const [allowRemoteOnce, setAllowRemoteOnce] = useState(false);
+  const [showRawTyped, setShowRawTyped] = useState(false);
   const settings = useStore().settings;
   const visibleSteps = settings.showAgentSteps ? message.steps : [];
 
-  const chatColor = settings.chatColor || "#db2777";
+  const chatColor = safeHexColor(settings.chatColor, "#db2777");
   const userBubbleStyle: React.CSSProperties | undefined = isUser
     ? settings.bubbleStyle === "solid"
       ? {
@@ -1617,6 +2876,8 @@ function MessageBlock({
             {message.editedAt && <span className="text-[10px] text-ink-500">edited</span>}
           </div>
         )}
+
+        {!isUser && <TaskPlanCard plan={message.taskPlan} />}
 
         {!isUser && visibleSteps.length > 0 && (
           <div className="mb-2 w-full">
@@ -1665,35 +2926,75 @@ function MessageBlock({
 
           {message.attachments.length > 0 && (
             <div className="mt-2.5 space-y-2">
-              {message.attachments.map((file) => (
-                <div key={file.id}>
-                  {file.kind === "image" && file.url ? (
-                    <img src={file.url} alt={file.name} className="max-h-64 rounded-xl border border-[var(--line-subtle)] object-contain" />
-                  ) : file.kind === "audio" && file.url ? (
-                    <audio controls src={file.url} className="max-w-xs" />
-                  ) : file.kind === "video" && file.url ? (
-                    <video controls src={file.url} className="max-h-60 rounded-xl" />
-                  ) : (
-                    <a
-                      href={file.url}
-                      download={file.name}
-                      className="flex items-center gap-2 text-xs bg-[var(--chip-bg)] border border-[var(--line-subtle)] rounded-lg px-2.5 py-1.5 hover:bg-[var(--chip-hover)]"
-                    >
-                      <FileText size={13} />
-                      <span className="truncate">{file.name}</span>
-                      <span className="opacity-70">{file.kind}</span>
-                    </a>
-                  )}
-                </div>
-              ))}
+              {message.attachments.map((file) => {
+                const fileHref = safeHref(file.url);
+                return (
+                  <div key={file.id}>
+                    {file.kind === "image" && fileHref ? (
+                      <img src={fileHref} alt={file.name} className="max-h-64 rounded-xl border border-[var(--line-subtle)] object-contain" />
+                    ) : file.kind === "audio" && fileHref ? (
+                      <audio controls src={fileHref} className="max-w-xs" />
+                    ) : file.kind === "video" && fileHref ? (
+                      <video controls src={fileHref} className="max-h-60 rounded-xl" />
+                    ) : fileHref ? (
+                      <a
+                        href={fileHref}
+                        download={file.name}
+                        rel="noreferrer noopener"
+                        className="flex items-center gap-2 text-xs bg-[var(--chip-bg)] border border-[var(--line-subtle)] rounded-lg px-2.5 py-1.5 hover:bg-[var(--chip-hover)]"
+                      >
+                        <FileText size={13} />
+                        <span className="truncate">{file.name}</span>
+                        <span className="opacity-70">{file.kind}</span>
+                      </a>
+                    ) : (
+                      <div className="flex items-center gap-2 text-xs bg-[var(--chip-bg)] border border-[var(--line-subtle)] rounded-lg px-2.5 py-1.5">
+                        <FileText size={13} />
+                        <span className="truncate">{file.name}</span>
+                        <span className="opacity-70">{file.kind}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
 
         {message.stoppedEarly && (
           <div className="mt-2 flex items-center gap-2">
-            <Button size="sm" variant="soft" onClick={onKeepWorking}><Play size={12} /> Keep working</Button>
-            <span className="text-[11px] text-ink-500">The agent stopped before the end of the request.</span>
+            {message.stopReason !== "cancelled" && <Button size="sm" variant="soft" onClick={onKeepWorking}><Play size={12} /> Keep working</Button>}
+            <span className="text-[11px] text-ink-500">{message.stopReason === "cancelled" ? "Cancelled. Output may be partial or produced after cancellation; inspect external effects before retrying from Tasks." : "The agent stopped before the end of the request."}</span>
+          </div>
+        )}
+
+        {isUser && message.promptOptimization?.applied && (
+          <div className="mt-1.5 flex flex-col items-end gap-1" data-testid="msg-optimized-badge">
+            <div className="inline-flex flex-wrap items-center gap-1.5 text-[10.5px] text-emerald-300/90 bg-emerald-500/10 border border-emerald-400/25 rounded-full px-2 py-0.5">
+              <Zap size={10} />
+              <span>Optimized for agent</span>
+              {message.promptOptimization.savedTokens > 0 && (
+                <span className="font-mono tabular-nums text-emerald-200">
+                  -{message.promptOptimization.savingsPct}% ({message.promptOptimization.rawTokens}→{message.promptOptimization.optimizedTokens} tok)
+                </span>
+              )}
+              {message.promptOptimization.rawText && (
+                <button
+                  type="button"
+                  data-testid="toggle-original-msg-btn"
+                  onClick={() => setShowRawTyped((v) => !v)}
+                  className="text-ink-300 hover:text-white underline ml-0.5"
+                >
+                  {showRawTyped ? "Hide original" : "Original"}
+                </button>
+              )}
+            </div>
+            {showRawTyped && message.promptOptimization.rawText && (
+              <div className="max-w-lg text-[11px] text-ink-400 bg-[var(--chip-bg)] border border-[var(--line-subtle)] rounded-xl px-2.5 py-1.5 text-left">
+                <span className="font-semibold text-ink-300">Typed before optimize: </span>
+                {message.promptOptimization.rawText}
+              </div>
+            )}
           </div>
         )}
 
@@ -1713,7 +3014,7 @@ function MessageBlock({
           </button>
           {!isUser && message.text && (
             <button
-              onClick={() => speakReply(message.text, { voiceName: settings.ttsVoice, rate: settings.ttsSpeed })}
+              onClick={() => speakReply(message.text, { voiceName: settings.ttsVoice, rate: agent?.voiceSpeed ?? settings.ttsSpeed })}
               className="text-[11px] text-ink-500 hover:text-ink-200 px-1.5 py-0.5"
             >
               Read

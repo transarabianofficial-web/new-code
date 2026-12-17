@@ -1,13 +1,15 @@
 import type { ProviderId } from "@opencrew/contracts";
 import { parseGeminiLine } from "./gemini";
-import { findBinary } from "./opencode";
+import { writeQwenSettings } from "./mcp-config";
+import { findBinary } from "./cli-utils";
+import { assertSafeProviderExtraArgs } from "./provider-safety";
 import { spawnLines } from "./spawn";
 import type { ParsedEvent, ProviderAdapter, RunContext, RunResult } from "./types";
 
 /**
  * Qwen Code CLI adapter (`@qwen-code/qwen-code`, Apache-2.0 open-source CLI).
- * Supports free Qwen OAuth or OpenAI-compatible open-source endpoints via
- * `qwen --output-format stream-json --yolo`.
+ * Supports free Qwen OAuth or OpenAI-compatible open-source endpoints while
+ * leaving native tool approval enabled.
  */
 export class QwenAdapter implements ProviderAdapter {
   readonly id: ProviderId = "qwen";
@@ -32,8 +34,11 @@ export class QwenAdapter implements ProviderAdapter {
   }
 
   async run(ctx: RunContext): Promise<RunResult> {
-    const args = ["--output-format", "stream-json"];
-    if (ctx.agent.autoApprove) args.push("--yolo");
+    assertSafeProviderExtraArgs("Qwen Code", ctx.agent.extraArgs);
+    if (ctx.mcpServers.length > 0) {
+      await writeQwenSettings(ctx.mcpServers, ctx.cwd).catch(() => undefined);
+    }
+    const args = ["--output-format", "stream-json", "--approval-mode", "default"];
     if (ctx.agent.model && ctx.agent.model !== "default") args.push("--model", ctx.agent.model);
     if (ctx.sessionId) args.push("--resume", ctx.sessionId);
     args.push(...ctx.agent.extraArgs);
@@ -43,6 +48,7 @@ export class QwenAdapter implements ProviderAdapter {
     let usage: RunResult["usage"];
     let needsInput = false;
     let lastError = "";
+    let providerError: string | undefined;
 
     const emit = (event: ParsedEvent) => {
       switch (event.type) {
@@ -89,7 +95,8 @@ export class QwenAdapter implements ProviderAdapter {
           needsInput = true;
           break;
         case "error":
-          lastError = event.message;
+          providerError = event.message || "Provider reported an error";
+          lastError = providerError;
           break;
       }
     };
@@ -122,6 +129,7 @@ export class QwenAdapter implements ProviderAdapter {
       needsInput,
       stoppedEarly: /\(y\/n\)|\[y\/N\]|approve|confirm/i.test(text.slice(-300)),
       stopReason: lastError || undefined,
+      providerError,
       exitCode: result.exitCode,
     };
   }

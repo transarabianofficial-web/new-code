@@ -108,6 +108,7 @@ test("attached skill files sync to teammate workspaces and Composio is unpinned 
       filename: "qa-guide.txt",
       buf: readFileSync(sourceFile),
     });
+    skill.instructions = "First do the precheck.\nDo not deploy without approval.\n" + "Long exact instruction. ".repeat(30);
     skill.files = [
       {
         id: "sfile_test1",
@@ -128,9 +129,9 @@ test("attached skill files sync to teammate workspaces and Composio is unpinned 
       role: "QA",
       avatar: "/avatars/scout.png",
       color: "#6366f1",
-      provider: "opencode",
+      provider: "openrouter",
       providerMode: "any",
-      model: "opencode/big-pickle",
+      model: "deepseek/deepseek-r1:free",
       workspacePath: join(dir, "ws-qa"),
       instructionFile: "AGENTS.md",
       instructions: "Verify quality",
@@ -149,6 +150,9 @@ test("attached skill files sync to teammate workspaces and Composio is unpinned 
     const runtime = new AgentRuntime(store);
     await runtime.ensureWorkspace(agent);
 
+    const fullSkill = readFileSync(join(agent.workspacePath, ".opencrew", "skills", "qa-guide", "SKILL.md"), "utf8");
+    assert.ok(fullSkill.includes(skill.instructions), "on-demand skill retains original complete instructions");
+    assert.ok(existsSync(join(agent.workspacePath, ".opencrew", "skills", "qa-guide", "SKILL.compact.md")));
     const syncedCopy = join(agent.workspacePath, "skill-files", "qa-guide", "qa-guide.txt");
     assert.ok(existsSync(syncedCopy), "skill attachment copied into agent workspace skill-files/");
     assert.match(readFileSync(syncedCopy, "utf8"), /Always verify unit tests and visual layout\./);

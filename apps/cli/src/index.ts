@@ -14,8 +14,8 @@ ${c.bold}Usage${c.reset}
   opencrew chat [agent]               Chat with an agent (creates one if missing)
   opencrew agents                     List agents
   opencrew agent add <name> [opts]    Create an agent
-      --provider opencode|gemini|claude|codex|grok|ollama|lmstudio
-      --model <id>                    e.g. opencode/big-pickle, gemini-2.5-pro
+      --provider opencode|openrouter|nvidia|groq|deepseek|glm|openai|anthropic-api|gemini-api|gemini|claude|codex|qwen|grok|ollama|lmstudio
+      --model <id>                    e.g. opencode/big-pickle, deepseek/deepseek-r1:free
       --role <text>                   e.g. "Frontend engineer"
       --instructions <text>
       --skill <skillId>               repeatable
@@ -26,15 +26,15 @@ ${c.bold}Usage${c.reset}
   opencrew workflows                  List workflows
   opencrew workflow run <id>
   opencrew workflow approve <runId> [--reject]
-  opencrew models [provider]          List models (opencode = free tier)
-  opencrew providers                  Show provider CLI status
+  opencrew models [provider]          List hosted and local provider models
+  opencrew providers                  Show provider API and CLI status
   opencrew rea <agent> <target> <question...>
   opencrew settings                   Show local settings
   opencrew settings set <key> <value>
   opencrew export                     Print a redacted JSON export
 
 ${c.bold}Environment${c.reset}
-  OPENCREW_URL, OPENCREW_PORT, OPENCREW_DATA_DIR, GEMINI_API_KEY, OPENAI_API_KEY
+  OPENCREW_URL, OPENCREW_PORT, OPENCREW_HOST, OPENCREW_DATA_DIR, GEMINI_API_KEY, OPENAI_API_KEY
 `;
 
 async function main(): Promise<void> {
@@ -47,8 +47,12 @@ async function main(): Promise<void> {
   if (command === "serve") {
     const portArg = rest.find((a) => a.startsWith("--port="));
     const port = portArg ? Number(portArg.split("=")[1]) : Number(rest[rest.indexOf("--port") + 1] ?? 0) || undefined;
-    const server = await startServer({ port, host: "0.0.0.0" });
-    console.log(`${c.green}OpenCrew server listening on http://0.0.0.0:${server.port}${c.reset}`);
+    const host = process.env.OPENCREW_HOST ?? "127.0.0.1";
+    if (!["127.0.0.1", "localhost", "::1"].includes(host.toLowerCase())) {
+      console.warn("Warning: non-loopback binding exposes an API that is not fully authenticated. Use a trusted network and an authenticated proxy.");
+    }
+    const server = await startServer({ port, host });
+    console.log(`${c.green}OpenCrew server listening on ${host}:${server.port}${c.reset}`);
     console.log(`${c.gray}Web UI at http://127.0.0.1:${server.port} (build apps/web first)${c.reset}`);
     return;
   }
@@ -67,7 +71,7 @@ async function main(): Promise<void> {
     switch (command) {
       case "agents": {
         if (snapshot.agents.length === 0) {
-          console.log("No agents yet. Create one: opencrew agent add \"AGENT 01\" --provider opencode --model opencode/big-pickle");
+          console.log(`No agents yet. Create one: opencrew agent add "AGENT 01" --provider ${snapshot.settings.defaultProvider} --model ${snapshot.settings.defaultModel}`);
           break;
         }
         for (const agent of snapshot.agents) printAgent(agent);
@@ -78,7 +82,7 @@ async function main(): Promise<void> {
         if (sub === "add") {
           const name = rest[1];
           if (!name) throw new Error("Usage: opencrew agent add <name> [--provider ...] [--model ...]");
-          const providerArg = flag(rest, "--provider") ?? "opencode";
+          const providerArg = flag(rest, "--provider") ?? snapshot.settings.defaultProvider;
           if (!isProviderId(providerArg)) throw new Error(`Unknown provider: ${providerArg}`);
           const skills = flags(rest, "--skill");
           const agent = (await client.request({ type: "agent.create", input: {
@@ -155,7 +159,9 @@ async function main(): Promise<void> {
         break;
       }
       case "models": {
-        const provider = (rest[0] ?? "opencode") as ProviderId;
+        const providerArg = rest[0] ?? "opencode";
+        if (!isProviderId(providerArg)) throw new Error(`Unknown provider: ${providerArg}`);
+        const provider = providerArg as ProviderId;
         const result = (await client.request({ type: "models.list", provider })) as { models: { id: string; name: string; free?: boolean }[] };
         table(
           result.models.map((m) => [m.id, m.name, m.free ? `${c.green}free${c.reset}` : ""]),
@@ -222,8 +228,8 @@ async function chatLoop(client: CrewClient, snapshot: Snapshot, agentRef?: strin
   } else if (snapshot.agents.length > 0) {
     agent = snapshot.agents[0]!;
   } else {
-    agent = (await client.request({ type: "agent.create", input: { name: "AGENT 01", provider: "opencode", model: "opencode/big-pickle", role: "AI teammate" } })) as Agent;
-    console.log(`${c.green}Created ${agent.name} on OpenCode free models.${c.reset}`);
+    agent = (await client.request({ type: "agent.create", input: { name: "AGENT 01", provider: snapshot.settings.defaultProvider, model: snapshot.settings.defaultModel, role: "AI teammate" } })) as Agent;
+    console.log(`${c.green}Created ${agent.name} with ${snapshot.settings.defaultProvider} (${snapshot.settings.defaultModel}).${c.reset}`);
   }
   let conversation = snapshot.conversations.find((c) => c.kind === "dm" && c.agentIds[0] === agent.id);
   if (!conversation) {

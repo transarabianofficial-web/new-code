@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export function id(prefix = ""): string {
@@ -67,9 +67,32 @@ export function extractJsonObject(text: string): unknown | null {
 
 export async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-  await rename(tmp, path);
+  const tmp = `${path}.${process.pid}.${randomBytes(16).toString("hex")}.tmp`;
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  let created = false;
+  try {
+    // Exclusive creation prevents clobbering a pre-existing temporary file.
+    // The DB may contain user conversations and credentials.
+    handle = await open(tmp, "wx", 0o600);
+    created = true;
+    await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, "utf8");
+    await handle.sync();
+    await handle.close();
+    handle = undefined;
+    await rename(tmp, path);
+  } catch (error) {
+    const cleanupErrors: unknown[] = [];
+    if (handle) {
+      try { await handle.close(); } catch (closeError) { cleanupErrors.push(closeError); }
+    }
+    if (created) {
+      try { await unlink(tmp); } catch (unlinkError) {
+        if ((unlinkError as NodeJS.ErrnoException).code !== "ENOENT") cleanupErrors.push(unlinkError);
+      }
+    }
+    if (cleanupErrors.length) throw new AggregateError([error, ...cleanupErrors], "Atomic JSON save failed and temporary-file cleanup also failed; inspect the data directory.");
+    throw error;
+  }
 }
 
 export async function readJsonFile<T>(path: string, fallback: T): Promise<T> {
@@ -81,16 +104,46 @@ export async function readJsonFile<T>(path: string, fallback: T): Promise<T> {
   }
 }
 
+export type Debounced = (() => void) & {
+  /** Cancel a pending timer and wait for a callback that has already started. */
+  cancel(): Promise<void>;
+  /** Run pending work now, or wait for work that is already running. */
+  flush(): Promise<void>;
+};
+
 /** Debounce a flush so a burst of mutations hits disk once. */
-export function debounced(fn: () => void | Promise<void>, ms: number): () => void {
+export function debounced(fn: () => void | Promise<void>, ms: number): Debounced {
   let timer: ReturnType<typeof setTimeout> | null = null;
-  return () => {
+  let inFlight: Promise<void> = Promise.resolve();
+  const invoke = (): Promise<void> => {
+    const run = inFlight.catch(() => undefined).then(() => fn()).then(() => undefined);
+    inFlight = run;
+    return run;
+  };
+  const schedule = (() => {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      void fn();
+      void invoke().catch(() => undefined);
     }, ms);
+  }) as Debounced;
+  schedule.cancel = async () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    await inFlight;
   };
+  schedule.flush = async () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+      await invoke();
+      return;
+    }
+    await inFlight;
+  };
+  return schedule;
 }
 
 export function mergeEnv(...sources: (NodeJS.ProcessEnv | Record<string, string> | undefined)[]): NodeJS.ProcessEnv {
@@ -127,6 +180,21 @@ export const AGENT_AVATAR_PATHS = [
   "/avatars/nova.png",
   "/avatars/cipher.png",
 ] as const;
+
+// Former marketplace/designer portraits were referenced but never shipped.
+// Map only these known built-in paths; leave user-provided images untouched.
+const LEGACY_PORTRAIT_PATHS: Record<string, string> = {
+  architect: "nova", commander: "atlas", codex: "forge", sentinel: "cipher",
+  qa: "scout", pixel: "nova", growth: "nova", closer: "scout", mentor: "gem",
+  presenter: "gem", seo: "scout", editor: "gem", radar: "scout", design: "nova",
+  ledger: "gem", excel: "gem", inbox: "atlas", strategist: "cipher", hr: "nova",
+};
+
+export function normalizeBuiltinAvatar(value: string): string {
+  const match = /^\/avatars\/([a-z]+)\.png$/.exec(value);
+  const replacement = match?.[1] ? LEGACY_PORTRAIT_PATHS[match[1]] : undefined;
+  return replacement ? `/avatars/${replacement}.png` : value;
+}
 
 const LEGACY_EMOJI_SET = new Set(["🤖", "🦾", "🧠", "🛰️", "🦊", "🐼", "🦉", "🐙", "🦄", "🐝", "🦅", "🐺"]);
 

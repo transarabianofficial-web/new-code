@@ -1,30 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Ban,
   Brain,
   Check,
   FolderOpen,
   Globe,
+  Mail,
   MessageSquare,
   Pencil,
   Pin,
   Play,
   Plug,
   Plus,
+  Server,
+  Share2,
+  ShieldCheck,
   Sparkles,
   Square,
+  Store,
   Trash2,
   Wand2,
   X,
   Zap,
 } from "lucide-react";
-import type { Agent, ProviderId, Skill } from "@opencrew/contracts";
-import { PROVIDERS, defaultModelForProvider, defaultSpecializedTasksForRole, modelsForProvider } from "@opencrew/contracts";
+import type { Agent, AgentApprovalPolicy, AgentMemoryEntry, AgentTokenPolicy, ProviderId, Skill, TokenOptimizationConfig } from "@opencrew/contracts";
+import { defaultAgentApprovalPolicy, defaultAgentTokenPolicy, defaultModelForProvider, defaultSpecializedTasksForRole, isProviderId, modelsForProvider, PROVIDERS } from "@opencrew/contracts";
 import { AgentStage3D, Avatar, AvatarPicker, Badge, Button, Card, EmptyState, Input, Modal, Select, StatusDot, Textarea, Toggle } from "../components/ui";
+import { AgentEnvironmentPanel } from "../components/AgentEnvironmentPanel";
 import { Section3DIcon, SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
 import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
 import { useGsapStagger } from "../components/MotionStudio";
 import { useAgentTasks, useStandaloneAgents, useStore } from "../lib/store";
-import { cx, timeAgo } from "../lib/format";
+import { cx, formatTokens, timeAgo } from "../lib/format";
 
 export function AgentsView({ onNew }: { onNew: () => void }) {
   const store = useStore();
@@ -46,7 +53,12 @@ export function AgentsView({ onNew }: { onNew: () => void }) {
               <p className="text-xs text-ink-400 mt-0.5">{standaloneAgents.length} standalone crewmates</p>
             </div>
           </div>
-          <Button size="sm" variant="primary" onClick={onNew}><Plus size={14} /> New</Button>
+          <div className="flex items-center gap-1.5">
+            <Button size="sm" variant="secondary" onClick={() => store.setView({ kind: "marketplace" })} title="Crew Marketplace & Architect">
+              <Store size={14} />
+            </Button>
+            <Button size="sm" variant="primary" onClick={onNew}><Plus size={14} /> New</Button>
+          </div>
         </div>
         <div ref={listRef} className="px-3 pb-4 space-y-1.5 flex-1">
           {standaloneAgents.map((agent) => {
@@ -96,7 +108,7 @@ export function AgentsView({ onNew }: { onNew: () => void }) {
                     )}
                   </div>
                   <div className="text-[10.5px] text-ink-500 truncate">
-                    {specTasks.length} specialized tasks · runs on {agent.provider}/{agent.model.split("/").pop()}
+                    {specTasks.length} tasks · VM + Browser · {agent.provider}/{agent.model.split("/").pop()}
                   </div>
                 </div>
               </button>
@@ -145,6 +157,9 @@ function AgentDetail({ agent }: { agent: Agent }) {
   const [nameInput, setNameInput] = useState(agent.name);
   const [instructions, setInstructions] = useState(agent.instructions);
   const [role, setRole] = useState(agent.role);
+  const [antiJobsText, setAntiJobsText] = useState((agent.antiJobs ?? []).join("\n"));
+  const [emailAlias, setEmailAlias] = useState(agent.emailAlias ?? "");
+  const [voiceSpeed, setVoiceSpeed] = useState<number>(agent.voiceSpeed ?? 1);
   const [liveModels, setLiveModels] = useState<{ id: string; name: string; free?: boolean; openSource?: boolean }[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -156,10 +171,17 @@ function AgentDetail({ agent }: { agent: Agent }) {
   const [autoGoal, setAutoGoal] = useState("");
   const [generatingSkill, setGeneratingSkill] = useState(false);
 
-  // Persistent Memory state
+  // Persistent Memory & SDLC / Ship Audit state
   const [memoryTopic, setMemoryTopic] = useState("");
   const [memorySummary, setMemorySummary] = useState("");
+  const [memoryType, setMemoryType] = useState<NonNullable<AgentMemoryEntry["memoryType"]>>("project");
   const [newTaskInput, setNewTaskInput] = useState("");
+  const [shipAuditLoading, setShipAuditLoading] = useState(false);
+  const [shipAuditResult, setShipAuditResult] = useState<{
+    kind: "review" | "memory";
+    summary: string;
+    details: string[];
+  } | null>(null);
 
   const dirty = instructions !== agent.instructions || role !== agent.role;
 
@@ -184,11 +206,18 @@ function AgentDetail({ agent }: { agent: Agent }) {
     setEditingName(false);
     setInstructions(agent.instructions);
     setRole(agent.role);
-  }, [agent.id, agent.name, agent.instructions, agent.role]);
+    setAntiJobsText((agent.antiJobs ?? []).join("\n"));
+    setEmailAlias(agent.emailAlias ?? "");
+    setVoiceSpeed(agent.voiceSpeed ?? 1);
+  }, [agent.id, agent.name, agent.instructions, agent.role, agent.antiJobs, agent.emailAlias, agent.voiceSpeed]);
 
   const { request } = store;
   useEffect(() => {
     let cancelled = false;
+    if (!isProviderId(agent.provider)) {
+      setLiveModels([]);
+      return () => { cancelled = true; };
+    }
     void request<{ models: { id: string; name: string; free?: boolean; openSource?: boolean }[] }>({
       type: "models.list",
       provider: agent.provider,
@@ -205,16 +234,16 @@ function AgentDetail({ agent }: { agent: Agent }) {
   }, [agent.provider, request]);
 
   const modelChoices = useMemo(() => {
-    const raw =
-      liveModels.length > 0
-        ? liveModels
-        : modelsForProvider(agent.provider).map((m) => ({
-            id: m.id,
-            name: m.name,
-            free: m.free,
-            openSource: m.openSource,
-          }));
-    return agent.provider === "opencode" ? raw.filter((m) => m.free !== false) : raw;
+    if (!isProviderId(agent.provider)) return [];
+    const raw = liveModels.length > 0
+      ? liveModels
+      : modelsForProvider(agent.provider).map((m) => ({
+          id: m.id,
+          name: m.name,
+          free: m.free,
+          openSource: m.openSource,
+        }));
+    return agent.provider === "opencode" ? raw.filter((model) => model.free !== false) : raw;
   }, [liveModels, agent.provider]);
 
   const memories = useMemo(
@@ -241,6 +270,43 @@ function AgentDetail({ agent }: { agent: Agent }) {
     await store.request({ type: "agent.update", id: agent.id, patch: { instructions, role } }).catch(() => undefined);
     setSaving(false);
     store.pushToast("success", "Saved agent instructions.");
+  };
+
+  const tokenPolicy = agent.tokenPolicy ?? defaultAgentTokenPolicy("single");
+  const singleMetric = store.tokenMonitor?.singleAgents.find((s) => s.agentId === agent.id);
+  const [tokenBusy, setTokenBusy] = useState(false);
+
+  const updateTokenPolicy = async (patch: Partial<AgentTokenPolicy>, attachRecommendedMcps = false) => {
+    setTokenBusy(true);
+    try {
+      await store.request({
+        type: "agent.tokenPolicy.update",
+        agentId: agent.id,
+        policy: patch,
+        attachRecommendedMcps,
+      });
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to update token policy");
+    } finally {
+      setTokenBusy(false);
+    }
+  };
+
+  const equipSingleStack = async (preset: "single-agent-ide" | "free-ast-commercial") => {
+    setTokenBusy(true);
+    try {
+      await store.request({
+        type: "team.attachOptimizerStack",
+        targetType: "agent",
+        targetId: agent.id,
+        preset,
+      });
+      store.pushToast("success", `Equipped ${preset} MCP optimizer stack on ${agent.name}`);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to equip optimizer stack");
+    } finally {
+      setTokenBusy(false);
+    }
   };
 
   const toggleSkillOnAgent = async (skillId: string) => {
@@ -295,12 +361,60 @@ function AgentDetail({ agent }: { agent: Agent }) {
         agentId: agent.id,
         topic: memoryTopic.trim() || "Preference",
         summary: memorySummary.trim(),
+        memoryType,
         pinned: true,
       },
     });
     setMemoryTopic("");
     setMemorySummary("");
-    store.pushToast("success", `Saved persistent memory for ${agent.name}`);
+    store.pushToast("success", `Saved ${memoryType} memory for ${agent.name}`);
+  };
+
+  const runAgentShipReview = async () => {
+    setShipAuditLoading(true);
+    try {
+      const res = await store.request<{
+        counts: { important: number; preExisting: number; nit: number; total: number };
+        filesReviewed: string[];
+        droppedFalsePositives: number;
+        findings: { severity: string; pass: string; file: string; line: number; title: string }[];
+      }>({ type: "ship.review", agentId: agent.id, level: "standard" });
+      setShipAuditResult({
+        kind: "review",
+        summary: `Reviewed ${res.filesReviewed.length} workspace file(s) · ${res.counts.important} Important · ${res.counts.preExisting} Pre-existing · ${res.counts.nit} Nit (${res.droppedFalsePositives} false positives filtered)`,
+        details:
+          res.findings.length > 0
+            ? res.findings.slice(0, 8).map((f) => `[${f.severity}] ${f.pass} · ${f.file}:${f.line} — ${f.title}`)
+            : ["No bugs, security leaks, or compliance violations found in this agent's workspace."],
+      });
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Code review failed");
+    } finally {
+      setShipAuditLoading(false);
+    }
+  };
+
+  const runAgentMemoryAudit = async () => {
+    setShipAuditLoading(true);
+    try {
+      const res = await store.request<{
+        passed: boolean;
+        filesChecked: { file: string; lines: number; bytes: number; status: string }[];
+        issues: { severity: string; file: string; detail: string }[];
+      }>({ type: "ship.auditMemory", agentId: agent.id });
+      setShipAuditResult({
+        kind: "memory",
+        summary: `${res.passed ? "PASS" : "ATTENTION"} · Audited ${res.filesChecked.length} layered instruction/rule/MEMORY.md files`,
+        details: [
+          ...res.filesChecked.map((f) => `${f.file}: ${f.lines} lines / ${f.bytes} bytes [${f.status}]`),
+          ...res.issues.map((i) => `[${i.severity}] ${i.file}: ${i.detail}`),
+        ],
+      });
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Memory audit failed");
+    } finally {
+      setShipAuditLoading(false);
+    }
   };
 
   const addSpecializedTask = async () => {
@@ -384,6 +498,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
             <Badge tone="purple">{agent.provider} / {agent.model}</Badge>
             <Badge tone="blue">{includedSkills.length} skills</Badge>
             <Badge>{specializedTasks.length} specialized tasks</Badge>
+            <Badge tone="green"><Server size={10} /> Virtual Machine</Badge>
             {browserAttached && <Badge tone="green"><Globe size={10} /> Virtual Browser</Badge>}
             {higgsfieldAttached && <Badge tone="yellow"><Sparkles size={10} /> Higgsfield MCP</Badge>}
             {connectedApps.length > 0 && <Badge tone="blue"><Plug size={10} /> {connectedApps.length} Composio</Badge>}
@@ -438,7 +553,9 @@ function AgentDetail({ agent }: { agent: Agent }) {
             size="sm"
             variant="ghost"
             onClick={() => {
-              if (confirm(`Remove ${agent.name}?`)) void store.request({ type: "agent.delete", id: agent.id });
+              if (confirm(`Remove ${agent.name}? Queued and active work must finish or be cancelled first. The agent VM may be removed.`)) {
+                void store.request({ type: "agent.delete", id: agent.id }).catch((error: unknown) => alert(error instanceof Error ? error.message : "Could not remove agent."));
+              }
             }}
           >
             <Trash2 size={13} />
@@ -451,6 +568,9 @@ function AgentDetail({ agent }: { agent: Agent }) {
         <InfoCard label="Queued" value={String(tasks.filter((t) => t.status === "queued" || t.status === "running").length)} icon={<SubSectionIcon name="active" size="xs" />} />
         <InfoCard label="Last active" value={agent.lastActiveAt ? timeAgo(agent.lastActiveAt) : "Never"} icon={<SubSectionIcon name="runs" size="xs" />} />
       </div>
+
+      {/* Dedicated Virtual Machine & Isolated Virtual Browser */}
+      <AgentEnvironmentPanel agent={agent} />
 
       {/* Specialization: Included Skills & Specialized Tasks */}
       <Card className="p-5 space-y-4">
@@ -568,7 +688,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
               <span>Provider-Agnostic Runtime</span>
             </div>
             <p className="text-[11px] text-ink-300 mt-0.5">
-              Not dedicated to any single provider. Switch across OpenCode, Gemini CLI, Claude Code, Codex, Qwen, OpenRouter, Ollama, LM Studio, or ACP anytime — AGENTS.md, CLAUDE.md, and GEMINI.md stay in sync.
+              Not dedicated to any single provider. Switch across OpenCode, hosted APIs, local runtimes, other coding CLIs, or ACP anytime — AGENTS.md, CLAUDE.md, and GEMINI.md stay in sync.
             </p>
           </div>
           <div className="flex items-center gap-1 bg-ink-950/60 p-1 rounded-xl border border-[var(--line-subtle)] shrink-0">
@@ -621,6 +741,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
               }}
               className="mt-1.5 w-full"
             >
+              {!isProviderId(agent.provider) && <option value={String(agent.provider)}>Unsupported saved provider ({String(agent.provider)})</option>}
               {PROVIDERS.map((p) => (
                 <option key={p.id} value={p.id}>{p.name}</option>
               ))}
@@ -654,9 +775,10 @@ function AgentDetail({ agent }: { agent: Agent }) {
           }}
         />
         <Toggle
-          label="Auto-approve tool calls"
-          description="Let this agent run commands and edit workspace files without waiting for approval."
+          label="Auto-approve ACP one-time permission requests"
+          description="Off by default. When enabled, OpenCrew may answer explicit ACP allow-once requests automatically. Native CLI provider bypass flags are never enabled; headless providers may decline actions that require interactive approval."
           checked={agent.autoApprove}
+          disabled={agent.provider !== "acp"}
           onChange={(v) => void store.request({ type: "agent.update", id: agent.id, patch: { autoApprove: v } })}
         />
         <div>
@@ -678,6 +800,275 @@ function AgentDetail({ agent }: { agent: Agent }) {
           <Button variant="primary" size="sm" disabled={!dirty || saving} onClick={() => void save()}>
             {saving ? "Saving…" : "Save instructions"}
           </Button>
+        </div>
+      </Card>
+
+      {/* Anti-Jobs, Ask-First Approval Policy & Dedicated Email Alias */}
+      <Card className="p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-300 flex items-center gap-2">
+              <ShieldCheck size={14} className="text-amber-400" />
+              <span>Anti-Jobs, Ask-First Boundaries &amp; Inbox Alias</span>
+            </h3>
+            <p className="text-xs text-ink-400 mt-0.5">
+              Hard guardrails injected into `.opencrew/rules/approvals-and-antijobs.md` + non-expiring approval gates before outbound side effects.
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={async () => {
+              const tpl = await store.request({ type: "marketplace.exportAgent", agentId: agent.id });
+              void navigator.clipboard?.writeText(JSON.stringify(tpl, null, 2));
+              store.pushToast("success", `Copied sanitized template for ${agent.name}`);
+            }}
+          >
+            <Share2 size={12} /> Share as Clean Template
+          </Button>
+        </div>
+
+        <div className="space-y-2">
+          <label className="text-xs font-medium text-ink-300 flex items-center gap-1.5">
+            <Ban size={12} className="text-amber-400" />
+            <span>Explicit Anti-Jobs (one rule per line — never do these)</span>
+          </label>
+          <Textarea
+            value={antiJobsText}
+            onChange={(e) => setAntiJobsText(e.target.value)}
+            rows={3}
+            placeholder="Never send emails or DMs without Approval Gate&#10;Stay quiet when nothing new is found"
+            className="text-xs"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="text-xs font-medium text-ink-300 flex items-center gap-1.5">
+              <Mail size={12} className="text-sky-400" />
+              <span>Dedicated Email Alias</span>
+            </label>
+            <Input
+              value={emailAlias}
+              onChange={(e) => setEmailAlias(e.target.value)}
+              placeholder="scout-bot@opencrew.local"
+              className="mt-1.5 text-xs font-mono"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-medium text-ink-300">Default Voice Playback Speed</label>
+            <Select
+              value={String(voiceSpeed)}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                setVoiceSpeed(next);
+                void store.request({ type: "agent.update", id: agent.id, patch: { voiceSpeed: next } });
+              }}
+              className="mt-1.5 w-full text-xs"
+            >
+              <option value="1">1.0× Normal</option>
+              <option value="1.25">1.25× Crisp</option>
+              <option value="1.5">1.5× Fast</option>
+              <option value="1.75">1.75× Rapid</option>
+            </Select>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-xs font-medium text-ink-300">Ask-first instructions for the agent:</label>
+          <p className="text-xs text-amber-300">These settings guide the agent; they do not enforce approvals across all providers or tools. Live ACP permission requests may offer separate review.</p>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                { key: "requireForSend", label: "Send" },
+                { key: "requireForSpend", label: "Spend" },
+                { key: "requireForPublish", label: "Publish" },
+                { key: "requireForDelete", label: "Delete" },
+                { key: "requireForExternalAuth", label: "External Auth" },
+              ] as const
+            ).map(({ key, label }) => {
+              const policy: AgentApprovalPolicy = { ...defaultAgentApprovalPolicy(), ...agent.approvalPolicy };
+              const active = policy[key];
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    void store.request({
+                      type: "agent.update",
+                      id: agent.id,
+                      patch: {
+                        approvalPolicy: {
+                          ...policy,
+                          [key]: !active,
+                        },
+                      },
+                    });
+                  }}
+                  className={cx(
+                    "px-3 h-7 rounded-full text-xs font-medium border transition-colors",
+                    active
+                      ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
+                      : "bg-ink-900 border-ink-800 text-ink-400 hover:text-ink-200",
+                  )}
+                >
+                  {active ? "✓ " : ""}{label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex justify-end">
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() =>
+              void store.request({
+                type: "agent.update",
+                id: agent.id,
+                patch: {
+                  antiJobs: antiJobsText
+                    .split("\n")
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                  emailAlias: emailAlias.trim() || undefined,
+                },
+              })
+            }
+          >
+            Save Boundaries &amp; Alias
+          </Button>
+        </div>
+      </Card>
+
+      {/* Single-Agent Token Budget & MCP Context Optimization Stack */}
+      <Card className="p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-300 flex items-center gap-2">
+              <Zap size={14} className="text-emerald-400" />
+              <span>Single-Agent Token Budget &amp; MCP Optimizer</span>
+            </h3>
+            <p className="text-xs text-ink-400 mt-0.5">
+              Cut schema bloat &amp; response waste via mcp-compressor, Headroom, sqz, Serena (MIT AST), and token-lens-mcp.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={tokenBusy}
+              onClick={() => void equipSingleStack("single-agent-ide")}
+            >
+              Equip Single-Agent Stack
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => store.setView({ kind: "usage" })}
+            >
+              Live Monitor ›
+            </Button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+          <div className="p-2.5 rounded-xl bg-[var(--chip-bg)]/45 border border-[var(--line-subtle)]">
+            <div className="text-[10px] text-ink-400">Today Usage</div>
+            <div className="font-mono font-semibold text-ink-100 mt-0.5">
+              {formatTokens(singleMetric?.todayTokens ?? 0)} / {tokenPolicy.dailyTokenLimit > 0 ? formatTokens(tokenPolicy.dailyTokenLimit) : "∞"}
+            </div>
+          </div>
+          <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25">
+            <div className="text-[10px] text-emerald-300">Saved Tokens</div>
+            <div className="font-mono font-semibold text-emerald-300 mt-0.5">
+              {formatTokens(singleMetric?.estimatedSavedTokens ?? 0)}
+            </div>
+          </div>
+          <div>
+            <label className="block text-[10px] text-ink-400 mb-1">Daily Token Cap</label>
+            <Input
+              type="number"
+              min={0}
+              step={25000}
+              value={tokenPolicy.dailyTokenLimit}
+              onChange={(e) => void updateTokenPolicy({ dailyTokenLimit: Number(e.target.value) })}
+              className="h-8 text-xs font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] text-ink-400 mb-1">Overflow Guardrail</label>
+            <Select
+              value={tokenPolicy.overflowAction}
+              onChange={(e) => void updateTokenPolicy({ overflowAction: e.target.value as AgentTokenPolicy["overflowAction"] })}
+              className="h-8 text-xs"
+            >
+              <option value="compress">Force Concise Output</option>
+              <option value="warn">Warn Only</option>
+              <option value="pause">Pause At Cap</option>
+            </Select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Select
+            aria-label="mcp-compressor schema compression level"
+            value={tokenPolicy.optimization.schemaCompression}
+            onChange={(e) =>
+              void updateTokenPolicy(
+                {
+                  optimization: {
+                    ...tokenPolicy.optimization,
+                    schemaCompression: e.target.value as TokenOptimizationConfig["schemaCompression"],
+                  },
+                },
+                true,
+              )
+            }
+            className="h-7 text-xs"
+          >
+            <option value="off">mcp-compressor: Off</option>
+            <option value="low">mcp-compressor: Low</option>
+            <option value="medium">mcp-compressor: Medium</option>
+            <option value="max">mcp-compressor: Max</option>
+          </Select>
+          {(
+            [
+              { key: "outputCompression", label: "Headroom Proxy" },
+              { key: "deduplicateLogs", label: "sqz Log Dedup" },
+              { key: "astCodeLookup", label: "Serena (MIT AST)" },
+              { key: "auditSchemaBloat", label: "token-lens Audit" },
+            ] as const
+          ).map((flag) => {
+            const active = Boolean(tokenPolicy.optimization[flag.key]);
+            return (
+              <button
+                key={flag.key}
+                type="button"
+                disabled={tokenBusy}
+                onClick={() =>
+                  void updateTokenPolicy(
+                    {
+                      optimization: {
+                        ...tokenPolicy.optimization,
+                        [flag.key]: !active,
+                      },
+                    },
+                    true,
+                  )
+                }
+                className={cx(
+                  "px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors",
+                  active
+                    ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                    : "bg-[var(--chip-bg)] border-[var(--line-subtle)] text-ink-400 hover:text-ink-200",
+                )}
+              >
+                {active ? "✓ " : ""}{flag.label}
+              </button>
+            );
+          })}
         </div>
       </Card>
 
@@ -747,27 +1138,68 @@ function AgentDetail({ agent }: { agent: Agent }) {
         </div>
       </Card>
 
-      {/* Cross-Conversation Persistent Memory */}
+      {/* Cross-Conversation Persistent Memory & /doctor prompt-audit */}
       <Card className="p-5 space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-300 flex items-center gap-2">
               <SubSectionIcon name="memory" size="xs" />
-              <span>Persistent Memory Across Conversations ({memories.length})</span>
+              <span>Persistent Memory &amp; Rules Hygiene ({memories.length})</span>
             </h3>
             <p className="text-xs text-ink-400 mt-0.5">
-              Automatically remembered from past chats (including single-turn topics before auto-cleanup) and injected into new conversations.
+              Synced to <code>.opencrew/memory/MEMORY.md</code> (≤200 lines / 25KB) alongside <code>.opencrew/rules/</code> &amp; <code>REVIEW.md</code>. Memory is context, not policy.
             </p>
           </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button size="sm" variant="secondary" disabled={shipAuditLoading} onClick={() => void runAgentShipReview()}>
+              Line-by-Line Review
+            </Button>
+            <Button size="sm" variant="ghost" disabled={shipAuditLoading} onClick={() => void runAgentMemoryAudit()}>
+              Audit Rules &amp; MEMORY.md
+            </Button>
+          </div>
         </div>
+
+        <Toggle
+          label="Auto-save explicit memory requests"
+          description="Saves only a short user-authored note when you ask to remember it, state a durable preference, or set a future rule. Routine chats and agent-written claims are not saved; secrets and policy-bypass directions are skipped. You can still add, edit, pin, or delete memories manually."
+          checked={agent.autoMemoryEnabled !== false}
+          onChange={(enabled) => {
+            void store.request({ type: "agent.update", id: agent.id, patch: { autoMemoryEnabled: enabled } })
+              .then(() => store.pushToast("success", enabled ? "Explicit auto-memory enabled." : "Explicit auto-memory disabled."))
+              .catch((error: unknown) => store.pushToast("error", error instanceof Error ? error.message : "Could not update auto-memory setting."));
+          }}
+        />
+
+        {shipAuditResult && (
+          <div className="p-3 rounded-xl bg-[var(--chip-bg)]/80 border border-[var(--line-subtle)] space-y-1.5 text-xs">
+            <div className="font-semibold text-ink-100">{shipAuditResult.summary}</div>
+            {shipAuditResult.details.map((line, i) => (
+              <div key={i} className="text-ink-300 font-mono text-[11px] truncate">
+                • {line}
+              </div>
+            ))}
+          </div>
+        )}
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
             void addMemory();
           }}
-          className="grid grid-cols-[140px_1fr_auto] gap-2"
+          className="grid grid-cols-1 sm:grid-cols-[120px_130px_1fr_auto] gap-2"
         >
+          <Select
+            aria-label="Memory type"
+            value={memoryType}
+            onChange={(e) => setMemoryType(e.target.value as NonNullable<AgentMemoryEntry["memoryType"]>)}
+            className="h-8 text-xs"
+          >
+            <option value="project">project</option>
+            <option value="feedback">feedback</option>
+            <option value="user">user</option>
+            <option value="reference">reference</option>
+          </Select>
           <Input
             value={memoryTopic}
             onChange={(e) => setMemoryTopic(e.target.value)}
@@ -777,7 +1209,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
           <Input
             value={memorySummary}
             onChange={(e) => setMemorySummary(e.target.value)}
-            placeholder="Add persistent context or preference for this agent to remember…"
+            placeholder="Add persistent context or feedback for this agent to remember…"
             className="h-8 text-xs"
           />
           <Button type="submit" size="sm" variant="secondary" disabled={!memorySummary.trim()}>
@@ -790,6 +1222,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
             <div key={mem.id} className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[var(--chip-bg)] border border-[var(--line-subtle)] text-xs">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
+                  <Badge tone="neutral">{mem.memoryType ?? "project"}</Badge>
                   <span className="font-semibold text-ink-100">{mem.topic}</span>
                   <span className="text-[10px] text-ink-500">{timeAgo(mem.updatedAt)}</span>
                 </div>
@@ -837,6 +1270,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
               <Badge tone={task.status === "done" ? "green" : task.status === "failed" ? "red" : task.status === "running" ? "yellow" : "neutral"}>
                 {task.status}
               </Badge>
+              {task.status === "done" && <Badge tone="neutral">Not independently verified</Badge>}
             </div>
           ))}
           {tasks.length === 0 && <p className="text-sm text-ink-400">No tasks yet.</p>}

@@ -2,9 +2,9 @@
 
 - [x] Design OpenCrew architecture, workspace contracts, and CLI adapter specs
 - [x] Monorepo scaffold (npm workspaces, tsconfig, gitignore)
-- [x] contracts: providers, free OpenCode models, agents, messages, tasks, workflows, settings
+- [x] contracts: provider and model catalogs, agents, messages, tasks, workflows, settings
 - [x] core: JSON store, event bus, ids, paths, redaction
-- [x] core providers: opencode (+free models), gemini, claude, codex, grok, ollama, lmstudio, openai-compatible, ACP
+- [x] core providers: OpenCode (free catalog, ACP/CLI, verified provisioning), hosted model APIs, Gemini/Claude/Codex/Grok/Qwen CLIs, Ollama, LM Studio, custom compatible APIs, ACP
 - [x] core: agents, workspaces, persistent conversations, task queue, channels, workflows, skills/MCP
 - [x] core: HTTP + WebSocket server API
 - [x] CLI app (chat, agents, tasks, workflows, providers, models, rea, serve, settings)

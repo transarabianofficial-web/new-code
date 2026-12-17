@@ -1,9 +1,10 @@
 import React from "react";
+import { safeHref } from "./format";
 
 /**
- * Small, dependency-free markdown renderer for chat. Handles fenced code, inline code,
- * headings, lists, quotes, links, bold/italic. Content is escaped before formatting, so
- * agent output cannot inject HTML.
+ * Small, dependency-free, pure-JSX markdown renderer for chat.
+ * Handles fenced code, inline code, headings, lists, quotes, links, and bold/italic
+ * without HTML string interpolation or dangerouslySetInnerHTML.
  */
 export function Markdown({ text }: { text: string }) {
   const blocks = splitBlocks(text);
@@ -106,25 +107,53 @@ function splitBlocks(text: string): Block[] {
   return blocks;
 }
 
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function renderFormattedText(segment: string, keyPrefix: string): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  const tokenRx = /\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let seq = 0;
+  while ((match = tokenRx.exec(segment)) !== null) {
+    if (match.index > lastIndex) {
+      out.push(segment.slice(lastIndex, match.index));
+    }
+    const key = `${keyPrefix}-${seq++}`;
+    if (match[1] !== undefined && match[2] !== undefined) {
+      const href = safeHref(match[2]);
+      if (href) {
+        out.push(
+          <a key={key} href={href} target="_blank" rel="noreferrer noopener">
+            {match[1]}
+          </a>,
+        );
+      } else {
+        out.push(match[1]);
+      }
+    } else if (match[3] !== undefined) {
+      out.push(<strong key={key}>{match[3]}</strong>);
+    } else if (match[4] !== undefined) {
+      out.push(<em key={key}>{match[4]}</em>);
+    }
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < segment.length) {
+    out.push(segment.slice(lastIndex));
+  }
+  return out;
 }
 
 function inline(text: string): React.ReactNode {
-  const escaped = escapeHtml(text);
   const tokens: React.ReactNode[] = [];
   // Split on inline code first so formatting inside code is ignored.
-  const parts = escaped.split(/(`[^`]+`)/g);
+  const parts = text.split(/(`[^`]+`)/g);
   parts.forEach((part, index) => {
     if (part.startsWith("`") && part.endsWith("`") && part.length > 1) {
-      tokens.push(<code key={index}>{part.slice(1, -1)}</code>);
+      tokens.push(<code key={`c-${index}`}>{part.slice(1, -1)}</code>);
       return;
     }
-    const formatted = part
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>")
-      .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer noopener">$1</a>');
-    tokens.push(<span key={index} dangerouslySetInnerHTML={{ __html: formatted }} />);
+    if (part) {
+      tokens.push(...renderFormattedText(part, `t-${index}`));
+    }
   });
   return tokens;
 }

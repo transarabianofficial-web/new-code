@@ -4,27 +4,43 @@ import type {
   AgentMemoryEntry,
   AgentTask,
   AgentTeam,
+  AgentVmState,
   AppSettings,
   BrowserFrame,
   BrowserStatus,
   BrowserTab,
   ClientRequest,
   ComposioState,
+  ComputerUseFrame,
   Conversation,
+  LiveTokenMonitorSnapshot,
   McpServer,
+  McpToolPinRecord,
   Message,
+  OpenJevState,
+  PendingApproval,
   ProviderAccount,
+  ReaCraftProject,
+  RecordedSkillStep,
   ResponseEnvelope,
+  SecretLeaseRecord,
+  SecurityAuditEntry,
+  SecurityConfig,
+  SecurityRedTeamReport,
+  SecurityTaintRecord,
   ServerConnection,
   ServerEvent,
+  SharedBrainEntry,
   Skill,
+  SkillNeuralNetworkSummary,
   Snapshot,
+  SofaState,
   TeamRun,
   UserProfile,
   Workflow,
   WorkflowRun,
 } from "@opencrew/contracts";
-import { DEFAULT_SETTINGS } from "@opencrew/contracts";
+import { DEFAULT_SETTINGS, defaultSecurityConfig } from "@opencrew/contracts";
 import { playTone, sendBrowserNotification, speakReply } from "./sound";
 
 const DEFAULT_PROFILE: UserProfile = {
@@ -42,6 +58,9 @@ const DEFAULT_PROFILE: UserProfile = {
 interface State {
   connected: boolean;
   ready: boolean;
+  automaticTriggersPaused: boolean;
+  storePersistence: Snapshot["storePersistence"] | null;
+  credentialStore: Snapshot["credentialStore"] | null;
   agents: Agent[];
   conversations: Conversation[];
   messages: Message[];
@@ -56,6 +75,17 @@ interface State {
   accounts: ProviderAccount[];
   memories: AgentMemoryEntry[];
   composio: ComposioState;
+  sofa: SofaState | null;
+  openjev: OpenJevState | null;
+  approvals: PendingApproval[];
+  sharedBrain: SharedBrainEntry[];
+  craftProjects: ReaCraftProject[];
+  securityConfig: SecurityConfig;
+  securityAudit: SecurityAuditEntry[];
+  securityTaints: SecurityTaintRecord[];
+  mcpToolPins: McpToolPinRecord[];
+  secretLeases: SecretLeaseRecord[];
+  lastRedTeamReport: SecurityRedTeamReport | null;
   settings: AppSettings;
   profile: UserProfile;
   servers: ServerConnection[];
@@ -64,6 +94,10 @@ interface State {
   browserStatus: BrowserStatus | null;
   browserTabs: BrowserTab[];
   browserFrames: Record<string, BrowserFrame>;
+  computerFrames: Record<string, ComputerUseFrame>;
+  vms: AgentVmState[];
+  neuralSummary: SkillNeuralNetworkSummary | null;
+  tokenMonitor: LiveTokenMonitorSnapshot | null;
   server: Snapshot["server"] | null;
   toasts: { id: string; level: string; text: string }[];
 }
@@ -71,6 +105,9 @@ interface State {
 const initial: State = {
   connected: false,
   ready: false,
+  automaticTriggersPaused: false,
+  storePersistence: null,
+  credentialStore: null,
   agents: [],
   conversations: [],
   messages: [],
@@ -85,6 +122,17 @@ const initial: State = {
   accounts: [],
   memories: [],
   composio: { configured: false, mcpAttached: false, toolkits: [] },
+  sofa: null,
+  openjev: null,
+  approvals: [],
+  sharedBrain: [],
+  craftProjects: [],
+  securityConfig: defaultSecurityConfig(),
+  securityAudit: [],
+  securityTaints: [],
+  mcpToolPins: [],
+  secretLeases: [],
+  lastRedTeamReport: null,
   settings: DEFAULT_SETTINGS,
   profile: DEFAULT_PROFILE,
   servers: [{ id: "srv_local", name: "OpenCrew", url: "", color: "#ea580c", local: true, connected: true }],
@@ -93,6 +141,10 @@ const initial: State = {
   browserStatus: null,
   browserTabs: [],
   browserFrames: {},
+  computerFrames: {},
+  vms: [],
+  neuralSummary: null,
+  tokenMonitor: null,
   server: null,
   toasts: [],
 };
@@ -116,11 +168,14 @@ function upsert<T extends { id: string }>(list: T[], item: T): T[] {
 function reducer(state: State, action: Action): State {
   switch (action.type) {
     case "connection":
-      return { ...state, connected: action.connected };
+      return { ...state, connected: action.connected, storePersistence: action.connected ? null : state.storePersistence, credentialStore: action.connected ? null : state.credentialStore };
     case "snapshot":
       return {
         ...state,
         ready: true,
+        automaticTriggersPaused: action.snapshot.automaticTriggersPaused === true,
+        credentialStore: state.credentialStore && state.credentialStore.version > (action.snapshot.credentialStore?.version ?? -1) ? state.credentialStore : action.snapshot.credentialStore ?? null,
+        storePersistence: state.storePersistence && state.storePersistence.version > (action.snapshot.storePersistence?.version ?? -1) ? state.storePersistence : action.snapshot.storePersistence ?? null,
         agents: action.snapshot.agents,
         conversations: action.snapshot.conversations,
         messages: action.snapshot.messages,
@@ -135,10 +190,23 @@ function reducer(state: State, action: Action): State {
         accounts: action.snapshot.accounts,
         memories: action.snapshot.memories ?? [],
         composio: action.snapshot.composio ?? initial.composio,
+        sofa: action.snapshot.sofa ?? null,
+        openjev: action.snapshot.openjev ?? null,
+        approvals: action.snapshot.approvals ?? [],
+        sharedBrain: action.snapshot.sharedBrain ?? [],
+        craftProjects: action.snapshot.craftProjects ?? [],
+        securityConfig: action.snapshot.securityConfig ?? defaultSecurityConfig(),
+        securityAudit: action.snapshot.securityAudit ?? [],
+        securityTaints: action.snapshot.securityTaints ?? [],
+        mcpToolPins: action.snapshot.mcpToolPins ?? [],
+        secretLeases: action.snapshot.secretLeases ?? [],
+        lastRedTeamReport: action.snapshot.lastRedTeamReport ?? null,
         settings: { ...DEFAULT_SETTINGS, ...action.snapshot.settings },
         profile: action.snapshot.profile ?? DEFAULT_PROFILE,
         servers: action.snapshot.servers ?? initial.servers,
         activity: action.snapshot.activity,
+        vms: action.snapshot.vms ?? [],
+        neuralSummary: action.snapshot.neuralSummary ?? null,
         server: action.snapshot.server,
       };
     case "toast.add":
@@ -155,6 +223,10 @@ function reducer(state: State, action: Action): State {
       switch (event.type) {
         case "snapshot":
           return reducer(state, { type: "snapshot", snapshot: event.data });
+        case "credentials.status":
+          return !state.credentialStore || event.status.version >= state.credentialStore.version ? { ...state, credentialStore: event.status } : state;
+        case "store.persistence":
+          return !state.storePersistence || event.status.version >= state.storePersistence.version ? { ...state, storePersistence: event.status } : state;
         case "agent.upsert":
           return { ...state, agents: upsert(state.agents, event.agent) };
         case "agent.remove":
@@ -166,6 +238,14 @@ function reducer(state: State, action: Action): State {
             ...state,
             conversations: state.conversations.filter((c) => c.id !== event.id),
             messages: state.messages.filter((m) => m.conversationId !== event.id),
+          };
+        case "conversation.messagesReplaced":
+          return {
+            ...state,
+            messages: [
+              ...state.messages.filter((m) => m.conversationId !== event.conversationId),
+              ...event.messages,
+            ],
           };
         case "message.upsert":
           return { ...state, messages: upsert(state.messages, event.message) };
@@ -202,6 +282,33 @@ function reducer(state: State, action: Action): State {
             ...state,
             browserFrames: { ...state.browserFrames, [event.frame.tabId]: event.frame },
           };
+        case "vm.upsert": {
+          const idx = state.vms.findIndex((v) => v.spec.agentId === event.vm.spec.agentId);
+          if (idx < 0) return { ...state, vms: [...state.vms, event.vm] };
+          const next = [...state.vms];
+          next[idx] = event.vm;
+          return { ...state, vms: next };
+        }
+        case "vm.remove":
+          return { ...state, vms: state.vms.filter((v) => v.spec.agentId !== event.agentId) };
+        case "vm.log":
+          return {
+            ...state,
+            vms: state.vms.map((v) =>
+              v.spec.agentId === event.agentId
+                ? { ...v, recentLogs: [...v.recentLogs, event.entry].slice(-60) }
+                : v,
+            ),
+          };
+        case "computer.frame":
+          return {
+            ...state,
+            computerFrames: { ...state.computerFrames, [event.frame.agentId]: event.frame },
+          };
+        case "skill.neuralUpdated":
+          return { ...state, neuralSummary: event.summary };
+        case "token.live":
+          return { ...state, tokenMonitor: event.monitor };
         case "account.upsert":
           return { ...state, accounts: upsert(state.accounts, event.account) };
         case "account.remove":
@@ -220,6 +327,32 @@ function reducer(state: State, action: Action): State {
           return { ...state, memories: state.memories.filter((m) => m.id !== event.id) };
         case "composio.updated":
           return { ...state, composio: event.composio };
+        case "sofa.updated":
+          return { ...state, sofa: event.sofa };
+        case "openjev.updated":
+          return { ...state, openjev: event.openjev };
+        case "approval.upsert":
+          return { ...state, approvals: upsert(state.approvals, event.approval) };
+        case "approval.remove":
+          return { ...state, approvals: state.approvals.filter((a) => a.id !== event.id) };
+        case "brain.upsert":
+          return { ...state, sharedBrain: upsert(state.sharedBrain, event.entry) };
+        case "brain.remove":
+          return { ...state, sharedBrain: state.sharedBrain.filter((b) => b.id !== event.id) };
+        case "craft.upsert":
+          return { ...state, craftProjects: upsert(state.craftProjects, event.project) };
+        case "craft.remove":
+          return { ...state, craftProjects: state.craftProjects.filter((c) => c.id !== event.id) };
+        case "security.updated":
+          return { ...state, securityConfig: event.config };
+        case "security.auditAdded":
+          return { ...state, securityAudit: [...state.securityAudit, event.entry].slice(-300) };
+        case "security.pinUpdated":
+          return { ...state, mcpToolPins: upsert(state.mcpToolPins, event.pin) };
+        case "security.leaseUpdated":
+          return { ...state, secretLeases: upsert(state.secretLeases, event.lease) };
+        case "security.redTeamUpdated":
+          return { ...state, lastRedTeamReport: event.report };
         case "member.upsert":
           return { ...state, members: upsert(state.members, event.member) };
         case "activity":
@@ -240,6 +373,8 @@ function reducer(state: State, action: Action): State {
 
 export type View =
   | { kind: "chat"; conversationId?: string }
+  | { kind: "command-center" }
+  | { kind: "marketplace" }
   | { kind: "teams"; teamId?: string }
   | { kind: "workflows"; workflowId?: string; tab?: "canvas" | "schedule" }
   | { kind: "threads" }
@@ -250,8 +385,28 @@ export type View =
   | { kind: "agents" }
   | { kind: "composio" }
   | { kind: "rea" }
-  | { kind: "browser" }
+  | { kind: "security" }
+  | { kind: "browser"; agentId?: string; tabId?: string }
+  | { kind: "computer"; agentId?: string; tab?: "live" | "video" }
   | { kind: "settings"; scope?: "user" | "server"; tab?: string };
+
+export interface BrowserTeachingState {
+  agentId: string;
+  agentName: string;
+  conversationId?: string;
+  recording: boolean;
+  startedAt?: string;
+  steps: RecordedSkillStep[];
+}
+
+export interface ComputerTeachingState {
+  agentId: string;
+  agentName: string;
+  conversationId?: string;
+  recording: boolean;
+  startedAt?: string;
+  steps: RecordedSkillStep[];
+}
 
 interface StoreApi extends State {
   request: <T = unknown>(request: ClientRequest) => Promise<T>;
@@ -267,6 +422,16 @@ interface StoreApi extends State {
   canGoForward: boolean;
   goBack: () => void;
   goForward: () => void;
+  browserTeaching: BrowserTeachingState | null;
+  startBrowserTeaching: (agent: Pick<Agent, "id" | "name">, conversationId?: string) => void;
+  setBrowserTeachingRecording: (recording: boolean) => void;
+  recordBrowserTeachingStep: (step: Omit<RecordedSkillStep, "id" | "order" | "at">) => void;
+  clearBrowserTeaching: () => void;
+  computerTeaching: ComputerTeachingState | null;
+  startComputerTeaching: (agent: Pick<Agent, "id" | "name">, conversationId?: string) => void;
+  setComputerTeachingRecording: (recording: boolean) => void;
+  recordComputerTeachingStep: (step: Omit<RecordedSkillStep, "id" | "order" | "at">) => void;
+  clearComputerTeaching: () => void;
 }
 
 const Ctx = createContext<StoreApi | null>(null);
@@ -286,6 +451,8 @@ export function wsUrl(): string {
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initial);
   const [activeConversationId, setActiveConversationIdState] = useState<string | null>(null);
+  const [browserTeaching, setBrowserTeaching] = useState<BrowserTeachingState | null>(null);
+  const [computerTeaching, setComputerTeaching] = useState<ComputerTeachingState | null>(null);
   const [history, setHistory] = useState<{ entries: View[]; index: number }>({
     entries: [{ kind: "chat" }],
     index: 0,
@@ -447,6 +614,131 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
+  const startBrowserTeaching = useCallback(
+    (agent: Pick<Agent, "id" | "name">, conversationId?: string) => {
+      setBrowserTeaching({
+        agentId: agent.id,
+        agentName: agent.name,
+        conversationId,
+        recording: false,
+        steps: [],
+      });
+    },
+    [],
+  );
+
+  const setBrowserTeachingRecording = useCallback((recording: boolean) => {
+    setBrowserTeaching((prev) =>
+      prev
+        ? {
+            ...prev,
+            recording,
+            startedAt: recording ? prev.startedAt ?? new Date().toISOString() : prev.startedAt,
+          }
+        : null,
+    );
+  }, []);
+
+  const recordBrowserTeachingStep = useCallback(
+    (step: Omit<RecordedSkillStep, "id" | "order" | "at">) => {
+      setBrowserTeaching((prev) => {
+        if (!prev || !prev.recording) return prev;
+        const at = new Date().toISOString();
+        const last = prev.steps[prev.steps.length - 1];
+        // Coalesce consecutive typing on the same target or consecutive scrolls cleanly
+        if (last && step.kind === "type" && last.kind === "type" && last.selector === step.selector && step.text) {
+          const mergedText = `${last.text ?? ""}${step.text}`;
+          const updated = {
+            ...last,
+            text: mergedText,
+            title: `Type "${mergedText.slice(0, 48)}${mergedText.length > 48 ? "…" : ""}"${step.selector ? ` into ${step.selector}` : ""}`,
+            at,
+          };
+          return { ...prev, steps: [...prev.steps.slice(0, -1), updated] };
+        }
+        if (last && step.kind === "scroll" && last.kind === "scroll") {
+          const updated = { ...last, detail: step.detail ?? last.detail, at };
+          return { ...prev, steps: [...prev.steps.slice(0, -1), updated] };
+        }
+        if (last && step.kind === "navigate" && last.kind === "navigate" && last.url === step.url) {
+          return prev;
+        }
+        const full: RecordedSkillStep = {
+          ...step,
+          id: `rstep_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          order: prev.steps.length + 1,
+          at,
+        };
+        return { ...prev, steps: [...prev.steps, full] };
+      });
+    },
+    [],
+  );
+
+  const clearBrowserTeaching = useCallback(() => {
+    setBrowserTeaching(null);
+  }, []);
+
+  const startComputerTeaching = useCallback(
+    (agent: Pick<Agent, "id" | "name">, conversationId?: string) => {
+      setComputerTeaching({
+        agentId: agent.id,
+        agentName: agent.name,
+        conversationId,
+        recording: false,
+        steps: [],
+      });
+    },
+    [],
+  );
+
+  const setComputerTeachingRecording = useCallback((recording: boolean) => {
+    setComputerTeaching((prev) =>
+      prev
+        ? {
+            ...prev,
+            recording,
+            startedAt: recording ? prev.startedAt ?? new Date().toISOString() : prev.startedAt,
+          }
+        : null,
+    );
+  }, []);
+
+  const recordComputerTeachingStep = useCallback(
+    (step: Omit<RecordedSkillStep, "id" | "order" | "at">) => {
+      setComputerTeaching((prev) => {
+        if (!prev || !prev.recording) return prev;
+        const at = new Date().toISOString();
+        const last = prev.steps[prev.steps.length - 1];
+        if (last && step.kind === "type" && last.kind === "type" && last.selector === step.selector && step.text) {
+          const mergedText = `${last.text ?? ""}${step.text}`;
+          const updated = {
+            ...last,
+            text: mergedText,
+            title: `Type "${mergedText.slice(0, 48)}${mergedText.length > 48 ? "…" : ""}"`,
+            at,
+          };
+          return { ...prev, steps: [...prev.steps.slice(0, -1), updated] };
+        }
+        if (last && step.kind === "scroll" && last.kind === "scroll") {
+          return { ...prev, steps: [...prev.steps.slice(0, -1), { ...last, detail: step.detail ?? last.detail, at }] };
+        }
+        const full: RecordedSkillStep = {
+          ...step,
+          id: `cstep_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          order: prev.steps.length + 1,
+          at,
+        };
+        return { ...prev, steps: [...prev.steps, full] };
+      });
+    },
+    [],
+  );
+
+  const clearComputerTeaching = useCallback(() => {
+    setComputerTeaching(null);
+  }, []);
+
   const api = useMemo<StoreApi>(
     () => ({
       ...state,
@@ -463,6 +755,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       canGoForward,
       goBack,
       goForward,
+      browserTeaching,
+      startBrowserTeaching,
+      setBrowserTeachingRecording,
+      recordBrowserTeachingStep,
+      clearBrowserTeaching,
+      computerTeaching,
+      startComputerTeaching,
+      setComputerTeachingRecording,
+      recordComputerTeachingStep,
+      clearComputerTeaching,
     }),
     [
       state,
@@ -479,6 +781,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       canGoForward,
       goBack,
       goForward,
+      browserTeaching,
+      startBrowserTeaching,
+      setBrowserTeachingRecording,
+      recordBrowserTeachingStep,
+      clearBrowserTeaching,
+      computerTeaching,
+      startComputerTeaching,
+      setComputerTeachingRecording,
+      recordComputerTeachingStep,
+      clearComputerTeaching,
     ],
   );
 
@@ -490,7 +802,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 export function isTeamOnlyAgent(agent?: Agent): boolean {
   if (!agent) return false;
   if (agent.teamOnly) return true;
-  return /^agent_(se|da|acc|gd)_/.test(agent.id);
+  return /^agent_(se|da|acc|gd|smm)_/.test(agent.id);
 }
 
 export function useStandaloneAgents(): Agent[] {
@@ -519,5 +831,13 @@ export function useAgentTasks(agentId?: string): AgentTask[] {
         .filter((t) => !agentId || t.agentId === agentId)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [tasks, agentId],
+  );
+}
+
+export function useAgentVm(agentId?: string): AgentVmState | undefined {
+  const { vms } = useStore();
+  return useMemo(
+    () => (agentId ? vms.find((v) => v.spec.agentId === agentId) : undefined),
+    [vms, agentId],
   );
 }

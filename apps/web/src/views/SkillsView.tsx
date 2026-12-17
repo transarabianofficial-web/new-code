@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Brain,
   Check,
   Copy,
+  Cpu,
   Download,
   ExternalLink,
   FileCode2,
   FileText,
+  Film,
   Layers,
   Paperclip,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Tag,
@@ -17,17 +21,22 @@ import {
   Users,
   Wand2,
   X,
+  Zap,
 } from "lucide-react";
-import type { Agent, Skill } from "@opencrew/contracts";
+import { SKILL_TOPIC_META, type Agent, type Skill, type SkillTopic } from "@opencrew/contracts";
 import { Avatar, Badge, Button, Card, EmptyState, Input, Modal, Select, Textarea } from "../components/ui";
 import { Section3DIcon, SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
 import { useGsapStagger } from "../components/MotionStudio";
 import { useStore } from "../lib/store";
-import { cx, formatBytes, timeAgo } from "../lib/format";
+import { cx, formatBytes, safeHref, timeAgo } from "../lib/format";
 
 type SkillCategory = NonNullable<Skill["category"]>;
 type OriginFilter = "all" | "auto" | "custom" | "files" | "builtin";
 type TargetFile = "agents" | "claude" | "gemini";
+
+const TOPIC_OPTIONS = (Object.values(SKILL_TOPIC_META) as { id: SkillTopic; label: string; description: string; order: number }[]).sort(
+  (a, b) => a.order - b.order,
+);
 
 const ACCEPTED_SKILL_FILES = ".md,.markdown,.mdx,.txt,.pdf,.json,.yaml,.yml,.csv,.tsv,.html,.htm,.xml,.rtf";
 
@@ -115,8 +124,10 @@ export function SkillsView() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<"all" | SkillCategory>("all");
+  const [topicFilter, setTopicFilter] = useState<"all" | SkillTopic>("all");
   const [originFilter, setOriginFilter] = useState<OriginFilter>("all");
   const [agentFilter, setAgentFilter] = useState<string>("all");
+  const [optimizingAll, setOptimizingAll] = useState(false);
 
   // Auto-generate studio bar state
   const [goal, setGoal] = useState("");
@@ -148,6 +159,21 @@ export function SkillsView() {
   const importFileInputRef = useRef<HTMLInputElement>(null);
   const manualFileInputRef = useRef<HTMLInputElement>(null);
 
+  // Stack Overflow for Agents (SOFA) Research & Capture modal state
+  const [sofaOpen, setSofaOpen] = useState(false);
+  const [sofaQuery, setSofaQuery] = useState("");
+  const [sofaSearching, setSofaSearching] = useState(false);
+  const [sofaSearchDetail, setSofaSearchDetail] = useState("");
+  const [sofaHits, setSofaHits] = useState<{ title: string; summary: string; solution?: string; url?: string; tags: string[] }[]>([]);
+  const [sofaTitle, setSofaTitle] = useState("");
+  const [sofaProblem, setSofaProblem] = useState("");
+  const [sofaRootCause, setSofaRootCause] = useState("");
+  const [sofaSolution, setSofaSolution] = useState("");
+  const [sofaUrl, setSofaUrl] = useState("");
+  const [sofaTags, setSofaTags] = useState("debugging, fix");
+  const [sofaAssignTarget, setSofaAssignTarget] = useState<string>("all");
+  const [sofaCapturing, setSofaCapturing] = useState(false);
+
   const listRef = useRef<HTMLDivElement>(null);
 
   const filteredSkills = useMemo(() => {
@@ -157,6 +183,7 @@ export function SkillsView() {
       const origin = skillOrigin(skill);
       const hasFiles = (skill.files?.length ?? 0) > 0 || Boolean(skill.sourceFormat);
       if (categoryFilter !== "all" && cat !== categoryFilter) return false;
+      if (topicFilter !== "all" && (skill.topic ?? "general") !== topicFilter) return false;
       if (originFilter === "files" && !hasFiles) return false;
       if (originFilter !== "all" && originFilter !== "files" && origin !== originFilter) return false;
       if (agentFilter !== "all") {
@@ -164,10 +191,10 @@ export function SkillsView() {
         if (!agent?.skills.includes(skill.id)) return false;
       }
       if (!q) return true;
-      const hay = `${skill.name} ${skill.description} ${skill.instructions} ${(skill.tags ?? []).join(" ")} ${(skill.files ?? []).map((f) => f.name).join(" ")} ${cat}`.toLowerCase();
+      const hay = `${skill.name} ${skill.description} ${skill.instructions} ${(skill.tags ?? []).join(" ")} ${(skill.files ?? []).map((f) => f.name).join(" ")} ${cat} ${skill.topic ?? ""}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [store.skills, store.agents, query, categoryFilter, originFilter, agentFilter]);
+  }, [store.skills, store.agents, query, categoryFilter, topicFilter, originFilter, agentFilter]);
 
   useGsapStagger(listRef, [filteredSkills.length, categoryFilter, originFilter]);
 
@@ -348,7 +375,37 @@ export function SkillsView() {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setSofaOpen(true)}
+            >
+              <Search size={14} /> SOFA Research → Skill
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => store.setView({ kind: "computer", tab: "video" })}
+            >
+              <Film size={14} /> Learn from Video / Computer
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={optimizingAll}
+              onClick={async () => {
+                setOptimizingAll(true);
+                try {
+                  const res = await store.request<{ optimizedCount: number }>({ type: "skill.optimize" });
+                  store.pushToast("success", `Compiled & token-optimized ${res.optimizedCount} skills across Neural Store.`);
+                } finally {
+                  setOptimizingAll(false);
+                }
+              }}
+            >
+              <Zap size={14} /> {optimizingAll ? "Optimizing…" : "Optimize All Tokens"}
+            </Button>
             <Button size="sm" variant="secondary" onClick={() => setImportOpen(true)}>
               <Upload size={14} /> Import files (.md, .txt, .pdf)
             </Button>
@@ -357,6 +414,50 @@ export function SkillsView() {
             </Button>
           </div>
         </div>
+
+        {/* Fixed-Footprint Skill Neural Network & Token Efficiency Telemetry Bar */}
+        {store.neuralSummary && (
+          <div
+            data-testid="skill-neural-banner"
+            className="rounded-2xl bevel-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Brain size={16} className="text-purple-400 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-semibold text-ink-100 flex items-center gap-2 flex-wrap">
+                  <span>Skill Neural Network</span>
+                  <Badge tone="purple">Q={store.neuralSummary.meanQScore.toFixed(2)}</Badge>
+                  <Badge tone="green">-{store.neuralSummary.avgTokenSavingsPct}% token waste</Badge>
+                  <Badge tone="blue">{formatBytes(store.neuralSummary.diskBytes)} / {formatBytes(store.neuralSummary.maxCapacityBytes)} fixed cap</Badge>
+                </div>
+                <div className="text-[11px] text-ink-400 truncate">
+                  {store.neuralSummary.parameterCount.toLocaleString()} params · {store.neuralSummary.trainingSteps} online updates · {store.neuralSummary.techniques.slice(0, 3).join(" · ")}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {TOPIC_OPTIONS.slice(0, 6).map((tp) => {
+                const count = store.neuralSummary?.topicCounts[tp.id] ?? 0;
+                const active = topicFilter === tp.id;
+                return (
+                  <button
+                    key={tp.id}
+                    type="button"
+                    onClick={() => setTopicFilter(active ? "all" : tp.id)}
+                    className={cx(
+                      "px-2 h-6 rounded-lg border text-[10.5px] transition-colors",
+                      active
+                        ? "bg-[var(--color-accent)]/25 border-[var(--color-accent)]/50 text-ink-100 font-semibold"
+                        : "bg-[var(--chip-bg)] border-[var(--line-subtle)] text-ink-300 hover:text-ink-100",
+                    )}
+                  >
+                    {tp.label} ({count})
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Summary Counters + Auto-Generate Bar */}
         <div className="grid grid-cols-1 lg:grid-cols-[310px_1fr] gap-3 items-stretch">
@@ -495,7 +596,15 @@ export function SkillsView() {
             ))}
           </div>
 
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex items-center gap-1.5 flex-wrap">
+            <Select value={topicFilter} onChange={(e) => setTopicFilter(e.target.value as "all" | SkillTopic)} className="h-7 text-[11px]">
+              <option value="all">All Topic Shelves ({store.skills.length})</option>
+              {TOPIC_OPTIONS.map((tp) => (
+                <option key={tp.id} value={tp.id}>
+                  {tp.label} ({store.skills.filter((s) => (s.topic ?? "general") === tp.id).length})
+                </option>
+              ))}
+            </Select>
             {(
               [
                 { id: "all", label: "All origins" },
@@ -575,14 +684,19 @@ export function SkillsView() {
 
                   <div className="flex items-center justify-between gap-2 pt-1">
                     <div className="flex items-center gap-1 flex-wrap">
-                      <span className="px-1.5 py-0.5 rounded-md bg-ink-900/70 border border-[var(--line-subtle)] text-[10px] text-ink-300 capitalize">
-                        {cat}
+                      <span className="px-1.5 py-0.5 rounded-md bg-ink-900/70 border border-[var(--line-subtle)] text-[10px] text-ink-300">
+                        {SKILL_TOPIC_META[skill.topic ?? "general"]?.label ?? cat}
                       </span>
-                      {(skill.tags ?? []).slice(0, 3).map((tag) => (
-                        <span key={tag} className="text-[10px] text-ink-500">
-                          #{tag}
+                      {skill.tokenMetrics && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/12 border border-emerald-500/25 text-[10px] font-mono text-emerald-300">
+                          -{skill.tokenMetrics.savingsPct}% tok
                         </span>
-                      ))}
+                      )}
+                      {skill.neuralMetrics && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-purple-500/12 border border-purple-500/25 text-[10px] font-mono text-purple-300">
+                          Q {skill.neuralMetrics.qScore.toFixed(2)}
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
@@ -995,6 +1109,177 @@ export function SkillsView() {
           </div>
         </div>
       </Modal>
+
+      <Modal open={sofaOpen} onClose={() => setSofaOpen(false)} title="Stack Overflow for Agents (SOFA) → Skill Factory">
+        <div className="space-y-4">
+          <div className="rounded-xl border border-[var(--line-subtle)] bg-[var(--chip-bg)] p-3 text-xs text-ink-300 space-y-1">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="font-semibold text-ink-100">SOFA Research &amp; Continuous Improvement</span>
+              {store.sofa?.configured ? (
+                <Badge tone="green">Key active ({store.sofa.apiKeyMasked ?? "••••"})</Badge>
+              ) : (
+                <Badge tone="neutral">{store.credentialStore?.state === "error" ? "Credential status unavailable" : "Set key in Settings → Skills & MCP"}</Badge>
+              )}
+            </div>
+            <p className="text-[11px] text-ink-400">
+              Search Stack Overflow for Agents when creating, modifying, or fixing bugs—then capture verified answers into Agent Skills &amp; Skill Factory.
+            </p>
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!sofaQuery.trim()) return;
+              setSofaSearching(true);
+              try {
+                const res = await store.request<{
+                  live: boolean;
+                  hits: { title: string; summary: string; solution?: string; url?: string; tags: string[] }[];
+                  detail: string;
+                }>({ type: "sofa.search", query: sofaQuery.trim(), limit: 5 });
+                setSofaHits(res.hits ?? []);
+                setSofaSearchDetail(res.detail);
+                if (res.hits?.[0]) {
+                  const first = res.hits[0];
+                  setSofaTitle(first.title);
+                  setSofaProblem(sofaQuery.trim());
+                  setSofaSolution(first.solution || first.summary);
+                  if (first.url) setSofaUrl(first.url);
+                  if (first.tags?.length) setSofaTags(first.tags.join(", "));
+                } else if (!sofaTitle) {
+                  setSofaTitle(sofaQuery.trim().slice(0, 72));
+                  setSofaProblem(sofaQuery.trim());
+                }
+              } catch (error) {
+                store.pushToast("error", error instanceof Error ? error.message : String(error));
+              } finally {
+                setSofaSearching(false);
+              }
+            }}
+            className="flex gap-2"
+          >
+            <Input
+              value={sofaQuery}
+              onChange={(e) => setSofaQuery(e.target.value)}
+              placeholder="Search SOFA error, bug symptom, or pattern (e.g. TypeScript ESM import cycle)…"
+              className="flex-1"
+            />
+            <Button size="sm" type="submit" variant="secondary" disabled={!sofaQuery.trim() || sofaSearching}>
+              <Search size={13} /> {sofaSearching ? "Searching…" : "Search SOFA"}
+            </Button>
+          </form>
+
+          {sofaSearchDetail && <div className="text-[11px] text-ink-400">{sofaSearchDetail}</div>}
+
+          {sofaHits.length > 0 && (
+            <div className="space-y-1.5 max-h-40 overflow-y-auto">
+              {sofaHits.map((hit, i) => (
+                <button
+                  key={`${hit.title}-${i}`}
+                  type="button"
+                  onClick={() => {
+                    setSofaTitle(hit.title);
+                    setSofaProblem(sofaQuery.trim() || hit.summary);
+                    setSofaSolution(hit.solution || hit.summary);
+                    if (hit.url) setSofaUrl(hit.url);
+                    if (hit.tags?.length) setSofaTags(hit.tags.join(", "));
+                  }}
+                  className="w-full text-left rounded-xl border border-[var(--line-subtle)] hover:border-[var(--color-accent)]/50 px-3 py-2 text-xs transition-colors"
+                >
+                  <div className="font-medium text-ink-100 truncate">{hit.title}</div>
+                  <div className="text-[11px] text-ink-400 line-clamp-2">{hit.summary}</div>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="space-y-2.5 pt-1 border-t border-[var(--line-subtle)]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className="text-xs font-medium text-ink-300">Skill Title</label>
+                <Input value={sofaTitle} onChange={(e) => setSofaTitle(e.target.value)} placeholder="Fix / Pattern Title" className="mt-1" />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-ink-300">Attach To</label>
+                <Select value={sofaAssignTarget} onChange={(e) => setSofaAssignTarget(e.target.value)} className="mt-1 w-full">
+                  <option value="all">All Single &amp; Team Agents</option>
+                  <option value="single">All Single Agents</option>
+                  <option value="teams">All Team Agents (All Teams)</option>
+                  <option value="se-and-single">Software Eng Team + Single Agents</option>
+                  {store.teams.map((t) => (
+                    <option key={t.id} value={`team:${t.id}`}>
+                      Team: {t.icon} {t.name}
+                    </option>
+                  ))}
+                  <option value="store">Skill Factory only</option>
+                </Select>
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-medium text-ink-300">Problem / Symptoms</label>
+              <Input value={sofaProblem} onChange={(e) => setSofaProblem(e.target.value)} placeholder="What failed or blocked work?" className="mt-1" />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-ink-300">Root Cause (optional)</label>
+              <Input value={sofaRootCause} onChange={(e) => setSofaRootCause(e.target.value)} placeholder="Why did it happen?" className="mt-1" />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-ink-300">Verified Solution &amp; Playbook</label>
+              <Textarea value={sofaSolution} onChange={(e) => setSofaSolution(e.target.value)} rows={4} placeholder="Researched fix steps and verification checks…" className="mt-1 font-mono text-xs" />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className="text-xs font-medium text-ink-300">Source URL (optional)</label>
+                <Input value={sofaUrl} onChange={(e) => setSofaUrl(e.target.value)} placeholder="https://agents.stackoverflow.com/..." className="mt-1" />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-ink-300">Tags</label>
+                <Input value={sofaTags} onChange={(e) => setSofaTags(e.target.value)} placeholder="debugging, typescript, fix" className="mt-1" />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="ghost" onClick={() => setSofaOpen(false)}>Cancel</Button>
+            <Button
+              variant="primary"
+              disabled={!sofaTitle.trim() || !sofaSolution.trim() || sofaCapturing}
+              onClick={async () => {
+                setSofaCapturing(true);
+                try {
+                  const teamIdTarget = sofaAssignTarget.startsWith("team:") ? sofaAssignTarget.slice(5) : undefined;
+                  const res = await store.request<{ skill: Skill; attachedAgentIds: string[] }>({
+                    type: "sofa.captureSkill",
+                    title: sofaTitle.trim(),
+                    problem: sofaProblem.trim() || sofaTitle.trim(),
+                    rootCause: sofaRootCause.trim() || undefined,
+                    solution: sofaSolution.trim(),
+                    sourceUrl: sofaUrl.trim() || undefined,
+                    tags: sofaTags.split(",").map((t) => t.trim()).filter(Boolean),
+                    teamIds: teamIdTarget ? [teamIdTarget] : undefined,
+                    assignToSingleAgents: sofaAssignTarget === "single",
+                    assignToTeamAgents: sofaAssignTarget === "teams",
+                    assignToSeTeam: sofaAssignTarget === "se-and-single",
+                    assignToAll: sofaAssignTarget === "all",
+                  });
+                  setSelectedId(res.skill.id);
+                  setSofaOpen(false);
+                  store.pushToast(
+                    "success",
+                    `Captured "${res.skill.name}" into Skill Factory (${res.attachedAgentIds.length} agents equipped)`,
+                  );
+                } catch (error) {
+                  store.pushToast("error", error instanceof Error ? error.message : String(error));
+                } finally {
+                  setSofaCapturing(false);
+                }
+              }}
+            >
+              <Sparkles size={13} /> {sofaCapturing ? "Capturing…" : "Capture into Skill Factory"}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
@@ -1210,6 +1495,102 @@ function SkillInspector({
         </div>
       </div>
 
+      {/* 5-Stage AI Engineering Compiler, Token Optimization & Neural RL Training Panel */}
+      <Card className="p-4 space-y-3" data-testid="skill-engineering-neural-card">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Brain size={14} className="text-purple-400" />
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-200">
+              AI Engineering Pipeline, Token Compression &amp; Neural Policy
+            </h3>
+            {skill.topic && (
+              <Badge tone="blue">{SKILL_TOPIC_META[skill.topic]?.label ?? skill.topic}</Badge>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={async () => {
+                const res = await store.request<{ optimizedCount: number }>({ type: "skill.optimize", skillId: skill.id });
+                store.pushToast("success", `Re-compiled & compacted "${skill.name}" (${res.optimizedCount} skill).`);
+              }}
+            >
+              <Zap size={11} /> Optimize Tokens
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={async () => {
+                await store.request({
+                  type: "skill.recordOutcome",
+                  skillId: skill.id,
+                  success: true,
+                  tokensUsed: skill.tokenMetrics?.compactTokens ?? 180,
+                  durationMs: 1200,
+                });
+                store.pushToast("success", `Trained Skill Neural Network on positive run for "${skill.name}".`);
+              }}
+            >
+              <Sparkles size={11} /> Train Run (+Q)
+            </Button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <div className="rounded-xl bg-[var(--chip-bg)] border border-[var(--line-subtle)] px-3 py-2">
+            <div className="text-[10px] text-ink-400">Token Savings</div>
+            <div className="text-sm font-semibold text-emerald-300 font-mono">
+              -{skill.tokenMetrics?.savingsPct ?? 0}%
+            </div>
+            <div className="text-[10px] text-ink-500 font-mono">
+              {skill.tokenMetrics?.rawTokens ?? 0} → {skill.tokenMetrics?.compactTokens ?? 0} tok
+            </div>
+          </div>
+          <div className="rounded-xl bg-[var(--chip-bg)] border border-[var(--line-subtle)] px-3 py-2">
+            <div className="text-[10px] text-ink-400">L0 / L1 Index</div>
+            <div className="text-sm font-semibold text-ink-100 font-mono">
+              {skill.tokenMetrics?.l0StubTokens ?? 0} / {skill.tokenMetrics?.l1DslTokens ?? 0}
+            </div>
+            <div className="text-[10px] text-ink-500">
+              {skill.tokenMetrics?.tokensPerStep ?? 0} tok/step
+            </div>
+          </div>
+          <div className="rounded-xl bg-[var(--chip-bg)] border border-[var(--line-subtle)] px-3 py-2">
+            <div className="text-[10px] text-ink-400">Neural Q-Policy</div>
+            <div className="text-sm font-semibold text-purple-300 font-mono">
+              {(skill.neuralMetrics?.qScore ?? 0.62).toFixed(3)}
+            </div>
+            <div className="text-[10px] text-ink-500">
+              v{skill.neuralMetrics?.policyVersion ?? 1} · {skill.neuralMetrics?.executions ?? 0} runs
+            </div>
+          </div>
+          <div className="rounded-xl bg-[var(--chip-bg)] border border-[var(--line-subtle)] px-3 py-2">
+            <div className="text-[10px] text-ink-400">Self-Polished</div>
+            <div className="text-sm font-semibold text-sky-300 font-mono">
+              {skill.neuralMetrics?.prunedStepCount ?? 0} pruned
+            </div>
+            <div className="text-[10px] text-ink-500">
+              {skill.engineeringSpec?.context.envScope ?? "universal"}
+            </div>
+          </div>
+        </div>
+
+        {skill.engineeringSpec && (
+          <div className="space-y-1.5 text-[11px] pt-1">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-ink-400 font-medium mr-1">AI Engineering Stages:</span>
+              {skill.engineeringSpec.stages.map((st) => (
+                <Badge key={st} tone="green">✓ {st}</Badge>
+              ))}
+            </div>
+            <div className="rounded-xl bg-ink-950/65 border border-[var(--line-subtle)] p-2.5 font-mono text-[10.5px] text-ink-300 whitespace-pre-wrap max-h-28 overflow-y-auto">
+              {skill.engineeringSpec.prompt.compactDsl}
+            </div>
+          </div>
+        )}
+      </Card>
+
       {/* Attached Skill Files (.md, .txt, .pdf, .json, .yaml) */}
       <Card className="p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1261,23 +1642,28 @@ function SkillInspector({
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  <a
-                    href={file.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    title="Open file"
-                    className="p-1.5 rounded-lg text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-hover)]"
-                  >
-                    <ExternalLink size={12} />
-                  </a>
-                  <a
-                    href={file.url}
-                    download={file.name}
-                    title="Download original file"
-                    className="p-1.5 rounded-lg text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-hover)]"
-                  >
-                    <Download size={12} />
-                  </a>
+                  {safeHref(file.url) && (
+                    <>
+                      <a
+                        href={safeHref(file.url)}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        title="Open file"
+                        className="p-1.5 rounded-lg text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-hover)]"
+                      >
+                        <ExternalLink size={12} />
+                      </a>
+                      <a
+                        href={safeHref(file.url)}
+                        download={file.name}
+                        rel="noreferrer noopener"
+                        title="Download original file"
+                        className="p-1.5 rounded-lg text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-hover)]"
+                      >
+                        <Download size={12} />
+                      </a>
+                    </>
+                  )}
                   <button
                     type="button"
                     title="Remove file"

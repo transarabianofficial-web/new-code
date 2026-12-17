@@ -19,7 +19,7 @@ import {
 import type { LibraryFile, LibraryListing } from "@opencrew/contracts";
 import { Avatar, Badge, Button, Card, EmptyState, Input, Modal } from "../components/ui";
 import { Section3DIcon, SubSectionIcon } from "../components/Bevel3DIcons";
-import { cx, formatBytes, timeAgo } from "../lib/format";
+import { cx, formatBytes, safeHref, timeAgo } from "../lib/format";
 import { useStore } from "../lib/store";
 
 function badgeColors(ext: string, category: LibraryFile["category"]): string {
@@ -296,6 +296,7 @@ export function LibraryView() {
             <div className={cx("grid gap-4", viewMode === "compact" ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-5" : "grid-cols-2 sm:grid-cols-3 md:grid-cols-4")}>
               {files.map((file) => {
                 const selected = selectedIds.has(file.id);
+                const previewHref = safeHref(file.previewUrl);
                 return (
                   <button
                     key={file.id}
@@ -306,8 +307,8 @@ export function LibraryView() {
                     )}
                   >
                     <div className={cx("relative w-full bg-ink-800/60 flex items-center justify-center overflow-hidden", viewMode === "compact" ? "h-28" : "h-36")}>
-                      {file.category === "image" && file.previewUrl ? (
-                        <img src={file.previewUrl} alt={file.name} className="w-full h-full object-cover" loading="lazy" />
+                      {file.category === "image" && previewHref ? (
+                        <img src={previewHref} alt={file.name} className="w-full h-full object-cover" loading="lazy" />
                       ) : (
                         <div className="flex flex-col items-center gap-2">
                           <span className={cx("px-2.5 py-1 rounded-md text-xs font-bold tracking-wider shadow-sm", badgeColors(file.ext, file.category))}>
@@ -348,10 +349,11 @@ export function LibraryView() {
                 <span>·</span>
                 <span className="font-mono">{previewFile.path}</span>
               </div>
-              {previewFile.previewUrl && (
+              {safeHref(previewFile.previewUrl) && (
                 <a
-                  href={previewFile.previewUrl}
+                  href={safeHref(previewFile.previewUrl)}
                   download={previewFile.name}
+                  rel="noreferrer noopener"
                   className="inline-flex items-center gap-1.5 px-3 h-7 rounded-lg bg-ink-800 hover:bg-ink-700 text-ink-100"
                 >
                   <Download size={12} /> Download
@@ -359,17 +361,17 @@ export function LibraryView() {
               )}
             </div>
 
-            {previewFile.category === "image" && previewFile.previewUrl && (
+            {previewFile.category === "image" && safeHref(previewFile.previewUrl) && (
               <div className="rounded-xl overflow-hidden border border-ink-800 bg-ink-950 flex items-center justify-center max-h-[60vh]">
-                <img src={previewFile.previewUrl} alt={previewFile.name} className="max-w-full max-h-[60vh] object-contain" />
+                <img src={safeHref(previewFile.previewUrl)} alt={previewFile.name} className="max-w-full max-h-[60vh] object-contain" />
               </div>
             )}
 
-            {previewFile.category === "media" && previewFile.previewUrl && (
+            {previewFile.category === "media" && safeHref(previewFile.previewUrl) && (
               previewFile.mime.startsWith("audio/") ? (
-                <audio controls src={previewFile.previewUrl} className="w-full" />
+                <audio controls src={safeHref(previewFile.previewUrl)} className="w-full" />
               ) : (
-                <video controls src={previewFile.previewUrl} className="w-full rounded-xl max-h-[55vh]" />
+                <video controls src={safeHref(previewFile.previewUrl)} className="w-full rounded-xl max-h-[55vh]" />
               )
             )}
 

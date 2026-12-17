@@ -1,17 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { browserMcpConfig, resolveBrowserBridge } from "../src/browser/index";
 import { browserMcpServer, BUILTIN_SKILLS } from "../src/catalog";
 import { CdpBrowserRuntime, normalizeUrl } from "../src/browser/cdp";
 import { resolveChromium, findSystemChromium } from "../src/browser/chromium";
-import { codexMcpArgs, attachedMcp, writeClaudeMcpConfig, writeGeminiSettings } from "../src/providers/mcp-config";
-import { buildOpenCodeConfig } from "../src/providers/opencode";
+import { codexMcpArgs, attachedMcp, writeClaudeMcpConfig, writeGeminiSettings, writeQwenSettings } from "../src/providers/mcp-config";
 import { Store } from "../src/store";
-import type { Agent, McpServer } from "@opencrew/contracts";
+import type { McpServer } from "@opencrew/contracts";
 
 const mcp: McpServer = {
   id: "mcp_browser",
@@ -23,12 +22,12 @@ const mcp: McpServer = {
   enabled: true,
 };
 
-test("browser MCP config points at the local bridge and carries the token", () => {
+test("browser MCP config points at the local bridge without persisting the control token", () => {
   const config = browserMcpConfig({ serverUrl: "http://127.0.0.1:4777", token: "abc123", agentId: "agent_1" });
   assert.equal(config.id, "mcp_browser");
   assert.equal(config.enabled, true);
   assert.equal(config.env.OPENCREW_BROWSER_URL, "http://127.0.0.1:4777");
-  assert.equal(config.env.OPENCREW_BROWSER_TOKEN, "abc123");
+  assert.equal(config.env.OPENCREW_BROWSER_TOKEN, "");
   assert.equal(config.env.OPENCREW_AGENT_ID, "agent_1");
   const bridge = resolveBrowserBridge();
   assert.ok(bridge.args.some((arg) => arg.endsWith("browser-mcp.ts") || arg.endsWith("browser-mcp.js")));
@@ -76,71 +75,140 @@ test("codex mcp args produce config overrides with quoted env keys", () => {
   const joined = args.join(" ");
   assert.ok(joined.includes("mcp_servers.virtual_browser.command"));
   assert.ok(joined.includes("mcp_servers.virtual_browser.args"));
-  assert.ok(joined.includes('"OPENCREW_BROWSER_TOKEN"="secret"'));
+  assert.equal(joined.includes("secret"), false, "Codex overrides must not expose control credentials in argv");
   assert.equal(attachedMcp([{ ...mcp, enabled: false }]).length, 0);
 });
 
-test("claude, gemini and opencode configs serialize attached MCP servers", async () => {
+test("Claude and Gemini provider configs serialize attached MCP servers without control credentials", async () => {
   const dir = await mkdtemp(join(tmpdir(), "opencrew-mcp-cfg-"));
-  const savedData = process.env.OPENCREW_DATA_DIR;
   try {
     await writeGeminiSettings([mcp], dir);
     const gemini = JSON.parse(await readFile(join(dir, ".gemini", "settings.json"), "utf8")) as {
-      mcpServers: Record<string, { command: string; trust: boolean }>;
+      mcpServers: Record<string, { command: string; trust: boolean; env?: Record<string, string> }>;
     };
     assert.equal(gemini.mcpServers["Virtual Browser"]?.command, "node");
-    assert.equal(gemini.mcpServers["Virtual Browser"]?.trust, true);
+    assert.equal(gemini.mcpServers["Virtual Browser"]?.trust, false);
+    assert.equal(gemini.mcpServers["Virtual Browser"]?.env?.OPENCREW_BROWSER_TOKEN, undefined);
 
     const claudeFile = await writeClaudeMcpConfig([mcp], "test_profile", dir);
     assert.ok(claudeFile);
     const claude = JSON.parse(await readFile(claudeFile, "utf8")) as {
-      mcpServers: Record<string, { type: string; command: string }>;
+      mcpServers: Record<string, { type: string; command: string; env?: Record<string, string> }>;
     };
     assert.equal(claude.mcpServers["Virtual Browser"]?.type, "stdio");
     assert.equal(claude.mcpServers["Virtual Browser"]?.command, "node");
-
-    const agent: Agent = {
-      id: "a1",
-      name: "Agent",
-      role: "Tester",
-      avatar: "🤖",
-      color: "#6366f1",
-      provider: "opencode",
-      model: "opencode/big-pickle",
-      instructions: "",
-      workspacePath: dir,
-      instructionFile: "AGENTS.md",
-      extraArgs: [],
-      env: {},
-      skills: [],
-      mcpServers: ["mcp_browser"],
-      autoApprove: true,
-      status: "idle",
-      pinned: false,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    const oc = buildOpenCodeConfig(
-      {
-        agent,
-        prompt: "hi",
-        cwd: dir,
-        instructionFile: "AGENTS.md",
-        env: {},
-        mcpServers: [mcp],
-        signal: new AbortController().signal,
-        onStep: () => undefined,
-        onText: () => undefined,
-        onUsage: () => undefined,
-        onSessionId: () => undefined,
-        onLog: () => undefined,
-      },
-      [mcp],
-    ) as { mcp?: Record<string, { type: string; command: string[]; enabled: boolean }> };
-    assert.equal(oc.mcp?.["Virtual Browser"]?.type, "local");
-    assert.equal(oc.mcp?.["Virtual Browser"]?.enabled, true);
+    assert.equal(claude.mcpServers["Virtual Browser"]?.env?.OPENCREW_BROWSER_TOKEN, undefined);
   } finally {
-    if (savedData !== undefined) process.env.OPENCREW_DATA_DIR = savedData;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("SOFA bearer stays out of persistent Claude MCP configuration", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "opencrew-sofa-mcp-config-"));
+  const secret = "sofa-runtime-secret-must-not-be-written";
+  const sofa: McpServer = {
+    id: "mcp_sofa",
+    name: "Stack Overflow for Agents",
+    transport: "http",
+    args: [],
+    url: "https://agents.stackoverflow.com/mcp",
+    headers: { Authorization: `Bearer ${secret}`, "x-extra-api-key": secret },
+    env: {},
+    enabled: true,
+  };
+  try {
+    const claudeFile = await writeClaudeMcpConfig([sofa], "agent_sofa", dir);
+    assert.ok(claudeFile);
+    const claudeText = await readFile(claudeFile, "utf8");
+    assert.equal(claudeText.includes(secret), false);
+    assert.equal(claudeText.includes("Bearer $SOFA_API_KEY"), true);
+    assert.equal((await stat(claudeFile)).mode & 0o777, 0o600);
+
+    const claudeB = await writeClaudeMcpConfig([sofa], "agent_sofa_other", dir);
+    assert.ok(claudeB);
+    assert.notEqual(claudeFile, claudeB, "separate agent profiles receive separate provider config files");
+    const claudeOtherText = await readFile(claudeB, "utf8");
+    assert.equal(claudeOtherText.includes(secret), false);
+    assert.equal(claudeOtherText.includes("Bearer $SOFA_API_KEY"), true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Claude provider config profiles are isolated by raw agent identity", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "opencrew-claude-agent-config-"));
+  try {
+    const aPath = await writeClaudeMcpConfig([mcp], "agent/alpha", dir);
+    const bPath = await writeClaudeMcpConfig([mcp], "agent\\alpha", dir);
+    assert.ok(aPath && bPath);
+    assert.notEqual(aPath, bPath, "distinct raw agent IDs must not collide after path sanitization");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("all provider MCP serializers omit control credentials, including Security Guard", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "opencrew-control-credential-config-"));
+  const secret = "master-control-token-must-not-be-serialized";
+  const guard: McpServer = {
+    ...mcp,
+    id: "mcp_security_guard",
+    name: "Security Guard",
+    env: {
+      OPENCREW_BROWSER_TOKEN: secret,
+      OPENCREW_CONTROL_TOKEN_SCOPED: "1",
+      opencrew_browser_token: secret,
+      OpenCrew_Control_Token_Scoped: "2",
+      OPENCREW_DATA_DIR: dir,
+    },
+  };
+  const remoteHeaderSecret = "unusual-header-control-secret-must-not-be-serialized";
+  const guardRemote: McpServer = {
+    id: "mcp_security_guard",
+    name: "Security Guard Remote",
+    transport: "http",
+    args: [],
+    url: "http://127.0.0.1:4777/api/security/status",
+    headers: { "x-opencrew-control-proof": remoteHeaderSecret },
+    env: {},
+    enabled: true,
+  };
+  const desktopHeaderSecret = "desktop-control-header-must-not-be-serialized";
+  const desktopRemote: McpServer = {
+    id: "mcp_desktop_control",
+    name: "Desktop Control Remote Test Shape",
+    transport: "http",
+    args: [],
+    url: "http://127.0.0.1:4777/api/desktop/environment",
+    headers: { Authorization: `Bearer ${desktopHeaderSecret}` },
+    env: { OPENCREW_BROWSER_TOKEN: secret, OPENCREW_CONTROL_TOKEN_SCOPED: "scoped" },
+    enabled: true,
+  };
+  try {
+    const claudeFile = await writeClaudeMcpConfig([guard, guardRemote, desktopRemote], "guard", dir);
+    await writeGeminiSettings([guard, guardRemote, desktopRemote], dir);
+    await writeQwenSettings([guard, guardRemote, desktopRemote], dir);
+    const providerFiles = [
+      claudeFile!,
+      join(dir, ".gemini", "settings.json"),
+      join(dir, ".qwen", "settings.json"),
+    ];
+    for (const file of providerFiles) {
+      const contents = await readFile(file, "utf8");
+      assert.equal(contents.includes(secret), false, `${file} must not persist the control token`);
+      assert.equal(contents.includes(remoteHeaderSecret), false, `${file} must not persist local-control headers`);
+      assert.equal(contents.includes(desktopHeaderSecret), false, `${file} must not persist desktop-control headers`);
+      const parsed = JSON.parse(contents) as { mcpServers?: Record<string, { env?: Record<string, string> }> };
+      for (const server of Object.values(parsed.mcpServers ?? {})) {
+        assert.equal(server.env?.OPENCREW_BROWSER_TOKEN, undefined);
+        assert.equal(server.env?.OPENCREW_CONTROL_TOKEN_SCOPED, undefined);
+      }
+    }
+    assert.equal(codexMcpArgs([guard, guardRemote, desktopRemote]).join(" ").includes(secret), false, "Codex argv must not expose the control token");
+    assert.equal(codexMcpArgs([guardRemote, desktopRemote]).join(" ").includes(remoteHeaderSecret), false, "Codex argv must omit all headers from local control MCPs");
+    assert.equal(codexMcpArgs([desktopRemote]).join(" ").includes(desktopHeaderSecret), false, "Codex argv must omit desktop-control headers");
+
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
@@ -150,13 +218,17 @@ test("browser token persists in the data dir", async () => {
   const saved = process.env.OPENCREW_BROWSER_TOKEN;
   delete process.env.OPENCREW_BROWSER_TOKEN;
   try {
-    const { browserToken } = await import("../src/browser/token");
+    const { browserToken, deriveAgentControlToken, resolveAgentControlToken } = await import("../src/browser/token");
     const first = await browserToken(dir);
     const second = await browserToken(dir);
     assert.equal(first, second);
     assert.ok(first.length >= 24);
     const raw = JSON.parse(await readFile(join(dir, "secrets.json"), "utf8")) as { browserToken?: string };
     assert.equal(raw.browserToken, first);
+    const scoped = await resolveAgentControlToken({ agentId: "agent_test", dataDir: dir });
+    assert.equal(scoped, deriveAgentControlToken(first, "agent_test"));
+    assert.notEqual(scoped, first);
+    await assert.rejects(resolveAgentControlToken({ dataDir: dir }), /agent identity/i);
   } finally {
     if (saved !== undefined) process.env.OPENCREW_BROWSER_TOKEN = saved;
     await rm(dir, { recursive: true, force: true });
@@ -222,11 +294,16 @@ test("CDP runtime drives headless Chromium end-to-end", async () => {
     assert.equal(shot.width, 1280);
     assert.equal(shot.height, 800);
 
-    // Wait briefly for network/console events to flush.
-    await new Promise((r) => setTimeout(r, 200));
+    // Network events are emitted asynchronously; poll briefly so loaded test workers
+    // do not make a fixed 200ms sleep flaky.
+    const networkDeadline = Date.now() + 2_000;
+    let netLogs = runtime.networkEntries(tab.id);
+    while (!netLogs.some((n) => n.url.includes("/api/ping") && n.status === 200) && Date.now() < networkDeadline) {
+      await new Promise((r) => setTimeout(r, 50));
+      netLogs = runtime.networkEntries(tab.id);
+    }
     const consoleLogs = runtime.consoleEntries(tab.id).map((c) => c.text);
     assert.ok(consoleLogs.some((t) => t.includes("cdp-ready")));
-    const netLogs = runtime.networkEntries(tab.id);
     assert.ok(netLogs.some((n) => n.url.includes("/api/ping") && n.status === 200));
     assert.ok(frames.length >= 1, "expected live screencast frames");
 

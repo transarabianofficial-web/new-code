@@ -1,5 +1,6 @@
 import type { ProviderId } from "@opencrew/contracts";
-import { findBinary } from "./opencode";
+import { findBinary } from "./cli-utils";
+import { assertSafeProviderExtraArgs } from "./provider-safety";
 import { spawnLines } from "./spawn";
 import type { ProviderAdapter, RunContext, RunResult } from "./types";
 
@@ -25,6 +26,7 @@ export class GrokAdapter implements ProviderAdapter {
   }
 
   async run(ctx: RunContext): Promise<RunResult> {
+    assertSafeProviderExtraArgs("Grok CLI", ctx.agent.extraArgs);
     const args = ["-p", ctx.prompt];
     if (ctx.agent.model) args.push("-m", ctx.agent.model);
     args.push(...ctx.agent.extraArgs);

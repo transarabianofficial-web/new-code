@@ -1,11 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/store";
 import { agentAvatar, nextDefaultAgentName } from "../src/util";
-import type { Agent } from "@opencrew/contracts";
+import type { Agent, Message } from "@opencrew/contracts";
+import { dispatch } from "../../../apps/server/src/server";
 
 function makeAgent(id: string): Agent {
   return {
@@ -30,6 +31,62 @@ function makeAgent(id: string): Agent {
     updatedAt: new Date().toISOString(),
   };
 }
+
+test("store migration resets legacy implicit provider auto-approval to safe defaults", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "opencrew-store-approvals-"));
+  const file = join(dir, "db.json");
+  try {
+    await writeFile(file, JSON.stringify({
+      meta: { version: 1, createdAt: new Date().toISOString(), catalogRevision: 33 },
+      agents: [makeAgent("legacy-auto"), { ...makeAgent("legacy-off"), autoApprove: false }],
+    }));
+    const store = new Store(file);
+    await store.ready;
+    assert.equal(store.catalogRevision, 35);
+    assert.equal(store.agent("legacy-auto")?.autoApprove, false);
+    assert.equal(store.agent("legacy-off")?.autoApprove, false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("catalog revision 35 adds explicit-memory and engineering playbooks without resetting agent choices", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "opencrew-store-playbooks-"));
+  const file = join(dir, "db.json");
+  try {
+    const researcher = { ...makeAgent("researcher"), role: "Researcher" };
+    const coder = {
+      ...makeAgent("coder"),
+      role: "Software Developer",
+      skills: ["custom-skill"],
+      mcpServers: ["custom-mcp"],
+      specializedTasks: ["Keep this custom focus"],
+      autoMemoryEnabled: false,
+      instructions: "Preserve this instruction",
+    };
+    await writeFile(file, JSON.stringify({ meta: { catalogRevision: 34, teamsProvisioned: true }, agents: [researcher, coder] }));
+    const store = new Store(file);
+    await store.ready;
+    assert.equal(store.catalogRevision, 35);
+    assert.equal(store.agent("researcher")?.autoMemoryEnabled, true);
+    assert.ok(store.agent("researcher")?.skills.includes("skill_prompt_engineering_52"));
+    assert.equal(store.agent("coder")?.autoMemoryEnabled, false, "explicitly disabled memory remains off");
+    for (const skillId of [
+      "skill_prompt_engineering_52",
+      "skill_ship_lifecycle",
+      "skill_ship_line_by_line_review",
+      "skill_ship_bug_root_cause",
+      "skill_sdlc_spec_plan",
+      "skill_sdlc_hooks_worktrees",
+    ]) assert.ok(store.agent("coder")?.skills.includes(skillId), `missing ${skillId}`);
+    assert.ok(store.agent("coder")?.mcpServers.includes("custom-mcp"));
+    assert.ok(store.agent("coder")?.mcpServers.includes("mcp_code_ship"));
+    assert.deepEqual(store.agent("coder")?.specializedTasks, ["Keep this custom focus"]);
+    assert.equal(store.agent("coder")?.instructions, "Preserve this instruction");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("store persists and reloads", async () => {
   const dir = await mkdtemp(join(tmpdir(), "opencrew-store-"));
@@ -114,62 +171,32 @@ test("conversation unread increments on agent messages", async () => {
   assert.ok(raw);
 });
 
-test("pruneSingleTurnConversations memorizes uncontinued single-turn chats and preserves starred/saved/multi-turn", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "opencrew-prune-"));
-  const store = new Store(join(dir, "db.json"));
-  await store.ready;
-  store.upsertAgent(makeAgent("a1"));
-
-  const nowIso = new Date().toISOString();
-  // Primary DM (kept even if 0 messages)
-  store.upsertConversation({
-    id: "c_primary", kind: "dm", title: "Test", agentIds: ["a1"], memberIds: ["me"],
-    pinned: false, archived: false, unread: 0, createdAt: nowIso, sortIndex: 0,
-  });
-  // Uncontinued 1-turn topic (should be memorized & removed)
-  store.upsertConversation({
-    id: "c_ephemeral", kind: "dm", title: "Side check", agentIds: ["a1"], memberIds: ["me"],
-    pinned: false, archived: false, unread: 0, createdAt: nowIso, sortIndex: 1,
-  });
-  store.upsertMessage({
-    id: "mu1", conversationId: "c_ephemeral", role: "user", authorId: "me", authorName: "You",
-    text: "What port is Postgres on?", steps: [], attachments: [], queued: false, createdAt: nowIso, reactions: {},
-  });
-  store.upsertMessage({
-    id: "ma1", conversationId: "c_ephemeral", role: "agent", authorId: "a1", authorName: "Test",
-    text: "Postgres listens on port 5432.", steps: [], attachments: [], queued: false, createdAt: nowIso, reactions: {},
-  });
-
-  // Starred 1-turn topic (must NOT be removed)
-  store.upsertConversation({
-    id: "c_starred", kind: "dm", title: "Important", agentIds: ["a1"], memberIds: ["me"],
-    pinned: false, starred: true, archived: false, unread: 0, createdAt: nowIso, sortIndex: 2,
-  });
-  store.upsertMessage({
-    id: "mu2", conversationId: "c_starred", role: "user", authorId: "me", authorName: "You",
-    text: "Keep this API plan", steps: [], attachments: [], queued: false, createdAt: nowIso, reactions: {},
-  });
-
-  // Multi-turn topic (must NOT be removed)
-  store.upsertConversation({
-    id: "c_multi", kind: "dm", title: "Ongoing", agentIds: ["a1"], memberIds: ["me"],
-    pinned: false, saved: false, archived: false, unread: 0, createdAt: nowIso, sortIndex: 3,
-  });
-  store.upsertMessage({
-    id: "mu3", conversationId: "c_multi", role: "user", authorId: "me", authorName: "You",
-    text: "First turn", steps: [], attachments: [], queued: false, createdAt: nowIso, reactions: {},
-  });
-  store.upsertMessage({
-    id: "mu4", conversationId: "c_multi", role: "user", authorId: "me", authorName: "You",
-    text: "Second turn", steps: [], attachments: [], queued: false, createdAt: nowIso, reactions: {},
-  });
-
-  const removed = store.pruneSingleTurnConversations("c_primary");
-  assert.deepEqual(removed, ["c_ephemeral"]);
-  assert.equal(store.conversation("c_ephemeral"), undefined);
-  assert.ok(store.conversation("c_starred"));
-  assert.ok(store.conversation("c_multi"));
-  assert.ok(store.agentMemories("a1").some((m) => m.summary.includes("5432")));
+test("conversation pruning fails closed without deleting transcripts", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "opencrew-prune-safety-"));
+  try {
+    const store = new Store(join(dir, "db.json"));
+    await store.ready;
+    const at = new Date().toISOString();
+    store.upsertConversation({
+      id: "keep", kind: "dm", title: "Primary", agentIds: ["a1"], memberIds: ["me"],
+      pinned: false, archived: false, unread: 0, createdAt: at, sortIndex: 0,
+    });
+    const message: Message = {
+      id: "saved-user-message", conversationId: "keep", role: "user", authorId: "me", authorName: "You",
+      text: "Keep my complete transcript", steps: [], attachments: [], queued: false, createdAt: at, reactions: {},
+    };
+    store.upsertMessage(message);
+    const before = structuredClone(store.conversationMessages("keep"));
+    const deps = { store } as unknown as Parameters<typeof dispatch>[1];
+    await assert.rejects(
+      dispatch({ type: "conversations.prune", keepConversationId: "keep" }, deps),
+      /pruning is disabled/,
+    );
+    assert.deepEqual(store.conversationMessages("keep"), before);
+    assert.equal(store.conversation("keep")?.id, "keep");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("generateSkillFromGoal and OpenCrew Composio ck_ Hosted MCP + Higgsfield MCP + Social Media behave cleanly", async () => {
@@ -290,7 +317,7 @@ test("provider-agnostic agents sync universal instruction files, specialized tas
   assert.ok((agent.specializedTasks ?? []).length >= 3);
   assert.deepEqual(
     agent.specializedTasks,
-    defaultSpecializedTasksForRole("Reverse engineer", ["skill_rea_reverse_engineer", "skill_browser"]),
+    defaultSpecializedTasksForRole("Reverse engineer", agent.skills),
   );
 
   const ws = runtime.workspaceFor(agent);
@@ -317,3 +344,21 @@ test("provider-agnostic agents sync universal instruction files, specialized tas
   assert.equal(store.agent(agent.id)?.skills.includes(generated.id), false);
 });
 
+test("appearance settings accept only app-upload backdrops and literal hex colors", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "opencrew-store-backdrop-"));
+  const file = join(dir, "db.json");
+  try {
+    await writeFile(file, JSON.stringify({ settings: {
+      backdrop: "https://tracker.example/image.png",
+      chatColor: "red, blue), url(https://attacker.example/pixel), linear-gradient(0deg, red",
+      logoColor: 'red); background-image: url("https://attacker.example/pixel")',
+    } }));
+    const store = new Store(file);
+    await store.ready;
+    assert.equal(store.settings.backdrop, "none", "legacy remote image URLs are reset during load");
+    assert.equal(store.settings.chatColor, "#db2777", "unsafe chat colors fall back during load");
+    assert.equal(store.settings.logoColor, "#c4b5fd", "unsafe logo colors fall back during load");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

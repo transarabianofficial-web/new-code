@@ -2,7 +2,9 @@ services:
   opencrew:
     build: .
     ports:
-      - "4777:4777"
+      # Host-loopback only: /ws dispatches privileged app operations and has no per-message RBAC.
+      # Expose remotely only behind a trusted authenticated HTTPS proxy and firewall.
+      - "127.0.0.1:4777:4777"
     environment:
       OPENCREW_HOST: 0.0.0.0
       OPENCREW_PORT: 4777

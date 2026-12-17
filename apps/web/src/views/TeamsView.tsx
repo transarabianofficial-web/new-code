@@ -6,25 +6,37 @@ import {
   ChevronRight,
   ExternalLink,
   FileText,
+  Gauge,
   Globe,
   Network,
+  Server,
   Sparkles,
   Users,
 } from "lucide-react";
 import {
+  defaultModelForProvider,
+  defaultTeamTokenBudgetConfig,
+  modelsForProvider,
+  PROVIDERS,
   TEAM_CATEGORIES,
   type AgentTeam,
   type Attachment,
+  type LiveTokenMonitorSnapshot,
+  type ProviderId,
   type Skill,
   type SkillKnowledgeSite,
+  type TaskPriorityLevel,
   type TeamDomain,
   type TeamMemberRole,
   type TeamOnlineResource,
   type TeamRun,
   type TeamRunPhase,
+  type TeamTokenBudgetConfig,
+  type TokenOptimizationConfig,
 } from "@opencrew/contracts";
 import { useStore } from "../lib/store";
-import { cx } from "../lib/format";
+import { cx, formatProviderModel, formatTokens, safeHref } from "../lib/format";
+import { AgentEnvironmentPanel } from "../components/AgentEnvironmentPanel";
 import { TeamChatBox } from "../components/TeamChatBox";
 import {
   AGENT_AVATARS,
@@ -159,9 +171,20 @@ export function TeamsView() {
   const [enteredTeamId, setEnteredTeamId] = useState<string | null>(() =>
     store.view.kind === "teams" && store.view.teamId ? store.view.teamId : null,
   );
-  const [tab, setTab] = useState<"loop" | "members" | "roles" | "principles" | "online">("loop");
+  const [tab, setTab] = useState<"loop" | "members" | "roles" | "principles" | "tokens" | "online">("loop");
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [memberRoleFilter, setMemberRoleFilter] = useState<"all" | TeamMemberRole>("all");
+
+  // Team Token Budget & Priority state
+  const [liveMonitor, setLiveMonitor] = useState<LiveTokenMonitorSnapshot | null>(null);
+  const [tokenBusy, setTokenBusy] = useState(false);
+  const [singleLockEnabled, setSingleLockEnabled] = useState(false);
+  const [singleLockProvider, setSingleLockProvider] = useState<ProviderId>(store.settings.defaultProvider);
+  const [singleLockModel, setSingleLockModel] = useState<string>(store.settings.defaultModel);
+  const [runBudgetDraft, setRunBudgetDraft] = useState<number>(250_000);
+  const [dailyBudgetDraft, setDailyBudgetDraft] = useState<number>(1_500_000);
+  const [reservePctDraft, setReservePctDraft] = useState<number>(15);
+  const [overflowDraft, setOverflowDraft] = useState<TeamTokenBudgetConfig["overflowPolicy"]>("reallocate");
 
   // Roles & Knowledge Explorer state
   const [roleCatalog, setRoleCatalog] = useState<RoleCatalogPayload | null>(null);
@@ -186,6 +209,8 @@ export function TeamsView() {
   const [launchingHuddle, setLaunchingHuddle] = useState(false);
 
   // Add/Create member state
+  const [addMemberOpen, setAddMemberOpen] = useState(false);
+  const [expandedCardSkills, setExpandedCardSkills] = useState<Record<string, boolean>>({});
   const [addExistingId, setAddExistingId] = useState("");
   const [addRole, setAddRole] = useState<TeamMemberRole>("specialist");
   const [addResp, setAddResp] = useState("");
@@ -221,6 +246,46 @@ export function TeamsView() {
   const [importUrl, setImportUrl] = useState("");
   const [importingUrl, setImportingUrl] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
+  const [envModalAgentId, setEnvModalAgentId] = useState<string | null>(null);
+
+  // Code Ship, 4-Stage Verified Review & Playbooks state
+  const [playbooks, setPlaybooks] = useState<
+    { id: string; stage: string; domain: string; title: string; prompt: string; verificationHint: string }[]
+  >([]);
+  const [reviewLevel, setReviewLevel] = useState<"quick" | "standard" | "deep">("standard");
+  const [shipBusy, setShipBusy] = useState(false);
+  const [shipReviewOut, setShipReviewOut] = useState<{
+    level: string;
+    filesReviewed: string[];
+    droppedFalsePositives: number;
+    counts: { important: number; preExisting: number; nit: number; total: number };
+    findings: {
+      id: string;
+      severity: "Important" | "Pre-existing" | "Nit";
+      pass: string;
+      file: string;
+      line: number;
+      title: string;
+      evidence: string;
+      verificationNote: string;
+      suggestedFix: string;
+    }[];
+  } | null>(null);
+  const [shipMemoryOut, setShipMemoryOut] = useState<{
+    passed: boolean;
+    filesChecked: { file: string; lines: number; bytes: number; status: string }[];
+    issues: { severity: string; file: string; detail: string }[];
+  } | null>(null);
+  const [shipPolicyOut, setShipPolicyOut] = useState<{
+    mode: string;
+    decision: string;
+    changedFiles: string[];
+    protectedPathsTouched: string[];
+    scope: "local-only";
+    remotePrUpdated: false;
+    changeReviewGuidance: string;
+    reasons: string[];
+  } | null>(null);
 
   const selectedTeam = useMemo(
     () =>
@@ -249,7 +314,7 @@ export function TeamsView() {
 
   const enterTeam = (
     teamId: string,
-    nextTab: "loop" | "members" | "roles" | "principles" | "online" = "loop",
+    nextTab: "loop" | "members" | "roles" | "principles" | "tokens" | "online" = "loop",
     memberId: string | null = null,
   ) => {
     setSelectedTeamId(teamId);
@@ -287,7 +352,143 @@ export function TeamsView() {
     setMaxRounds(selectedTeam.principles.maxRounds);
     setRulesDraft(selectedTeam.principles.harnessRules);
     setChecklistDraft(selectedTeam.qualityChecklist);
-  }, [selectedTeam?.id, selectedTeam?.updatedAt]);
+    const tb = selectedTeam.tokenBudget ?? defaultTeamTokenBudgetConfig();
+    setSingleLockEnabled(Boolean(tb.singleModelLock?.enabled));
+    setSingleLockProvider(tb.singleModelLock?.provider ?? store.settings.defaultProvider);
+    setSingleLockModel(tb.singleModelLock?.model ?? store.settings.defaultModel);
+    setRunBudgetDraft(tb.totalRunTokenBudget);
+    setDailyBudgetDraft(tb.totalDailyTokenBudget);
+    setReservePctDraft(tb.reserveBufferPct);
+    setOverflowDraft(tb.overflowPolicy);
+  }, [selectedTeam?.id, selectedTeam?.updatedAt, store.settings.defaultModel, store.settings.defaultProvider]);
+
+  useEffect(() => {
+    if (!store.connected || tab !== "tokens") return;
+    void store
+      .request<LiveTokenMonitorSnapshot>({ type: "token.monitor", windowHours: 24 })
+      .then((res) => setLiveMonitor(res))
+      .catch(() => undefined);
+  }, [store.connected, tab, selectedTeam?.id]);
+
+  const activeTeamTokenEntry = useMemo(() => {
+    const mon = store.tokenMonitor ?? liveMonitor;
+    return mon?.teams.find((t) => t.teamId === selectedTeam?.id) ?? null;
+  }, [store.tokenMonitor, liveMonitor, selectedTeam?.id]);
+
+  const refreshTeamTokens = async () => {
+    const res = await store.request<LiveTokenMonitorSnapshot>({ type: "token.monitor", windowHours: 24 }).catch(() => null);
+    if (res) setLiveMonitor(res);
+  };
+
+  const handleSaveTeamTokenBudget = async (syncSingleModel = false) => {
+    if (!selectedTeam) return;
+    setTokenBusy(true);
+    try {
+      await store.request({
+        type: "team.tokenBudget.update",
+        teamId: selectedTeam.id,
+        syncSingleModel,
+        budget: {
+          enabled: true,
+          mode: singleLockEnabled ? "shared-single-model" : (selectedTeam.tokenBudget?.mode ?? "shared-single-model"),
+          singleModelLock: {
+            enabled: singleLockEnabled,
+            provider: singleLockProvider,
+            model: singleLockModel,
+          },
+          totalRunTokenBudget: Math.max(10_000, runBudgetDraft),
+          totalDailyTokenBudget: Math.max(20_000, dailyBudgetDraft),
+          reserveBufferPct: Math.min(45, Math.max(0, reservePctDraft)),
+          overflowPolicy: overflowDraft,
+        },
+      });
+      await refreshTeamTokens();
+      store.pushToast(
+        "success",
+        syncSingleModel && singleLockEnabled
+          ? `Synced all ${selectedTeam.members.length} team agents to ${singleLockProvider}/${singleLockModel} & updated shared pool.`
+          : "Updated team token budget & priority allocation.",
+      );
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to save token budget");
+    } finally {
+      setTokenBusy(false);
+    }
+  };
+
+  const handleUpdateMemberPriority = async (agentId: string, priority: TaskPriorityLevel) => {
+    if (!selectedTeam) return;
+    setTokenBusy(true);
+    try {
+      await store.request({
+        type: "team.tokenBudget.update",
+        teamId: selectedTeam.id,
+        budget: {},
+        memberPriorities: { [agentId]: priority },
+      });
+      await refreshTeamTokens();
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to update member priority");
+    } finally {
+      setTokenBusy(false);
+    }
+  };
+
+  const handleRebalanceTeam = async () => {
+    if (!selectedTeam) return;
+    setTokenBusy(true);
+    try {
+      await store.request({ type: "team.tokenRebalance", teamId: selectedTeam.id });
+      await refreshTeamTokens();
+      store.pushToast("success", "Observed live usage and redistributed tokens by task priority.");
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to rebalance tokens");
+    } finally {
+      setTokenBusy(false);
+    }
+  };
+
+  const handleToggleTeamOpt = async (patch: Partial<TokenOptimizationConfig>) => {
+    if (!selectedTeam) return;
+    setTokenBusy(true);
+    try {
+      const current = selectedTeam.tokenBudget ?? defaultTeamTokenBudgetConfig();
+      await store.request({
+        type: "team.tokenBudget.update",
+        teamId: selectedTeam.id,
+        budget: {
+          optimization: {
+            ...current.optimization,
+            ...patch,
+          },
+        },
+      });
+      await refreshTeamTokens();
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to toggle optimization");
+    } finally {
+      setTokenBusy(false);
+    }
+  };
+
+  const handleEquipTeamTokenStack = async (preset: "multi-agent-swarm" | "free-ast-commercial") => {
+    if (!selectedTeam) return;
+    setTokenBusy(true);
+    try {
+      await store.request({
+        type: "team.attachOptimizerStack",
+        targetType: "team",
+        targetId: selectedTeam.id,
+        preset,
+      });
+      await refreshTeamTokens();
+      store.pushToast("success", `Equipped ${preset} MCP stack across all ${selectedTeam.members.length} team agents.`);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to equip token stack");
+    } finally {
+      setTokenBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!store.connected) return;
@@ -308,6 +509,75 @@ export function TeamsView() {
       .then((res) => setRoleCatalog(res))
       .catch(() => undefined);
   }, [store.connected]);
+
+  useEffect(() => {
+    if (!store.connected || !selectedTeam) return;
+    void store
+      .request<{ patterns: typeof playbooks }>({
+        type: "ship.playbooks",
+        domain: selectedTeam.domain,
+      })
+      .then((res) => setPlaybooks(res.patterns ?? []))
+      .catch(() => undefined);
+  }, [store.connected, selectedTeam?.domain]);
+
+  const handleRunTeamCodeReview = async () => {
+    if (!selectedTeam) return;
+    setShipBusy(true);
+    try {
+      const targetAgentId = selectedTeam.members[0]?.agentId;
+      const res = await store.request<NonNullable<typeof shipReviewOut>>({
+        type: "ship.review",
+        agentId: selectedTeam.domain === "software-engineering" ? undefined : targetAgentId,
+        level: reviewLevel,
+      });
+      setShipReviewOut(res);
+      setShipMemoryOut(null);
+      setShipPolicyOut(null);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Verified review failed");
+    } finally {
+      setShipBusy(false);
+    }
+  };
+
+  const handleRunTeamMemoryAudit = async () => {
+    if (!selectedTeam) return;
+    setShipBusy(true);
+    try {
+      const targetAgentId = selectedTeam.members[0]?.agentId;
+      const res = await store.request<NonNullable<typeof shipMemoryOut>>({
+        type: "ship.auditMemory",
+        agentId: targetAgentId,
+      });
+      setShipMemoryOut(res);
+      setShipReviewOut(null);
+      setShipPolicyOut(null);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Memory audit failed");
+    } finally {
+      setShipBusy(false);
+    }
+  };
+
+  const handleRunShipPolicy = async () => {
+    if (!selectedTeam) return;
+    setShipBusy(true);
+    try {
+      const res = await store.request<NonNullable<typeof shipPolicyOut>>({
+        type: "ship.policy",
+        mode: "observe",
+        reviewLevel,
+      });
+      setShipPolicyOut(res);
+      setShipReviewOut(null);
+      setShipMemoryOut(null);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "PR Steward policy check failed");
+    } finally {
+      setShipBusy(false);
+    }
+  };
 
   const teamRuns = useMemo(() => {
     if (!selectedTeam) return [] as TeamRun[];
@@ -731,8 +1001,8 @@ export function TeamsView() {
                                         </Badge>
                                       )}
                                       {latestRun?.qualityScore !== undefined && (
-                                        <Badge tone={latestRun.status === "passed" ? "green" : "neutral"}>
-                                          {latestRun.qualityScore}%
+                                        <Badge tone="neutral">
+                                          Agent score {latestRun.qualityScore}/100
                                         </Badge>
                                       )}
                                     </div>
@@ -753,13 +1023,17 @@ export function TeamsView() {
 
                               {/* Clickable Section Shortcuts to move straight into any Team section */}
                               <div className="flex flex-wrap items-center gap-1.5">
-                                {[
-                                  { id: "loop" as const, label: "Whole Team · Huddle & Loop", icon: "loop" as const },
-                                  { id: "members" as const, label: `Members (${team.members.length})`, icon: "teammates" as const },
-                                  { id: "roles" as const, label: "Roles & SKILL.md", icon: "skills-mcp" as const },
-                                  { id: "principles" as const, label: "AI Principles", icon: "principles" as const },
-                                  { id: "online" as const, label: "Online Skills & MCP", icon: "online" as const },
-                                ].map((sec) => (
+                                {(() => {
+                                  const cardMembers = team.members.filter((m) => store.agents.some((a) => a.id === m.agentId));
+                                  return [
+                                    { id: "loop" as const, label: "Whole Team · Huddle & Loop", icon: "loop" as const },
+                                    { id: "members" as const, label: `Members (${cardMembers.length})`, icon: "teammates" as const },
+                                    { id: "roles" as const, label: "Roles & SKILL.md", icon: "skills-mcp" as const },
+                                    { id: "principles" as const, label: "AI Principles", icon: "principles" as const },
+                                    { id: "tokens" as const, label: "Token Budget", icon: "insights" as const },
+                                    { id: "online" as const, label: "Online Skills & MCP", icon: "online" as const },
+                                  ];
+                                })().map((sec) => (
                                   <button
                                     key={sec.id}
                                     type="button"
@@ -772,39 +1046,35 @@ export function TeamsView() {
                                 ))}
                               </div>
 
-                              {/* Interconnected Team Members preview — click any member to jump straight into 1-on-1 */}
-                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--line-subtle)]">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  {team.members.slice(0, 6).map((m) => {
-                                    const ag = store.agents.find((a) => a.id === m.agentId);
-                                    if (!ag) return null;
-                                    return (
-                                      <button
-                                        key={ag.id}
-                                        type="button"
-                                        onClick={() => enterTeam(team.id, "loop", ag.id)}
-                                        title={`Open ${ag.name} 1-on-1`}
-                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--chip-bg)]/70 hover:bg-[var(--chip-hover)] text-[11px] text-ink-300 hover:text-ink-100 border border-[var(--line-subtle)]/70 transition-colors"
-                                      >
-                                        <Avatar value={ag.avatar} size={16} color={ag.color} interactive={false} />
-                                        <span>{ag.name}</span>
-                                      </button>
-                                    );
-                                  })}
-                                  {team.members.length > 6 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => enterTeam(team.id, "members")}
-                                      className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--chip-bg)] text-ink-300 hover:text-ink-100 font-medium"
-                                    >
-                                      +{team.members.length - 6} more
-                                    </button>
-                                  )}
-                                </div>
-                                <span className="text-[11px] text-ink-400 shrink-0">
-                                  {team.members.length} interconnected agents
-                                </span>
-                              </div>
+                              {/* Interconnected Team Members — show all members so none appear hidden; click any member for 1-on-1 */}
+                              {(() => {
+                                const cardMembers = team.members.filter((m) => store.agents.some((a) => a.id === m.agentId));
+                                return (
+                                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--line-subtle)]">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      {cardMembers.map((m) => {
+                                        const ag = store.agents.find((a) => a.id === m.agentId);
+                                        if (!ag) return null;
+                                        return (
+                                          <button
+                                            key={ag.id}
+                                            type="button"
+                                            onClick={() => enterTeam(team.id, "loop", ag.id)}
+                                            title={`Open ${ag.name} 1-on-1`}
+                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--chip-bg)]/70 hover:bg-[var(--chip-hover)] text-[11px] text-ink-300 hover:text-ink-100 border border-[var(--line-subtle)]/70 transition-colors"
+                                          >
+                                            <Avatar value={ag.avatar} size={16} color={ag.color} interactive={false} />
+                                            <span>{ag.name}</span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                    <span className="text-[11px] text-ink-400 shrink-0">
+                                      {cardMembers.length} interconnected agents
+                                    </span>
+                                  </div>
+                                );
+                              })()}
                             </Card>
                           );
                         })}
@@ -817,10 +1087,16 @@ export function TeamsView() {
           )}
         </div>
       ) : (
-        /* LEVEL 2: INSIDE SELECTED TEAM — Team Sections Sidebar + Full-Stage Interactive Workspace */
+        /* LEVEL 2: INSIDE SELECTED TEAM — Team Sections Sidebar (desktop) + Full-Stage Interactive Workspace */
+        (() => {
+          const resolvedMembers = selectedTeam.members.filter((m) =>
+            store.agents.some((a) => a.id === m.agentId),
+          );
+          const hasUnresolvedMembers = resolvedMembers.length < selectedTeam.members.length;
+          return (
         <>
-          <aside className="lg:w-[270px] xl:w-[290px] shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--line-subtle)] flex flex-col min-h-0 bg-[var(--panel-surface)]/45">
-            <div className="p-3.5 border-b border-[var(--line-subtle)] space-y-2.5">
+          <aside className="hidden lg:flex lg:w-[270px] xl:w-[290px] shrink-0 border-r border-[var(--line-subtle)] flex-col min-h-0 bg-[var(--panel-surface)]/45">
+            <div className="p-3.5 border-b border-[var(--line-subtle)] space-y-2.5 shrink-0">
               <div className="flex items-center justify-between gap-2">
                 <Button size="sm" variant="ghost" onClick={exitTeam}>
                   <ArrowLeft size={13} /> All Teams
@@ -847,13 +1123,13 @@ export function TeamsView() {
                 <div className="min-w-0">
                   <div className="text-sm font-semibold text-ink-100 truncate">{selectedTeam.name}</div>
                   <div className="text-[11px] text-ink-400 truncate">
-                    {selectedTeam.category || DOMAIN_META[selectedTeam.domain]?.label} · {selectedTeam.members.length} agents
+                    {selectedTeam.category || DOMAIN_META[selectedTeam.domain]?.label} · {resolvedMembers.length} agents
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
               {/* Team Sections Navigation */}
               <div className="space-y-1">
                 <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-400">
@@ -861,9 +1137,10 @@ export function TeamsView() {
                 </div>
                 {[
                   { id: "loop" as const, label: "Whole Team · Huddle & Loop", icon: "loop" as const },
-                  { id: "members" as const, label: `Members (${selectedTeam.members.length})`, icon: "teammates" as const },
+                  { id: "members" as const, label: `Members (${resolvedMembers.length})`, icon: "teammates" as const },
                   { id: "roles" as const, label: `Roles & Knowledge (${roleSkills.length})`, icon: "skills-mcp" as const },
                   { id: "principles" as const, label: "AI Principles & Harness", icon: "principles" as const },
+                  { id: "tokens" as const, label: "Token Budget & Monitor", icon: "insights" as const },
                   { id: "online" as const, label: "Online Skills & MCP Hub", icon: "online" as const },
                 ].map((sec) => {
                   const isActiveSection = !focusedMemberId && tab === sec.id;
@@ -876,7 +1153,7 @@ export function TeamsView() {
                         setTab(sec.id);
                       }}
                       className={cx(
-                        "w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-medium transition-all text-left",
+                        "w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all text-left",
                         isActiveSection
                           ? "bevel-card text-ink-100 ring-1 ring-[var(--color-accent)]/40"
                           : "text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-hover)]",
@@ -893,7 +1170,7 @@ export function TeamsView() {
               <div className="space-y-1 border-t border-[var(--line-subtle)] pt-3">
                 <div className="px-2 pb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-ink-400">
                   <span>Members · 1-by-1</span>
-                  <span>{selectedTeam.members.length}</span>
+                  <span>{resolvedMembers.length}</span>
                 </div>
                 <button
                   type="button"
@@ -909,9 +1186,9 @@ export function TeamsView() {
                   )}
                 >
                   <Users size={14} className="text-[var(--color-accent-soft)] shrink-0" />
-                  <span className="truncate">Whole Team ({selectedTeam.members.length})</span>
+                  <span className="truncate">Whole Team ({resolvedMembers.length})</span>
                 </button>
-                {selectedTeam.members.map((m) => {
+                {resolvedMembers.map((m) => {
                   const ag = store.agents.find((a) => a.id === m.agentId);
                   if (!ag) return null;
                   const isFocused = focusedMemberId === ag.id;
@@ -921,7 +1198,7 @@ export function TeamsView() {
                       type="button"
                       onClick={() => void handleOpenMember(ag.id)}
                       className={cx(
-                        "w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs transition-all text-left",
+                        "w-full flex items-center justify-between gap-2 px-2.5 py-1 rounded-xl text-xs transition-all text-left",
                         isFocused
                           ? "bevel-card text-ink-100 font-semibold ring-1 ring-[var(--color-accent)]/40"
                           : "text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-hover)]",
@@ -940,7 +1217,7 @@ export function TeamsView() {
               </div>
             </div>
 
-            <div className="p-3 border-t border-[var(--line-subtle)] flex items-center justify-between gap-2">
+            <div className="p-3 border-t border-[var(--line-subtle)] flex items-center justify-between gap-2 shrink-0">
               <Button
                 size="sm"
                 variant="ghost"
@@ -954,7 +1231,7 @@ export function TeamsView() {
 
           {/* Right Stage Inside Selected Team */}
           <div className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden">
-            <div className="flex-1 min-h-0 overflow-y-auto px-5 lg:px-7 py-5 space-y-5">
+            <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 lg:px-7 py-4 lg:py-5 space-y-4 lg:space-y-5">
               {/* Header */}
               <SectionHeader
                 icon="teams"
@@ -965,9 +1242,30 @@ export function TeamsView() {
                     <Button size="sm" variant="ghost" onClick={exitTeam}>
                       <ArrowLeft size={13} /> All Teams
                     </Button>
+                    <Select
+                      aria-label="Switch team compact"
+                      value={selectedTeam.id}
+                      onChange={(e) => enterTeam(e.target.value, tab)}
+                      className="h-8 text-xs max-w-[190px] lg:hidden"
+                    >
+                      {store.teams.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </Select>
                     <Badge tone={DOMAIN_META[selectedTeam.domain]?.badge ?? "neutral"}>
                       {selectedTeam.category || DOMAIN_META[selectedTeam.domain]?.label || "Custom Teams"}
                     </Badge>
+                    {hasUnresolvedMembers && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => void store.request({ type: "team.seedBuiltins" })}
+                      >
+                        Sync Missing Agents
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="secondary"
@@ -999,7 +1297,7 @@ export function TeamsView() {
                 <div className="flex items-center gap-2 text-xs font-medium text-ink-200">
                   <Network size={14} className="text-[var(--color-accent-soft)] shrink-0" />
                   <span>
-                    {selectedTeam.members.length} Interconnected Team Agents — open the{" "}
+                    {resolvedMembers.length} Interconnected Team Agents — open the{" "}
                     <strong className="text-ink-100">Whole Team</strong> or any member{" "}
                     <strong className="text-ink-100">one by one</strong>
                   </span>
@@ -1013,15 +1311,15 @@ export function TeamsView() {
                     >
                       <ArrowLeft size={12} /> Whole Team
                     </Button>
-                    {selectedTeam.members.length > 1 && (
+                    {resolvedMembers.length > 1 && (
                       <>
                         <Button
                           size="sm"
                           variant="ghost"
                           aria-label="Previous team member"
                           onClick={() => {
-                            const idx = selectedTeam.members.findIndex((m) => m.agentId === focusedMember.agentId);
-                            const prev = selectedTeam.members[(idx - 1 + selectedTeam.members.length) % selectedTeam.members.length]!;
+                            const idx = resolvedMembers.findIndex((m) => m.agentId === focusedMember.agentId);
+                            const prev = resolvedMembers[(idx - 1 + resolvedMembers.length) % resolvedMembers.length]!;
                             void handleOpenMember(prev.agentId);
                           }}
                         >
@@ -1032,8 +1330,8 @@ export function TeamsView() {
                           variant="ghost"
                           aria-label="Next team member"
                           onClick={() => {
-                            const idx = selectedTeam.members.findIndex((m) => m.agentId === focusedMember.agentId);
-                            const next = selectedTeam.members[(idx + 1) % selectedTeam.members.length]!;
+                            const idx = resolvedMembers.findIndex((m) => m.agentId === focusedMember.agentId);
+                            const next = resolvedMembers[(idx + 1) % resolvedMembers.length]!;
                             void handleOpenMember(next.agentId);
                           }}
                         >
@@ -1057,9 +1355,9 @@ export function TeamsView() {
                   )}
                 >
                   <Users size={13} />
-                  <span>Whole Team ({selectedTeam.members.length})</span>
+                  <span>Whole Team ({resolvedMembers.length})</span>
                 </button>
-                {selectedTeam.members.map((m) => {
+                {resolvedMembers.map((m) => {
                   const ag = store.agents.find((a) => a.id === m.agentId);
                   if (!ag) return null;
                   const isFocused = focusedMemberId === ag.id;
@@ -1104,6 +1402,20 @@ export function TeamsView() {
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => store.setView({ kind: "browser", agentId: focusedAgent.id })}
+                      >
+                        <Globe size={13} /> Open Browser
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setEnvModalAgentId(focusedAgent.id)}
+                      >
+                        <Server size={13} /> VM Studio
+                      </Button>
                       {(() => {
                         const rs = focusedAgent.skills
                           .map((sid) => store.skills.find((s) => s.id === sid))
@@ -1191,6 +1503,9 @@ export function TeamsView() {
                     </div>
                   </Card>
 
+                  {/* Dedicated Virtual Machine & Virtual Browser for this Team Agent */}
+                  <AgentEnvironmentPanel agent={focusedAgent} compact />
+
                   <Card className="p-4 space-y-2.5">
                     <div className="text-xs font-semibold uppercase tracking-wider text-ink-300">
                       Equipped Skills &amp; Connectors
@@ -1224,9 +1539,10 @@ export function TeamsView() {
                 <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line-subtle)] pb-3">
                   {[
                     { id: "loop" as const, label: "Channel & Quality Loop", icon: "loop" as const },
-                    { id: "members" as const, label: `Members (${selectedTeam.members.length})`, icon: "teammates" as const },
+                    { id: "members" as const, label: `Members (${resolvedMembers.length})`, icon: "teammates" as const },
                     { id: "roles" as const, label: `Roles & Knowledge (${roleSkills.length})`, icon: "skills-mcp" as const },
                     { id: "principles" as const, label: "AI Principles & Harness", icon: "principles" as const },
+                    { id: "tokens" as const, label: "Token Budget & Monitor", icon: "insights" as const },
                     { id: "online" as const, label: "Online Skills & MCP Hub", icon: "online" as const },
                   ].map((item) => (
                     <button
@@ -1382,6 +1698,155 @@ export function TeamsView() {
                       </button>
                     ))}
                   </div>
+
+                  {playbooks.length > 0 && (
+                    <div className="pt-2 border-t border-[var(--line-subtle)] space-y-1.5">
+                      <div className="text-[11px] font-medium text-ink-300 flex items-center gap-1.5">
+                        <Sparkles size={12} className="text-[var(--color-accent-soft)]" />
+                        <span>Outcome Playbooks (Discover · Design · Build · Ship · Operate)</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {playbooks.map((play) => (
+                          <button
+                            key={play.id}
+                            type="button"
+                            title={`${play.prompt}\nVerify: ${play.verificationHint}`}
+                            onClick={() => setGoalInput(play.prompt)}
+                            className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-xl bg-sky-500/10 hover:bg-sky-500/20 text-sky-200 border border-sky-400/25 transition-colors"
+                          >
+                            <span className="uppercase text-[9.5px] font-semibold text-sky-300">{play.stage}</span>
+                            <span>{play.title}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </Card>
+
+                {/* Code Ship: 4-Stage Verified Code Review, PR Steward & Memory Audit Inspector */}
+                <Card className="p-4 space-y-3 border-emerald-500/20">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-semibold text-ink-100">
+                        {selectedTeam.domain === "software-engineering"
+                          ? "Code Ship · 4-Stage Line-by-Line Code Review & PR Steward"
+                          : "Verified Line-by-Line Inspector & Memory/Rules Audit"}
+                      </div>
+                      <div className="text-[11px] text-ink-400">
+                        Find → Adversarial False-Positive Verify → Rank (Important / Pre-existing / Nit) + <code>AGENTS.md</code> / <code>.opencrew/rules/</code> / <code>MEMORY.md</code> audit
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Select
+                        aria-label="Review depth"
+                        value={reviewLevel}
+                        onChange={(e) => setReviewLevel(e.target.value as "quick" | "standard" | "deep")}
+                        className="h-8 text-xs w-28"
+                      >
+                        <option value="quick">Quick</option>
+                        <option value="standard">Standard</option>
+                        <option value="deep">Deep</option>
+                      </Select>
+                      <Button size="sm" variant="primary" disabled={shipBusy} onClick={() => void handleRunTeamCodeReview()}>
+                        {shipBusy ? "Inspecting…" : "Run 4-Stage Review"}
+                      </Button>
+                      {selectedTeam.domain === "software-engineering" && (
+                        <Button size="sm" variant="secondary" disabled={shipBusy} onClick={() => void handleRunShipPolicy()}>
+                          Local Readiness Gate
+                        </Button>
+                      )}
+                      <Button size="sm" variant="ghost" disabled={shipBusy} onClick={() => void handleRunTeamMemoryAudit()}>
+                        Audit Rules &amp; MEMORY.md
+                      </Button>
+                    </div>
+                  </div>
+
+                  {shipReviewOut && (
+                    <div className="p-3 rounded-xl bg-[var(--chip-bg)]/70 border border-[var(--line-subtle)] space-y-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-semibold text-ink-100">
+                          Reviewed {shipReviewOut.filesReviewed.length} file(s) ({shipReviewOut.level.toUpperCase()}) ·{" "}
+                          {shipReviewOut.counts.important} Important · {shipReviewOut.counts.preExisting} Pre-existing ·{" "}
+                          {shipReviewOut.counts.nit} Nit ({shipReviewOut.droppedFalsePositives} false positives filtered)
+                        </div>
+                        {shipReviewOut.findings.length > 0 && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              setGoalInput(
+                                `Fix the following verified code review findings line-by-line without weakening test assertions, then re-verify build and tests:\n${shipReviewOut.findings
+                                  .slice(0, 6)
+                                  .map((f) => `- [${f.severity}] ${f.file}:${f.line} ${f.title}: ${f.suggestedFix}`)
+                                  .join("\n")}`,
+                              )
+                            }
+                          >
+                            Send Findings to Team Fix Loop
+                          </Button>
+                        )}
+                      </div>
+                      {shipReviewOut.findings.length === 0 ? (
+                        <div className="text-emerald-300">Zero Important, security, or compliance issues found.</div>
+                      ) : (
+                        <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                          {shipReviewOut.findings.map((f) => (
+                            <div key={f.id} className="p-2 rounded-lg bg-[var(--surface-1)]/60 border border-[var(--line-subtle)] space-y-0.5">
+                              <div className="flex items-center gap-2">
+                                <Badge tone={f.severity === "Important" ? "red" : f.severity === "Pre-existing" ? "yellow" : "neutral"}>
+                                  {f.severity}
+                                </Badge>
+                                <span className="font-mono text-[11px] text-ink-200">{f.file}:{f.line}</span>
+                                <span className="font-medium text-ink-100">{f.title}</span>
+                              </div>
+                              <div className="text-[11px] text-ink-400">{f.evidence} · Fix: {f.suggestedFix}</div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {shipPolicyOut && (
+                    <div className="p-3 rounded-xl bg-[var(--chip-bg)]/70 border border-[var(--line-subtle)] space-y-1.5 text-xs">
+                      <div className="flex items-center gap-2">
+                        <Badge tone={shipPolicyOut.decision === "approved" ? "green" : shipPolicyOut.decision === "changes_requested" ? "red" : "yellow"}>
+                          {shipPolicyOut.decision === "approved" ? "LOCAL READY" : shipPolicyOut.decision.replaceAll("_", " ").toUpperCase()}
+                        </Badge>
+                        <span className="font-semibold text-ink-100">Local Code Ship Assessment ({shipPolicyOut.mode.toUpperCase()})</span>
+                        <span className="text-ink-400">· {shipPolicyOut.changedFiles.length} changed file(s)</span>
+                      </div>
+                      <div className="text-[11px] text-amber-300">Local check only; it does not publish a GitHub status/review, approve, or merge a remote PR.</div>
+                      {shipPolicyOut.reasons.map((r, i) => (
+                        <div key={i} className="text-ink-300">• {r}</div>
+                      ))}
+                      <div className="text-[11px] font-mono text-ink-400">Change review guidance: {shipPolicyOut.changeReviewGuidance}</div>
+                    </div>
+                  )}
+
+                  {shipMemoryOut && (
+                    <div className="p-3 rounded-xl bg-[var(--chip-bg)]/70 border border-[var(--line-subtle)] space-y-1.5 text-xs">
+                      <div className="flex items-center gap-2">
+                        <Badge tone={shipMemoryOut.passed ? "green" : "yellow"}>{shipMemoryOut.passed ? "PASS" : "CHECK"}</Badge>
+                        <span className="font-semibold text-ink-100">
+                          Audited {shipMemoryOut.filesChecked.length} AGENTS.md / .opencrew/rules / MEMORY.md file(s)
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {shipMemoryOut.filesChecked.map((fc) => (
+                          <div key={fc.file} className="font-mono text-[11px] px-2 py-1 rounded bg-[var(--surface-1)]/60 border border-[var(--line-subtle)] flex justify-between">
+                            <span className="truncate">{fc.file}</span>
+                            <span className={fc.status === "ok" ? "text-emerald-300" : "text-amber-300"}>
+                              {fc.lines}L · {fc.bytes}B
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      {shipMemoryOut.issues.map((iss, i) => (
+                        <div key={i} className="text-amber-300 text-[11px]">• [{iss.severity}] {iss.file}: {iss.detail}</div>
+                      ))}
+                    </div>
+                  )}
                 </Card>
 
                 {/* Active / Latest Loop Status */}
@@ -1399,14 +1864,14 @@ export function TeamsView() {
                       </div>
                       <div className="flex items-center gap-2">
                         {activeRun.qualityScore !== undefined && (
-                          <Badge tone={activeRun.qualityScore >= selectedTeam.principles.qualityThreshold ? "green" : "yellow"}>
-                            Score {activeRun.qualityScore}/100
+                          <Badge tone="neutral">
+                            Agent score {activeRun.qualityScore}/100
                           </Badge>
                         )}
                         <Badge
                           tone={
                             activeRun.status === "passed"
-                              ? "green"
+                              ? "neutral"
                               : activeRun.status === "running"
                                 ? "blue"
                                 : activeRun.status === "needs-attention"
@@ -1414,10 +1879,12 @@ export function TeamsView() {
                                   : "red"
                           }
                         >
-                          {activeRun.status.toUpperCase()}
+                          {activeRun.status === "passed" ? "AGENT-REPORTED PASS" : activeRun.status.toUpperCase()}
                         </Badge>
                       </div>
                     </div>
+
+                    <p className="text-[11px] text-ink-400">Team review and scores are agent-reported. Outcome not independently verified.</p>
 
                     {/* 7-Stage Pipeline Ribbon */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5">
@@ -1446,7 +1913,7 @@ export function TeamsView() {
 
                     {activeRun.lessonsLearned.length > 0 && (
                       <div className="rounded-xl bg-[var(--chip-bg)]/60 border border-[var(--line-subtle)] p-2.5 space-y-1">
-                        <div className="text-[11px] font-semibold text-amber-300">Trial & Error Lessons Learned</div>
+                        <div className="text-[11px] font-semibold text-amber-300">Unverified Notes from This Run</div>
                         {activeRun.lessonsLearned.map((lesson, idx) => (
                           <div key={idx} className="text-xs text-ink-300">
                             • {lesson}
@@ -1470,8 +1937,8 @@ export function TeamsView() {
                             <div className="flex items-center gap-1.5 shrink-0">
                               {entry.score !== undefined && <Badge tone="neutral">{entry.score}%</Badge>}
                               {entry.verdict && (
-                                <Badge tone={entry.verdict === "pass" ? "green" : entry.verdict === "warn" ? "yellow" : "red"}>
-                                  {entry.verdict}
+                                <Badge tone={entry.verdict === "pass" ? "neutral" : entry.verdict === "warn" ? "yellow" : "red"}>
+                                  {entry.verdict === "pass" ? "agent-reported pass" : entry.verdict}
                                 </Badge>
                               )}
                             </div>
@@ -1486,93 +1953,110 @@ export function TeamsView() {
 
             {/* TAB 2: Members & Connectors */}
             {tab === "members" && (
-              <div className="space-y-4">
-                <Card className="p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-sm font-semibold text-ink-100">Add Existing or New Specialist Agent</div>
-                    <Button size="sm" variant="primary" className="shrink-0 whitespace-nowrap" onClick={() => setNewSpecOpen(true)}>
+              <div className="space-y-3.5">
+                {/* Role Filter Pills + Compact Add Actions (keeps all member cards visible above the fold) */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: "all", label: `All (${resolvedMembers.length})` },
+                        { id: "orchestrator", label: "Orchestrators" },
+                        { id: "builder", label: "Builders" },
+                        { id: "specialist", label: "Specialists" },
+                        { id: "validator", label: "Validators" },
+                        { id: "reviewer", label: "Quality Gate" },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setMemberRoleFilter(f.id)}
+                        className={cx(
+                          "px-2.5 py-1 rounded-full text-xs font-medium border transition-colors",
+                          memberRoleFilter === f.id
+                            ? "bg-[var(--color-accent)]/20 border-[var(--color-accent)] text-ink-100"
+                            : "bg-[var(--chip-bg)] border-[var(--line-subtle)] text-ink-400 hover:text-ink-100",
+                        )}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="shrink-0 whitespace-nowrap"
+                      onClick={() => setAddMemberOpen((v) => !v)}
+                    >
+                      {addMemberOpen ? "Close Add Form" : "+ Add Existing Member"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      className="shrink-0 whitespace-nowrap"
+                      onClick={() => setNewSpecOpen(true)}
+                    >
                       + Create &amp; Add Specialist
                     </Button>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                    <Select
-                      aria-label="Select existing agent"
-                      value={addExistingId}
-                      onChange={(e) => setAddExistingId(e.target.value)}
-                      className="w-full"
-                      disabled={availableNonMembers.length === 0}
-                    >
-                      {availableNonMembers.length === 0 ? (
-                        <option value="">All crew agents already in team</option>
-                      ) : (
-                        availableNonMembers.map((ag) => (
-                          <option key={ag.id} value={ag.id}>
-                            {ag.name} — {ag.role}
-                          </option>
-                        ))
-                      )}
-                    </Select>
-                    <Select
-                      aria-label="Team role"
-                      value={addRole}
-                      onChange={(e) => setAddRole(e.target.value as TeamMemberRole)}
-                      className="w-full"
-                    >
-                      <option value="orchestrator">Orchestrator</option>
-                      <option value="builder">Builder</option>
-                      <option value="validator">Validator</option>
-                      <option value="reviewer">Quality Gate</option>
-                      <option value="specialist">Specialist</option>
-                    </Select>
-                  </div>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <Input
-                      value={addResp}
-                      onChange={(e) => setAddResp(e.target.value)}
-                      placeholder="Responsibility inside this team..."
-                      className="flex-1"
-                    />
-                    <Button
-                      variant="secondary"
-                      className="shrink-0 whitespace-nowrap"
-                      disabled={!addExistingId}
-                      onClick={() => void handleAddMember()}
-                    >
-                      + Add to Team
-                    </Button>
-                  </div>
-                </Card>
-
-                {/* Role Filter Pills */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(
-                    [
-                      { id: "all", label: `All (${selectedTeam.members.length})` },
-                      { id: "orchestrator", label: "Orchestrators" },
-                      { id: "builder", label: "Builders" },
-                      { id: "specialist", label: "Specialists" },
-                      { id: "validator", label: "Validators" },
-                      { id: "reviewer", label: "Quality Gate" },
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setMemberRoleFilter(f.id)}
-                      className={cx(
-                        "px-2.5 py-1 rounded-full text-xs font-medium border transition-colors",
-                        memberRoleFilter === f.id
-                          ? "bg-[var(--color-accent)]/20 border-[var(--color-accent)] text-ink-100"
-                          : "bg-[var(--chip-bg)] border-[var(--line-subtle)] text-ink-400 hover:text-ink-100",
-                      )}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
                 </div>
 
-                <div className="grid grid-cols-1 2xl:grid-cols-2 gap-3.5">
-                  {selectedTeam.members
+                {addMemberOpen && (
+                  <Card className="p-4 space-y-3">
+                    <div className="text-sm font-semibold text-ink-100">Add Existing Agent to {selectedTeam.name}</div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      <Select
+                        aria-label="Select existing agent"
+                        value={addExistingId}
+                        onChange={(e) => setAddExistingId(e.target.value)}
+                        className="w-full"
+                        disabled={availableNonMembers.length === 0}
+                      >
+                        {availableNonMembers.length === 0 ? (
+                          <option value="">All crew agents already in team</option>
+                        ) : (
+                          availableNonMembers.map((ag) => (
+                            <option key={ag.id} value={ag.id}>
+                              {ag.name} — {ag.role}
+                            </option>
+                          ))
+                        )}
+                      </Select>
+                      <Select
+                        aria-label="Team role"
+                        value={addRole}
+                        onChange={(e) => setAddRole(e.target.value as TeamMemberRole)}
+                        className="w-full"
+                      >
+                        <option value="orchestrator">Orchestrator</option>
+                        <option value="builder">Builder</option>
+                        <option value="validator">Validator</option>
+                        <option value="reviewer">Quality Gate</option>
+                        <option value="specialist">Specialist</option>
+                      </Select>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <Input
+                        value={addResp}
+                        onChange={(e) => setAddResp(e.target.value)}
+                        placeholder="Responsibility inside this team..."
+                        className="flex-1"
+                      />
+                      <Button
+                        variant="secondary"
+                        className="shrink-0 whitespace-nowrap"
+                        disabled={!addExistingId}
+                        onClick={() => void handleAddMember()}
+                      >
+                        + Add to Team
+                      </Button>
+                    </div>
+                  </Card>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {resolvedMembers
                     .filter((m) => memberRoleFilter === "all" || m.teamRole === memberRoleFilter)
                     .map((member) => {
                     const ag = store.agents.find((a) => a.id === member.agentId);
@@ -1581,59 +2065,92 @@ export function TeamsView() {
                     const roleSkill = ag.skills
                       .map((sid) => store.skills.find((s) => s.id === sid))
                       .find((s) => Boolean(s?.roleSlug));
+                    const resolvedSkills = ag.skills
+                      .map((sid: string) => store.skills.find((s) => s.id === sid))
+                      .filter((sk): sk is NonNullable<typeof sk> => Boolean(sk));
+                    const skillsExpanded = Boolean(expandedCardSkills[member.agentId]);
+                    const visibleSkills = skillsExpanded ? resolvedSkills : resolvedSkills.slice(0, 4);
                     return (
-                      <Card key={member.agentId} className="p-4 space-y-3">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <Avatar value={ag.avatar} size={44} color={ag.color} status={ag.status} />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-sm font-semibold text-ink-100 truncate">{ag.name}</span>
-                                <Badge tone={roleInfo.tone}>{roleInfo.label}</Badge>
-                              </div>
-                              <div className="text-xs text-ink-400 truncate">{ag.role}</div>
-                              <div className="text-[11px] text-ink-500 truncate">
-                                {ag.provider} · {ag.model}
-                              </div>
+                      <Card key={member.agentId} className="p-4 space-y-2.5">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <Avatar value={ag.avatar} size={40} color={ag.color} status={ag.status} />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-semibold text-ink-100">{ag.name}</span>
+                              <Badge tone={roleInfo.tone}>{roleInfo.label}</Badge>
                             </div>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              onClick={() => void handleOpenMember(ag.id)}
-                            >
-                              Open 1-on-1
-                            </Button>
-                            {roleSkill && (
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                onClick={() => {
-                                  setSelectedRoleSkillId(roleSkill.id);
-                                  setTab("roles");
-                                }}
-                              >
-                                SKILL.md
-                              </Button>
-                            )}
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() =>
-                                void store.request({
-                                  type: "team.removeMember",
-                                  teamId: selectedTeam.id,
-                                  agentId: member.agentId,
-                                })
-                              }
-                            >
-                              Remove
-                            </Button>
+                            <div className="text-xs text-ink-400 truncate">{ag.role}</div>
+                            <div className="text-[11px] text-ink-500 truncate">
+                              {ag.provider} · {ag.model}
+                            </div>
                           </div>
                         </div>
 
-                        <p className="text-xs text-ink-300 leading-relaxed">{member.responsibility}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() => void handleOpenMember(ag.id)}
+                          >
+                            Open 1-on-1
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setEnvModalAgentId(ag.id)}
+                          >
+                            <Server size={12} /> VM
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              void store
+                                .request<{ tab: { id: string } }>({
+                                  type: "browser.ensureAgentTab",
+                                  agentId: ag.id,
+                                })
+                                .then((res) =>
+                                  store.setView({ kind: "browser", agentId: ag.id, tabId: res.tab.id }),
+                                )
+                                .catch(() => store.setView({ kind: "browser", agentId: ag.id }));
+                            }}
+                          >
+                            <Globe size={12} /> Browser
+                            {store.browserTabs.filter((t) => t.agentId === ag.id).length > 0 && (
+                              <span className="ml-0.5 text-[10px] text-sky-300">
+                                ({store.browserTabs.filter((t) => t.agentId === ag.id).length})
+                              </span>
+                            )}
+                          </Button>
+                          {roleSkill && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setSelectedRoleSkillId(roleSkill.id);
+                                setTab("roles");
+                              }}
+                            >
+                              SKILL.md
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              void store.request({
+                                type: "team.removeMember",
+                                teamId: selectedTeam.id,
+                                agentId: member.agentId,
+                              })
+                            }
+                          >
+                            Remove
+                          </Button>
+                        </div>
+
+                        <p className="text-xs text-ink-300 leading-relaxed line-clamp-2">{member.responsibility}</p>
 
                         {/* Role switcher */}
                         <div className="flex items-center gap-2">
@@ -1679,17 +2196,27 @@ export function TeamsView() {
                           </div>
                         )}
 
-                        {/* Skills */}
-                        <div className="flex flex-wrap gap-1.5">
-                          {ag.skills.map((sid: string) => {
-                            const sk = store.skills.find((s) => s.id === sid);
-                            if (!sk) return null;
-                            return (
-                              <Badge key={sid} tone={sk.tags?.includes("ai-principles") ? "purple" : "neutral"}>
-                                {sk.name}
-                              </Badge>
-                            );
-                          })}
+                        {/* Skills (compact with inline toggle for full list) */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {visibleSkills.map((sk) => (
+                            <Badge key={sk.id} tone={sk.tags?.includes("ai-principles") ? "purple" : "neutral"}>
+                              {sk.name}
+                            </Badge>
+                          ))}
+                          {resolvedSkills.length > 4 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedCardSkills((prev) => ({
+                                  ...prev,
+                                  [member.agentId]: !prev[member.agentId],
+                                }))
+                              }
+                              className="px-2 py-0.5 rounded-full text-[11px] bg-[var(--chip-bg)] border border-[var(--line-subtle)] text-ink-300 hover:text-ink-100"
+                            >
+                              {skillsExpanded ? "Show less" : `+${resolvedSkills.length - 4} skills`}
+                            </button>
+                          )}
                         </div>
 
                         {/* MCP Servers */}
@@ -1828,15 +2355,19 @@ export function TeamsView() {
                                     )}
                                   </div>
                                   <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--line-subtle)]/70">
-                                    <a
-                                      href={site.url}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="inline-flex items-center gap-1 text-[11px] text-[var(--color-accent)] hover:underline truncate"
-                                    >
-                                      <ExternalLink size={11} className="shrink-0" />
-                                      <span className="truncate">{site.url.replace(/^https?:\/\//, "")}</span>
-                                    </a>
+                                    {safeHref(site.url) ? (
+                                      <a
+                                        href={safeHref(site.url)}
+                                        target="_blank"
+                                        rel="noreferrer noopener"
+                                        className="inline-flex items-center gap-1 text-[11px] text-[var(--color-accent)] hover:underline truncate"
+                                      >
+                                        <ExternalLink size={11} className="shrink-0" />
+                                        <span className="truncate">{site.url.replace(/^https?:\/\//, "")}</span>
+                                      </a>
+                                    ) : (
+                                      <span className="text-[11px] text-ink-400 truncate">{site.title}</span>
+                                    )}
                                     <Button
                                       size="sm"
                                       variant="secondary"
@@ -1971,14 +2502,18 @@ export function TeamsView() {
                               )}
                             </div>
                             <div className="flex items-center justify-between gap-2">
-                              <a
-                                href={src.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-[11px] text-[var(--color-accent)] hover:underline truncate"
-                              >
-                                {src.url.replace(/^https?:\/\//, "")}
-                              </a>
+                              {safeHref(src.url) ? (
+                                <a
+                                  href={safeHref(src.url)}
+                                  target="_blank"
+                                  rel="noreferrer noopener"
+                                  className="text-[11px] text-[var(--color-accent)] hover:underline truncate"
+                                >
+                                  {src.url.replace(/^https?:\/\//, "")}
+                                </a>
+                              ) : (
+                                <span className="text-[11px] text-ink-400 truncate">{src.title}</span>
+                              )}
                               {activeRoleSkill && (
                                 <Button
                                   size="sm"
@@ -2132,7 +2667,286 @@ export function TeamsView() {
               </div>
             )}
 
-            {/* TAB 4: Online Skills, Repos & MCP Hub */}
+            {/* TAB 4: Team Token Budget, Single-Model Shared Pool & Priority Distribution */}
+            {tab === "tokens" && (
+              <div className="space-y-4">
+                <Card className="p-4 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Gauge size={16} className="text-cyan-400" />
+                      <div>
+                        <div className="text-sm font-semibold text-ink-100">
+                          Single-Model Shared Pool &amp; Priority Token Distributor
+                        </div>
+                        <div className="text-[11px] text-ink-400">
+                          Observe live token burn when teammates share a single LLM model and distribute quota dynamically by member task priority.
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={tokenBusy}
+                        onClick={() => void handleEquipTeamTokenStack("multi-agent-swarm")}
+                      >
+                        Equip Headroom + Agent-MCP
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={tokenBusy}
+                        onClick={() => void handleRebalanceTeam()}
+                      >
+                        Observe &amp; Rebalance
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Single-Model Lock & Budget Settings */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 p-3 rounded-2xl bg-[var(--chip-bg)]/45 border border-[var(--line-subtle)]">
+                    <div className="lg:col-span-5 space-y-2">
+                      <label className="flex items-center gap-2 text-xs font-medium text-ink-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={singleLockEnabled}
+                          onChange={(e) => setSingleLockEnabled(e.target.checked)}
+                          className="rounded border-[var(--line-subtle)]"
+                        />
+                        <span>Unified Single-Model Team Mode (sync all {selectedTeam.members.length} members to 1 LLM)</span>
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Select
+                          value={singleLockProvider}
+                          onChange={(e) => {
+                            const nextProv = e.target.value as ProviderId;
+                            setSingleLockProvider(nextProv);
+                            setSingleLockModel(defaultModelForProvider(nextProv));
+                          }}
+                          className="h-8 text-xs"
+                        >
+                          {PROVIDERS.map((p) => (
+                            <option key={p.id} value={p.id}>{p.name}</option>
+                          ))}
+                        </Select>
+                        <Select
+                          value={singleLockModel}
+                          onChange={(e) => setSingleLockModel(e.target.value)}
+                          className="h-8 text-xs"
+                        >
+                          {!modelsForProvider(singleLockProvider).some((m) => m.id === singleLockModel) && (
+                            <option value={singleLockModel}>{singleLockModel}</option>
+                          )}
+                          {modelsForProvider(singleLockProvider).map((m) => (
+                            <option key={m.id} value={m.id}>{m.name}</option>
+                          ))}
+                        </Select>
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+                      <div>
+                        <label className="block text-[10.5px] text-ink-400 mb-1">Run Pool (tokens)</label>
+                        <Input
+                          type="number"
+                          min={10000}
+                          step={10000}
+                          value={runBudgetDraft}
+                          onChange={(e) => setRunBudgetDraft(Number(e.target.value))}
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10.5px] text-ink-400 mb-1">Daily Pool</label>
+                        <Input
+                          type="number"
+                          min={20000}
+                          step={50000}
+                          value={dailyBudgetDraft}
+                          onChange={(e) => setDailyBudgetDraft(Number(e.target.value))}
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10.5px] text-ink-400 mb-1">Reserve Gate %</label>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={45}
+                          value={reservePctDraft}
+                          onChange={(e) => setReservePctDraft(Number(e.target.value))}
+                          className="h-8 text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10.5px] text-ink-400 mb-1">Overflow Policy</label>
+                        <Select
+                          value={overflowDraft}
+                          onChange={(e) => setOverflowDraft(e.target.value as TeamTokenBudgetConfig["overflowPolicy"])}
+                          className="h-8 text-xs"
+                        >
+                          <option value="reallocate">Auto-Reallocate</option>
+                          <option value="throttle-low-priority">Throttle Low</option>
+                          <option value="pause-on-cap">Pause On Cap</option>
+                        </Select>
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-12 flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--line-subtle)]">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { key: "outputCompression", label: "Headroom (JSON/RAG)" },
+                            { key: "sharedKnowledgeGraph", label: "Agent-MCP (Graph)" },
+                            { key: "deduplicateLogs", label: "sqz (Log Dedup)" },
+                            { key: "astCodeLookup", label: "Serena (MIT AST)" },
+                            { key: "auditSchemaBloat", label: "token-lens Audit" },
+                          ] as const
+                        ).map((opt) => {
+                          const curOpt = (selectedTeam.tokenBudget ?? defaultTeamTokenBudgetConfig()).optimization;
+                          const active = Boolean(curOpt[opt.key]);
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              disabled={tokenBusy}
+                              onClick={() => void handleToggleTeamOpt({ [opt.key]: !active })}
+                              className={cx(
+                                "px-2 py-1 rounded-lg text-[11px] font-medium border transition-colors",
+                                active
+                                  ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                                  : "bg-[var(--chip-bg)] border-[var(--line-subtle)] text-ink-400 hover:text-ink-200",
+                              )}
+                            >
+                              {active ? "✓ " : ""}{opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={tokenBusy}
+                        onClick={() => void handleSaveTeamTokenBudget(singleLockEnabled)}
+                      >
+                        {singleLockEnabled ? "Apply Single Model & Save Budget" : "Save Budget Policy"}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Live Priority Distribution Summary & Members Matrix */}
+                  {activeTeamTokenEntry ? (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                        <div className="p-2.5 rounded-xl bg-[var(--chip-bg)]/45 border border-[var(--line-subtle)]">
+                          <div className="text-[10.5px] text-ink-400">Model Mode</div>
+                          <div className="text-xs font-semibold text-ink-100 mt-0.5 truncate">
+                            {activeTeamTokenEntry.observation.singleModelActive
+                              ? formatProviderModel(activeTeamTokenEntry.observation.sharedProvider, activeTeamTokenEntry.observation.sharedModel)
+                              : `${activeTeamTokenEntry.observation.distinctModelCount} Models`}
+                          </div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-[var(--chip-bg)]/45 border border-[var(--line-subtle)]">
+                          <div className="text-[10.5px] text-ink-400">Consumed / Pool</div>
+                          <div className="text-xs font-mono font-semibold text-ink-100 mt-0.5">
+                            {formatTokens(activeTeamTokenEntry.observation.consumedTotal)} / {formatTokens(activeTeamTokenEntry.observation.totalBudget)}
+                          </div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-[var(--chip-bg)]/45 border border-[var(--line-subtle)]">
+                          <div className="text-[10.5px] text-ink-400">Reserved (Gate)</div>
+                          <div className="text-xs font-mono font-semibold text-amber-300 mt-0.5">
+                            {formatTokens(activeTeamTokenEntry.observation.reserveTokens)}
+                          </div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25">
+                          <div className="text-[10.5px] text-emerald-300">MCP Saved</div>
+                          <div className="text-xs font-mono font-semibold text-emerald-300 mt-0.5">
+                            {formatTokens(activeTeamTokenEntry.observation.savedTotal)}
+                          </div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-[var(--chip-bg)]/45 border border-[var(--line-subtle)]">
+                          <div className="text-[10.5px] text-ink-400">Burn Rate</div>
+                          <div className="text-xs font-mono font-semibold text-cyan-300 mt-0.5">
+                            {formatTokens(activeTeamTokenEntry.observation.burnRateTokensPerMin)}/min
+                          </div>
+                        </div>
+                      </div>
+
+                      {activeTeamTokenEntry.observation.allocationLog[0] && (
+                        <div className="px-3 py-2 rounded-xl bg-[var(--chip-bg)]/55 border border-[var(--line-subtle)] text-[11px] font-mono text-ink-300">
+                          {activeTeamTokenEntry.observation.allocationLog[0].summary}
+                        </div>
+                      )}
+
+                      <div className="space-y-2">
+                        {activeTeamTokenEntry.observation.allocations.map((alloc) => (
+                          <div
+                            key={alloc.agentId}
+                            className="p-3 rounded-2xl border border-[var(--line-subtle)] bg-[var(--chip-bg)]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <Avatar value={alloc.avatar} size={30} color={alloc.color} interactive={false} />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-xs font-semibold text-ink-100 truncate">{alloc.agentName}</span>
+                                  <Badge tone={ROLE_META[alloc.teamRole].tone}>{ROLE_META[alloc.teamRole].label}</Badge>
+                                  {alloc.reallocatedBonus !== 0 && (
+                                    <Badge tone={alloc.reallocatedBonus > 0 ? "green" : "yellow"}>
+                                      {alloc.reallocatedBonus > 0 ? `+${formatTokens(alloc.reallocatedBonus)}` : formatTokens(alloc.reallocatedBonus)}
+                                    </Badge>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-ink-400 font-mono truncate">
+                                  {formatProviderModel(alloc.provider, alloc.model)} · Weight ×{alloc.priorityWeight}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-3 sm:min-w-[320px]">
+                              <div className="flex-1 space-y-1">
+                                <div className="flex justify-between text-[10.5px] font-mono text-ink-300">
+                                  <span>{formatTokens(alloc.consumedTokens)} / {formatTokens(alloc.allocatedTokens)}</span>
+                                  <span>{alloc.utilizationPct}%</span>
+                                </div>
+                                <div className="h-1.5 rounded-full bg-[var(--chip-bg)] overflow-hidden">
+                                  <div
+                                    className={cx(
+                                      "h-full rounded-full transition-all",
+                                      alloc.status === "exhausted"
+                                        ? "bg-rose-500"
+                                        : alloc.status === "warning" || alloc.status === "throttled"
+                                          ? "bg-amber-400"
+                                          : "bg-emerald-400",
+                                    )}
+                                    style={{ width: `${Math.min(100, alloc.utilizationPct)}%` }}
+                                  />
+                                </div>
+                              </div>
+                              <Select
+                                aria-label={`Task priority for ${alloc.agentName}`}
+                                value={alloc.taskPriority}
+                                onChange={(e) => void handleUpdateMemberPriority(alloc.agentId, e.target.value as TaskPriorityLevel)}
+                                className="h-8 text-xs w-28 shrink-0"
+                              >
+                                <option value="critical">Critical (4x)</option>
+                                <option value="high">High (3x)</option>
+                                <option value="normal">Normal (2x)</option>
+                                <option value="low">Low (1x)</option>
+                              </Select>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="py-6 text-center text-xs text-ink-400">
+                      Loading team token observation…
+                    </div>
+                  )}
+                </Card>
+              </div>
+            )}
+
+            {/* TAB 5: Online Skills, Repos & MCP Hub */}
             {tab === "online" && (
               <div className="space-y-4">
                 <Card className="p-4 space-y-3">
@@ -2172,6 +2986,7 @@ export function TeamsView() {
                         { id: "accounting", label: "Accounting" },
                         { id: "design", label: "Graphic Design" },
                         { id: "social", label: "Social & SEO/AEO" },
+                        { id: "token-optimization", label: "Token Optimization" },
                       ] as const
                     ).map((cat) => (
                       <button
@@ -2222,14 +3037,18 @@ export function TeamsView() {
                           )}
                         </div>
                         <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--line-subtle)]">
-                          <a
-                            href={res.sourceUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-xs text-[var(--color-accent)] hover:underline truncate"
-                          >
-                            {res.sourceUrl.replace(/^https?:\/\//, "")}
-                          </a>
+                          {safeHref(res.sourceUrl) ? (
+                            <a
+                              href={safeHref(res.sourceUrl)}
+                              target="_blank"
+                              rel="noreferrer noopener"
+                              className="text-xs text-[var(--color-accent)] hover:underline truncate"
+                            >
+                              {res.sourceUrl.replace(/^https?:\/\//, "")}
+                            </a>
+                          ) : (
+                            <span className="text-xs text-ink-400 truncate">{res.title}</span>
+                          )}
                           <Button
                             size="sm"
                             variant={attached && (!res.mcpId || mcpEnabled) ? "secondary" : "primary"}
@@ -2257,6 +3076,8 @@ export function TeamsView() {
             </div>
           </div>
         </>
+          );
+        })()
       )}
 
       {/* Create Custom Team Modal */}
@@ -2387,6 +3208,21 @@ export function TeamsView() {
           </div>
         </form>
       </Modal>
+
+      {/* Dedicated Agent Virtual Machine & Virtual Browser Modal */}
+      {(() => {
+        const envAgent = envModalAgentId ? store.agents.find((a) => a.id === envModalAgentId) : null;
+        return (
+          <Modal
+            open={Boolean(envAgent)}
+            onClose={() => setEnvModalAgentId(null)}
+            title={envAgent ? `${envAgent.name} — Virtual Machine & Virtual Browser` : "Agent Environment"}
+            width="max-w-3xl"
+          >
+            {envAgent && <AgentEnvironmentPanel agent={envAgent} />}
+          </Modal>
+        );
+      })()}
     </div>
   );
 }

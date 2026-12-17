@@ -1,31 +1,32 @@
 # OpenCrew architecture notes
 
-These notes describe the core OpenCrew workspace, runtime, and orchestration architecture.
+These notes describe the core OpenCrew workspace, runtime, local PC Office/Desktop MCP engines, and LangGraph multi-agent orchestration architecture — built on 100% commercially permissive MIT / Apache-2.0 / BSD-2-Clause dependencies (`npm run license:check`).
 
 ## Core design pillars
 
 ### OpenCrew Desktop & Workspace Core
 
 - Local-first JSON store as the source of truth; agents keep workspace, thread, memory, and identity across provider switches; secrets are redacted on every log, export, and send path.
-- Provider descriptors carry `authKind`, `workspaceEnforcement`, `steer`, `concurrentTurns`, `reportsUsage`, and universal instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`).
-- OpenCode free models are a first-class onboarding path (`OPENCODE_RECOMMENDED_FREE_MODELS`, `isFreeOpencodeModel`) alongside persistent `opencode acp` JSON-RPC connections and SHA-256 verified binary provisioning.
+- Provider descriptors define authentication kind, transport, optional API endpoint and key environment, install guidance, and universal instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`).
+- Decoupled provider layer: OpenCrew-native OpenAI-compatible and Anthropic HTTP transports for hosted APIs and local runtimes, including key-based Groq Cloud, Gemini API, OpenRouter, and NVIDIA integrations; plus OpenCode's free-model CLI/ACP bridge, selectable Gemini, Claude, Codex, Grok, and Qwen CLIs, custom compatible endpoints, and ACP commands.
+- Hosted inference uses provider endpoints and user-supplied API keys, so model generation does not consume the user's local GPU. Free-tier models have provider-controlled eligibility, quotas, and availability; users should confirm current terms in the provider console.
+- Optional local inference is configurable per account: Ollama, LM Studio, or any OpenAI-compatible `/v1` server can be tested and model-discovered from its endpoint; keys are optional for unauthenticated local runtimes.
 - Account pool: up to 100 accounts per provider, `fill-first` and `spread` strategies.
 - Long requests: continue while progress, stop after 3 no-progress turns or 30 continuations; "Keep working" button.
-- Multi-agent teams: Context Engineering (`CONTEXT.md`), Orchestrator-Workers & Evaluator-Optimizer loops, Trial-and-Error recovery, and independent Quality Gates.
+- Multi-agent teams: Context Engineering (`CONTEXT.md`), `@langchain/langgraph` (`MIT`) `executeSupervisorGraph` Orchestrator-Workers & Evaluator-Optimizer loops, Trial-and-Error recovery, live priority-aware Token Optimizer (`TokenManager`), and independent Quality Gates.
 
-### OpenComputer (diggerhq/opencomputer)
+### Local PC Office & Desktop Control (MIT / Apache-2.0)
 
-- Slack-first multiplayer coding agent.
-- A gateway (Calvin) takes work from Slack/web/API/CLI and runs a session per thread on a VM.
-- Sessions are isolated with rootless Podman; state writes to local disk first, then a git-backed store; heavy builds move to an external sandbox.
-- One VM can run hundreds of sessions; each thread gets its own repo copy.
+- **Local PC Office & PSD Studio (`mcp_local_office`, `office-studio.ts`, `office-mcp.ts`)**: creates, reads, and edits local `.docx` (`docx` + `mammoth`), `.xlsx` (`exceljs`), `.pptx` (`pptxgenjs`), `.pdf` (`pdf-lib`), and inspects `.psd` layer trees (`ag-psd`).
+- **Desktop Software & GUI Control (`mcp_desktop_control`, `desktop-control.ts`, `desktop-mcp.ts`)**: cross-OS app detection (`detectDesktopEnvironment`), native automation scripting for Adobe Photoshop / Premiere Pro / Illustrator (`.jsx` ExtendScript) and Microsoft Word / Excel (COM / AppleScript), plus OS GUI computer-use hooks compatible with `Agent-S` and `UI-TARS-desktop` (Apache-2.0).
+- **Virtual Browser (`mcp_browser`, `browser/cdp.ts`, `browser-mcp.ts`)**: live CDP Chromium browser with console/network telemetry, human takeover, and Playwright/Browser-Use compatibility.
+- **Commercial License Auditor (`license-audit.ts`, `GET /api/license-audit`)**: audits `package-lock.json` and workspace sources so zero PolyForm, noncommercial, or copy-left runtime surprises ship in commercial builds.
 
 ### REA (morluto/rea)
 
 - One CLI + MCP server for reverse engineering across binaries, apps and runtime behavior.
 - `npx rea-agents setup` registers the MCP server and an investigation skill with the agent.
 - Workflow: inspect the target, show evidence, state limitations, build an equivalent.
-- Supports JavaScript/Electron, native binaries via Ghidra/IDA/Hopper/LLDB, .NET, Android, and web bundles.
 
 ## Mapping to OpenCrew
 
@@ -33,20 +34,12 @@ These notes describe the core OpenCrew workspace, runtime, and orchestration arc
 | --- | --- |
 | Persistent agent with workspace + instruction file | `AgentRuntime.ensureWorkspace` writes `AGENTS.md`/`CLAUDE.md`/`GEMINI.md` |
 | Provider descriptors | `packages/contracts/src/providers.ts` |
-| OpenCode free models | `OPENCODE_FREE_MODELS`, default `opencode/big-pickle` |
-| Task queue per agent | `AgentRuntime.enqueueTask` + `drain` |
-| Provider session persistence | `#sessions` map keyed by agent + conversation |
-| Long-request continuation | `autoContinue`, `maxContinuations`, `noProgressTurnLimit`, `keepWorking` |
-| Account pool | `AccountPool.select` with fill-first/spread |
-| Workflows with approvals | `WorkflowEngine` |
-| Routines | `WorkflowEngine.startScheduler` (`@every`, `HH:MM`) |
-| REA MCP + skill | `ReaIntegration`, `BUILTIN_SKILLS`, `DEFAULT_REA_MCP` |
-| Redaction | `redactText`, `redactValue`, `Store.publicAccount` |
+| OpenCode free model catalog and verified runtime | `OPENCODE_FREE_MODELS`, `OpenCodeAdapter`, SHA-256-verified provisioner, persistent ACP bridge |
+| Stateful Multi-Agent Graph (`langgraphjs` MIT) | `executeSupervisorGraph` in `packages/core/src/orchestration-engine.ts` |
+| Local Office Docs (`.docx`, `.xlsx`, `.pptx`, `.pdf`, `.psd`) | `office-studio.ts` + `apps/server/src/office-mcp.ts` |
+| Desktop Creative App & GUI Control (`Agent-S` / `UI-TARS`) | `desktop-control.ts` + `apps/server/src/desktop-mcp.ts` |
+| Task queue & Live Token Optimizer | `AgentRuntime.enqueueTask`, `TokenManager` |
+| Workflows & Scheduled Routines | `WorkflowEngine` + `startScheduler` (`@every`, `HH:MM`) |
+| Virtual Browser & Electron Shell | `CdpBrowserRuntime`, `ElectronBrowserRuntime` (`apps/desktop`) |
+| Redaction & Commercial License Audit | `redactText`, `redactValue`, `runLicenseAudit` |
 | Local-first store | `Store` with atomic debounced writes |
-
-## Deliberate simplifications
-
-- JSON file instead of SQLite. Enough for a single-machine MVP; the store interface can be swapped for SQLite later.
-- No Electron shell. The web app is served by the local server; a desktop wrapper can be added without changing the API.
-- No multiplayer/joined servers yet. The WebSocket protocol already supports remote clients, so a team server is an additive change.
-- ACP adapter is represented in the catalog and settings, but the default runtime routes `acp` through OpenCode unless a command is configured. A full JSON-RPC ACP client is the next provider to add.

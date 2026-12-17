@@ -1,9 +1,12 @@
 import React from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { cx } from "../lib/format";
+import { cx, safeHexColor } from "../lib/format";
+import { resolveAvatarSrc } from "../lib/avatar";
 import { Section3DIcon, SubSectionIcon, type SectionIconId, type SubIconId } from "./Bevel3DIcons";
 import { LivingEyesOverlay, useLivingAgent } from "./AgentLivingAvatar";
 import { triggerAnimePop } from "./MotionStudio";
+
+export { resolveAvatarSrc } from "../lib/avatar";
 
 export interface AgentAvatarOption {
   id: string;
@@ -20,32 +23,6 @@ export const AGENT_AVATARS: readonly AgentAvatarOption[] = [
   { id: "05", label: "AGENT 05 · Sunhat", path: "/avatars/nova.png", accent: "#ec4899" },
   { id: "06", label: "AGENT 06 · Beanie", path: "/avatars/cipher.png", accent: "#8b5cf6" },
 ] as const;
-
-const LEGACY_EMOJI_AVATAR_MAP: Record<string, string> = {
-  "🤖": "/avatars/atlas.png",
-  "🦾": "/avatars/gem.png",
-  "🧠": "/avatars/gem.png",
-  "🛰️": "/avatars/cipher.png",
-  "🦊": "/avatars/forge.png",
-  "🐼": "/avatars/nova.png",
-  "🦉": "/avatars/scout.png",
-  "🐙": "/avatars/cipher.png",
-  "🦄": "/avatars/nova.png",
-  "🐝": "/avatars/atlas.png",
-  "🦅": "/avatars/scout.png",
-  "🐺": "/avatars/forge.png",
-};
-
-export function resolveAvatarSrc(value: string | undefined): { src?: string; fallbackText: string } {
-  const raw = (value ?? "").trim();
-  if (!raw) return { src: "/avatars/atlas.png", fallbackText: "" };
-  if (raw.startsWith("/avatars/") || raw.startsWith("data:") || raw.startsWith("http://") || raw.startsWith("https://")) {
-    return { src: raw, fallbackText: "" };
-  }
-  const mapped = LEGACY_EMOJI_AVATAR_MAP[raw];
-  if (mapped) return { src: mapped, fallbackText: "" };
-  return { fallbackText: raw };
-}
 
 export function Button({
   children,
@@ -373,7 +350,7 @@ export function Avatar({
   className?: string;
 }) {
   const { src, fallbackText } = resolveAvatarSrc(value);
-  const accent = color || "#6c5ce7";
+  const accent = safeHexColor(color, "#6c5ce7");
   const living = useLivingAgent({ src, status, interactive, maxTiltDeg: 14 });
 
   if (!src) {
@@ -445,7 +422,7 @@ export function AgentStage3D({
   interactive?: boolean;
 }) {
   const { src, fallbackText } = resolveAvatarSrc(value);
-  const accent = color || "#6c5ce7";
+  const accent = safeHexColor(color, "#6c5ce7");
   const living = useLivingAgent({ src, status, interactive, maxTiltDeg: 17 });
 
   return (
