@@ -158,3 +158,7 @@ OpenCrew ships a real browser agents can drive. It is exposed as a built-in MCP 
 - The Browser view shows every agent tab live, with console/network inspection and a human-takeover toggle.
 
 **Electron shell:** the browser is behind the `BrowserRuntime` interface. `ElectronBrowserRuntime` accepts an `ElectronBrowserHost` so a desktop shell can back tabs with native `WebContentsView`s while the web UI, protocol, and MCP tools stay unchanged.
+
+### Evidence limits
+
+**Evidence limits:** I did not run a real-provider request because the billing opt-in was not provided, so there are no latency results. A separate Chromium launch attempt for the previous Live Copilot probe was blocked by the missing `libnspr4.so` system library; that runner supported `LIVE_COPILOT_E2E_CHROMIUM` or installing the required runtime libraries. This checkout does not include that Live Copilot provider runner, so the earlier probe option is not available here. For the app's existing browser, use `OPENCREW_CHROMIUM_PATH` or the bundled fallback, which extracts its Linux runtime libraries and sets `LD_LIBRARY_PATH`.

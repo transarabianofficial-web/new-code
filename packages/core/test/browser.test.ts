@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import http from "node:http";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -64,11 +65,16 @@ test("normalizeUrl handles urls, hosts and search queries", () => {
   assert.equal(normalizeUrl(""), "about:blank");
 });
 
-test("chromium resolver finds the npm-bundled browser on this machine", async () => {
+test("chromium resolver finds the npm-bundled browser and provisions its Linux runtime libraries", async () => {
   const resolved = await resolveChromium();
   assert.ok(resolved, "expected a Chromium executable (system or @sparticuz/chromium)");
   assert.ok(resolved.executable.length > 0);
   assert.ok(findSystemChromium() === null || typeof findSystemChromium() === "string");
+  if (process.platform === "linux" && resolved.executable === join(tmpdir(), "chromium")) {
+    const libDir = resolved.env.LD_LIBRARY_PATH?.split(":")[0];
+    assert.ok(libDir?.endsWith(join("al2023", "lib")), "expected the bundled AL2023 library directory in LD_LIBRARY_PATH");
+    assert.ok(existsSync(join(libDir!, "libnspr4.so")), "expected libnspr4.so to be extracted beside bundled Chromium");
+  }
 });
 
 test("codex mcp args produce config overrides with quoted env keys", () => {
