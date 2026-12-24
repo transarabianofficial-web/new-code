@@ -1,0 +1,51 @@
+appId: com.opencrew.desktop
+productName: OpenCrew
+artifactName: "${productName}-${version}-Setup-${arch}.${ext}"
+
+directories:
+  output: ../output
+  buildResources: ../../../apps/desktop/build
+
+files:
+  - apps/desktop/src/**/*
+  - apps/server/src/**/*
+  - apps/server/package.json
+  - apps/web/dist/**/*
+  - packages/contracts/src/**/*
+  - packages/contracts/package.json
+  - packages/core/src/**/*
+  - packages/core/resources/**/*
+  - packages/core/package.json
+  - node_modules/**/*
+  - package.json
+  - '!**/*.test.ts'
+  - '!**/*.map'
+  - '!**/test/**'
+
+asar: true
+asarUnpack:
+  - '**/*.node'
+
+electronVersion: 45.6.0
+npmRebuild: false
+electronFuses:
+  runAsNode: true
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: ../../../apps/desktop/build/icon.ico
+  requestedExecutionLevel: asInvoker
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  allowElevation: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: OpenCrew
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false

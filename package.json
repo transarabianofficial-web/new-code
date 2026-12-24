@@ -13,6 +13,7 @@
     "dev": "npm run dev --workspace apps/web",
     "dev:server": "npm run dev --workspace apps/server",
     "desktop": "npm run start --workspace apps/desktop",
+    "desktop:win": "npm run build --workspace apps/web && npm run stage:windows --workspace apps/desktop && npm run build:win --workspace apps/desktop",
     "build": "npm run build --workspace apps/web",
     "start": "npm run start --workspace apps/cli",
     "cli": "npm run start --workspace apps/cli",

@@ -28,6 +28,7 @@ export function browserMcpConfig(env: {
       OPENCREW_BROWSER_URL: env.serverUrl,
       OPENCREW_BROWSER_TOKEN: env.token,
       ...(env.agentId ? { OPENCREW_AGENT_ID: env.agentId } : {}),
+      ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
     },
   });
 }

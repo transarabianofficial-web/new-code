@@ -7,10 +7,13 @@ import test from "node:test";
 import { raceSafeFilesystemAvailable, secureRoot } from "../src/secure-fs";
 
 const linuxOpenat2Available = process.platform === "linux" && raceSafeFilesystemAvailable(tmpdir());
+const windowsSecureBackendAvailable = process.platform === "win32" && process.arch === "x64";
 
-test("SecureRoot fails closed without an openat2-backed filesystem root", { skip: linuxOpenat2Available }, () => {
+test("SecureRoot fails closed when the platform has no secure filesystem backend", {
+  skip: linuxOpenat2Available || windowsSecureBackendAvailable,
+}, () => {
   assert.equal(raceSafeFilesystemAvailable(tmpdir()), false);
-  assert.throws(() => secureRoot(tmpdir()), /Race-safe filesystem access requires Linux openat2 support/);
+  assert.throws(() => secureRoot(tmpdir()), /requires Linux openat2 support|requires Windows x64/);
 });
 
 test("SecureRoot lists directories through pinned descriptors and rejects symlink swaps", { skip: process.platform !== "linux" }, async (t) => {

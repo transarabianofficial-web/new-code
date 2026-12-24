@@ -15,6 +15,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { SandboxRoot as NativeSandboxRoot } from "@cocalc/openat2";
 import { isPathWithin } from "./path-safety";
+import { Win32SecureRoot } from "./secure-fs-win32";
 
 const MAX_CACHED_ROOTS = 512;
 const DEFAULT_MAX_COPY_BYTES = 25 * 1024 * 1024;
@@ -101,21 +102,25 @@ export interface SecureTreeOptions {
 }
 
 /**
- * Root-relative filesystem operations backed by Linux openat2 and
- * RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS. Directory enumeration is performed
- * through the retained root descriptor using /proc/self/fd and component-wise
- * O_NOFOLLOW opens. If these primitives are unavailable, construction fails
- * closed: a realpath-then-open fallback cannot close a rename/symlink race.
+ * Root-relative filesystem operations backed by Linux openat2 or the
+ * handle-anchored Win32 backend. Both implementations reject symlink/reparse
+ * traversal and avoid a realpath-then-open fallback, which cannot close a
+ * rename/symlink race.
  */
 export class SecureRoot {
   readonly path: string;
   readonly raceSafe = true;
-  #native: NativeSandboxRoot;
-  #rootIdentity: string;
-  #rootDirectoryFd: number;
+  #native!: NativeSandboxRoot;
+  #windows: Win32SecureRoot | null = null;
+  #rootIdentity = "";
+  #rootDirectoryFd = -1;
 
   constructor(root: string) {
     this.path = resolve(root);
+    if (process.platform === "win32") {
+      this.#windows = new Win32SecureRoot(this.path);
+      return;
+    }
     const Constructor = loadNativeConstructor();
     if (!Constructor) {
       throw new Error("Race-safe filesystem access requires Linux openat2 support and @cocalc/openat2");
@@ -155,6 +160,7 @@ export class SecureRoot {
 
   /** Detect when a cached path was removed and recreated at a different inode. */
   isCurrentPath(): boolean {
+    if (this.#windows) return this.#windows.isCurrentPath();
     try {
       const rootInfo = statSync(this.path, { bigint: true });
       return this.#rootIdentity === `${rootInfo.dev}:${rootInfo.ino}`;
@@ -172,17 +178,23 @@ export class SecureRoot {
     const local = this.relativePath(candidate);
     if (local === null) throw new Error("Path is outside the secure root");
     if (local === ".") return;
-    this.#native.mkdir(local, true, mode);
+    if (this.#windows) this.#windows.mkdir(local, true, mode);
+    else this.#native.mkdir(local, true, mode);
   }
 
   async readText(candidate: string): Promise<string> {
     const local = this.relativePath(candidate);
     if (!local || local === ".") throw new Error("Path is outside the secure root");
-    const fd = this.#native.openRead(local);
+    const fd = this.#openRead(local);
     const stream = createReadStream(this.path, { fd, encoding: "utf8", autoClose: true });
+    const closed = this.#releaseDescriptorOnClose(stream, fd);
     const chunks: string[] = [];
-    for await (const chunk of stream) chunks.push(String(chunk));
-    return chunks.join("");
+    try {
+      for await (const chunk of stream) chunks.push(String(chunk));
+      return chunks.join("");
+    } finally {
+      await closed;
+    }
   }
 
   async readBuffer(candidate: string, maxBytes = Number.MAX_SAFE_INTEGER): Promise<Buffer> {
@@ -190,26 +202,31 @@ export class SecureRoot {
     if (!local || local === ".") throw new Error("Path is outside the secure root");
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new Error("Invalid maximum file size");
 
-    const fd = this.#native.openRead(local);
+    const fd = this.#openRead(local);
     const stream = createReadStream(this.path, { fd, autoClose: true });
+    const closed = this.#releaseDescriptorOnClose(stream, fd);
     const chunks: Buffer[] = [];
     let length = 0;
-    for await (const chunk of stream) {
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      if (buffer.length > maxBytes - length) {
-        stream.destroy();
-        throw new Error("File exceeds the allowed read size");
+    try {
+      for await (const chunk of stream) {
+        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        if (buffer.length > maxBytes - length) {
+          stream.destroy();
+          throw new Error("File exceeds the allowed read size");
+        }
+        chunks.push(buffer);
+        length += buffer.length;
       }
-      chunks.push(buffer);
-      length += buffer.length;
+      return Buffer.concat(chunks, length);
+    } finally {
+      await closed;
     }
-    return Buffer.concat(chunks, length);
   }
 
   async stat(candidate: string): Promise<SecureFileStat> {
     const local = this.relativePath(candidate);
     if (!local || local === ".") throw new Error("Path is outside the secure root");
-    const nativeStat = this.#native.stat(local);
+    const nativeStat = this.#windows ? this.#windows.stat(local) : this.#native.stat(local);
     return { size: nativeStat.size, mode: nativeStat.mode, mtimeNs: nativeStat.mtimeNs };
   }
 
@@ -217,6 +234,7 @@ export class SecureRoot {
   async readDirectory(candidate: string): Promise<SecureDirectoryEntry[]> {
     const local = this.relativePath(candidate);
     if (local === null) throw new Error("Path is outside the secure root");
+    if (this.#windows) return this.#windows.readDirectory(local);
     const directoryFd = this.#openDirectory(local);
     try {
       return this.#readDirectoryEntries(directoryFd);
@@ -233,6 +251,7 @@ export class SecureRoot {
     if (!Number.isSafeInteger(maxDepth) || maxDepth < 0 || maxDepth > 64) {
       throw new Error("Invalid secure directory walk depth");
     }
+    if (this.#windows) return this.#windows.walkDirectory(local, options);
     const rootFd = this.#openDirectory(local);
     const entries: SecureTreeEntry[] = [];
     try {
@@ -241,6 +260,33 @@ export class SecureRoot {
     } finally {
       closeSync(rootFd);
     }
+  }
+
+  #openRead(local: string): number {
+    return this.#windows ? this.#windows.openRead(local) : this.#native.openRead(local);
+  }
+
+  #openWrite(local: string, create: boolean, truncate: boolean, append: boolean, mode: number): number {
+    return this.#windows
+      ? this.#windows.openWrite(local, create, truncate, append, mode)
+      : this.#native.openWrite(local, create, truncate, append, mode);
+  }
+
+  #releaseDescriptor(fd: number): void {
+    this.#windows?.releaseDescriptor(fd);
+  }
+
+  #releaseDescriptorOnClose(
+    stream: { once(event: "close", listener: () => void): unknown },
+    fd: number,
+  ): Promise<void> {
+    if (!this.#windows) return Promise.resolve();
+    return new Promise((resolve) => {
+      stream.once("close", () => {
+        this.#windows?.releaseDescriptor(fd);
+        resolve();
+      });
+    });
   }
 
   #openDirectory(local: string): number {
@@ -360,19 +406,23 @@ export class SecureRoot {
       const temporary = [parent === "." ? "" : parent, `.${basename(local)}.${randomBytes(16).toString("hex")}.tmp`]
         .filter(Boolean)
         .join("/");
-      const fd = this.#native.openWrite(temporary, true, true, false, mode);
+      const fd = this.#openWrite(temporary, true, true, false, mode);
       try {
-        await writeToDescriptor(this.path, fd, data);
-        this.#native.renameNoReplace(temporary, local);
+        await writeToDescriptor(this.path, fd, data, () => this.#releaseDescriptor(fd));
+        if (this.#windows) this.#windows.renameNoReplace(temporary, local);
+        else this.#native.renameNoReplace(temporary, local);
       } catch (error) {
-        try { this.#native.unlink(temporary); } catch { /* best-effort cleanup */ }
+        try {
+          if (this.#windows) this.#windows.unlink(temporary);
+          else this.#native.unlink(temporary);
+        } catch { /* best-effort cleanup */ }
         throw error;
       }
       return;
     }
 
-    const fd = this.#native.openWrite(local, true, true, false, mode);
-    await writeToDescriptor(this.path, fd, data);
+    const fd = this.#openWrite(local, true, true, false, mode);
+    await writeToDescriptor(this.path, fd, data, () => this.#releaseDescriptor(fd));
   }
 
   async copyFrom(
@@ -401,19 +451,22 @@ export class SecureRoot {
     if (!localSource || localSource === "." || !localDestination || localDestination === ".") {
       throw new Error("Rename path is outside the secure root");
     }
-    this.#native.rename(localSource, localDestination);
+    if (this.#windows) this.#windows.rename(localSource, localDestination);
+    else this.#native.rename(localSource, localDestination);
   }
 
   async unlink(candidate: string): Promise<void> {
     const local = this.relativePath(candidate);
     if (!local || local === ".") throw new Error("Path is outside the secure root");
-    this.#native.unlink(local);
+    if (this.#windows) this.#windows.unlink(local);
+    else this.#native.unlink(local);
   }
 
   async rm(candidate: string, recursive = true, force = true): Promise<void> {
     const local = this.relativePath(candidate);
     if (!local || local === ".") throw new Error("Path is outside the secure root");
-    await this.#native.rm(local, recursive, force);
+    if (this.#windows) await this.#windows.rm(local, recursive, force);
+    else await this.#native.rm(local, recursive, force);
   }
 }
 
@@ -442,7 +495,7 @@ export function secureRoot(root: string): SecureRoot {
   return created;
 }
 
-/** True when an openat2-backed root handle can be constructed; unsupported syscalls fail closed on use. */
+/** True when a supported race-safe filesystem root can be constructed; unsupported backends fail closed. */
 export function raceSafeFilesystemAvailable(root: string): boolean {
   try {
     return secureRoot(root).raceSafe;
@@ -451,7 +504,24 @@ export function raceSafeFilesystemAvailable(root: string): boolean {
   }
 }
 
-async function writeToDescriptor(rootPath: string, fd: number, data: string | Buffer): Promise<void> {
+async function writeToDescriptor(
+  rootPath: string,
+  fd: number,
+  data: string | Buffer,
+  onClose?: () => void,
+): Promise<void> {
   const output = createWriteStream(rootPath, { fd, autoClose: true });
-  await pipeline(Readable.from([data]), output);
+  const closed = onClose
+    ? new Promise<void>((resolve) => {
+        output.once("close", () => {
+          onClose();
+          resolve();
+        });
+      })
+    : null;
+  try {
+    await pipeline(Readable.from([data]), output);
+  } finally {
+    if (closed) await closed;
+  }
 }
