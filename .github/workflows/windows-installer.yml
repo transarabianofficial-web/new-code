@@ -40,6 +40,17 @@ jobs:
             Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```text'
             Get-Content -Path $testLog | Add-Content -Path $env:GITHUB_STEP_SUMMARY
             Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+            $failureMatches = @(Select-String -Path $testLog -Pattern '^not ok ' -Context 0, 24 | Select-Object -First 3)
+            if ($failureMatches.Count -gt 0) {
+              $diagnosticLines = foreach ($failureMatch in $failureMatches) {
+                $failureMatch.Line
+                $failureMatch.Context.PostContext
+              }
+            } else {
+              $diagnosticLines = Get-Content -Path $testLog -Tail 40
+            }
+            $diagnostics = ($diagnosticLines -join ' | ').Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Windows test diagnostics::$diagnostics"
             exit $testExitCode
           }
 
