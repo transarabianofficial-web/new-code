@@ -30,7 +30,18 @@ jobs:
         run: npm run typecheck
 
       - name: Run repository tests on Windows
-        run: npm test
+        shell: pwsh
+        run: |
+          $testLog = Join-Path $env:RUNNER_TEMP "opencrew-windows-tests.log"
+          npm test 2>&1 | Tee-Object -FilePath $testLog
+          $testExitCode = $LASTEXITCODE
+          if ($testExitCode -ne 0) {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## Windows test output"
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```text'
+            Get-Content -Path $testLog | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+            exit $testExitCode
+          }
 
       - name: Build the web app
         run: npm run build --workspace apps/web
