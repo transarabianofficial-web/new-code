@@ -33,6 +33,11 @@ try {
   await root.rm("nested");
   assert.equal((await root.readDirectory(".")).length, 0);
   console.log("Packaged Windows secure filesystem smoke test passed");
+} catch (error) {
+  console.error("Windows secure filesystem smoke test failed:", error);
+  throw error;
 } finally {
-  await rm(temporaryDirectory, { recursive: true, force: true });
+  await rm(temporaryDirectory, { recursive: true, force: true }).catch((error) => {
+    console.error("Windows secure filesystem smoke cleanup failed:", error);
+  });
 }

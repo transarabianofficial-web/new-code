@@ -29,6 +29,18 @@ jobs:
       - name: Typecheck all workspaces
         run: npm run typecheck
 
+      - name: Smoke-test Win32 filesystem from repository sources
+        shell: pwsh
+        run: |
+          $smokeLog = Join-Path $env:RUNNER_TEMP "opencrew-win32-smoke.log"
+          node apps/desktop/src/windows-smoke.mjs 2>&1 | Tee-Object -FilePath $smokeLog
+          $smokeExitCode = $LASTEXITCODE
+          if ($smokeExitCode -ne 0) {
+            $diagnostics = ((Get-Content -Path $smokeLog -Tail 60) -join ' | ').Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Win32 filesystem smoke diagnostics::$diagnostics"
+            exit $smokeExitCode
+          }
+
       - name: Run repository tests on Windows
         shell: pwsh
         run: |
