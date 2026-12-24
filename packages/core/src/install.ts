@@ -1,10 +1,13 @@
-import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import type { spawn as NodeSpawn } from "node:child_process";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ProviderId } from "@opencrew/contracts";
 import { getProvisionedOpenCodeBinary, provisionOpenCode } from "./providers/opencode-runtime";
+
+const spawn = createRequire(import.meta.url)("cross-spawn") as typeof NodeSpawn;
 
 export interface CliInstallSpec {
   provider: ProviderId;
@@ -212,7 +215,6 @@ function runCapture(
     const child = spawn(command, args, {
       env: { ...process.env, NO_COLOR: "1", npm_config_update_notifier: "false" },
       stdio: ["ignore", "pipe", "pipe"],
-      shell: process.platform === "win32",
     });
     let stdout = "";
     let stderr = "";

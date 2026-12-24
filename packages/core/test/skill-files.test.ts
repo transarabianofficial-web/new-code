@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -75,10 +75,18 @@ test("parseSkillFromUploadedFile handles .md, .txt, .pdf (including FlateDecode)
   assert.equal(yamlSkill.category, "automation");
   assert.equal(yamlSkill.sourceFormat, "yaml");
   assert.match(yamlSkill.instructions, /Collect daily highlights/);
+
+  const mediaSkill = parseSkillFromUploadedFile({
+    filename: "video-editing.md",
+    buf: Buffer.from("---\nname: Video Editing\ncategory: media\n---\nPlan a frame-accurate edit and verify the rendered export.\n", "utf8"),
+  });
+  assert.equal(mediaSkill.category, "media", "media is preserved when importing a skill's YAML frontmatter");
 });
 
 test("attached skill files sync to teammate workspaces and Composio is unpinned to More views", async () => {
   const dir = mkdtempSync(join(tmpdir(), "opencrew-skill-files-"));
+  const previousDataDir = process.env.OPENCREW_DATA_DIR;
+  process.env.OPENCREW_DATA_DIR = join(dir, "data");
   try {
     // Seed a legacy v3 store with composio pinned to confirm catalogRevision 4 unpins it
     const dbPath = join(dir, "db.json");
@@ -102,7 +110,8 @@ test("attached skill files sync to teammate workspaces and Composio is unpinned 
     assert.ok(!store.settings.pinnedNavItems.includes("composio"), "composio moved out of pinnedNavItems");
     assert.ok(store.settings.pinnedNavItems.includes("skills"), "skills remains pinned");
 
-    const sourceFile = join(dir, "qa-guide.txt");
+    const sourceFile = join(dir, "data", "skill-files", "qa-guide.txt");
+    mkdirSync(join(dir, "data", "skill-files"), { recursive: true });
     writeFileSync(sourceFile, "QA Guide\n\nAlways verify unit tests and visual layout.");
     const skill = parseSkillFromUploadedFile({
       filename: "qa-guide.txt",
@@ -159,6 +168,8 @@ test("attached skill files sync to teammate workspaces and Composio is unpinned 
     const libListing = await listLibraryFiles(store, runtime);
     assert.ok(!libListing.files.some((f) => f.path.includes("skill-files")), "skill-files directory excluded from Library");
   } finally {
+    if (previousDataDir === undefined) delete process.env.OPENCREW_DATA_DIR;
+    else process.env.OPENCREW_DATA_DIR = previousDataDir;
     rmSync(dir, { recursive: true, force: true });
   }
 });

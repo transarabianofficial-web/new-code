@@ -13,6 +13,8 @@ export interface RunContext {
   env: NodeJS.ProcessEnv;
   /** MCP servers attached to this agent (already filtered to enabled). */
   mcpServers: import("@opencrew/contracts").McpServer[];
+  /** Copilot text planning runs with provider tools disabled; it receives text only. */
+  toolPolicy?: "deny" | "normal";
   signal: AbortSignal;
   onStep: (step: AgentStep) => void;
   onText: (text: string) => void;

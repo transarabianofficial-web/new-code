@@ -101,6 +101,58 @@ export function AppearanceTab({ settings, update }: { settings: AppSettings; upd
           </Select>
         </div>
 
+        <div className="pt-2 border-t border-ink-800/70 flex items-center justify-between gap-4">
+          <div>
+            <div className="text-sm text-ink-100">Color palette</div>
+            <div className="text-xs text-ink-400">Distinct, coordinated colors for light and dark mode.</div>
+          </div>
+          <Select
+            value={settings.colorPalette ?? "violet"}
+            onChange={(e) => update({ colorPalette: e.target.value as AppSettings["colorPalette"] })}
+            className="w-44"
+          >
+            <option value="violet">Violet (classic)</option>
+            <option value="rose-gold">Rose gold</option>
+            <option value="emerald">Emerald green</option>
+            <option value="crimson-rose">Crimson rose</option>
+          </Select>
+        </div>
+
+        <div
+          data-theme="light"
+          data-palette={settings.colorPalette ?? "violet"}
+          aria-label="Light mode color preview"
+          className="rounded-xl border border-[var(--line-strong)] bg-[var(--color-ink-950)] p-3 transition-colors"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="h-8 w-8 shrink-0 rounded-xl bevel-tile flex items-center justify-center text-[var(--color-accent)]">
+                <Sparkles size={14} />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-ink-100">Light-mode preview</div>
+                <div className="text-[10px] text-ink-400">Palette colors remain visible on light surfaces.</div>
+              </div>
+            </div>
+            <span className="shrink-0 rounded-lg btn-primary-sheen px-2.5 py-1 text-[10px] font-semibold text-white">Accent</span>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <div className="rounded-lg border border-[var(--line-strong)] bg-[var(--panel-surface)] p-2">
+              <div className="text-[10px] text-ink-400">Surface</div>
+              <div className="mt-1 text-xs font-semibold text-ink-100">Clear, readable text</div>
+            </div>
+            <div className="rounded-lg border border-[var(--line-strong)] bg-[var(--surface-1)] p-2">
+              <div className="flex items-center justify-between gap-1 text-[10px] text-ink-400">
+                <span>Accent</span>
+                <span className="font-semibold text-[var(--color-accent-soft)]">Active</span>
+              </div>
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[var(--color-ink-800)]">
+                <div className="h-full w-3/5 rounded-full bg-[var(--color-accent)]" />
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div className="pt-2 border-t border-ink-800/70">
           <div className="text-sm text-ink-100 mb-2">Logo color</div>
           <div className="flex flex-wrap gap-2">

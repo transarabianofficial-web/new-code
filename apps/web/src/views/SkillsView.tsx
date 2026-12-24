@@ -15,11 +15,14 @@ import {
   Trash2,
   Upload,
   Users,
+  Video,
   Wand2,
   X,
 } from "lucide-react";
-import type { Agent, Skill } from "@opencrew/contracts";
+import type { Agent, Skill, SkillDraft } from "@opencrew/contracts";
 import { Avatar, Badge, Button, Card, EmptyState, Input, Modal, Select, Textarea } from "../components/ui";
+import { LearningEvidenceSummary, SkillDraftReviewModal } from "../components/SkillDraftReviewModal";
+import { TeachSkillModal } from "../components/TeachSkillModal";
 import { Section3DIcon, SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
 import { useGsapStagger } from "../components/MotionStudio";
 import { useStore } from "../lib/store";
@@ -52,8 +55,9 @@ const CATEGORIES: { id: "all" | SkillCategory; label: string; icon: SubIconId }[
   { id: "all", label: "All", icon: "all" },
   { id: "engineering", label: "Engineering", icon: "engineering" },
   { id: "design", label: "Design", icon: "design" },
+  { id: "media", label: "Video & Media", icon: "social" },
   { id: "research", label: "Research", icon: "insights" },
-  { id: "social", label: "Social & Media", icon: "social" },
+  { id: "social", label: "Social", icon: "social" },
   { id: "automation", label: "Automation", icon: "automation" },
   { id: "security", label: "Security & REA", icon: "server-general" },
   { id: "general", label: "General", icon: "skills-mcp" },
@@ -68,6 +72,16 @@ const QUICK_APPS = [
   "GitHub",
   "Figma",
   "Canva",
+  "Premiere Pro",
+  "DaVinci Resolve",
+  "FFmpeg",
+  "HyperFrames",
+  "Remotion",
+  "OfficeCLI",
+  "Firecrawl",
+  "Browser Use",
+  "Archify",
+  "Graphify",
   "Slack",
   "Notion",
   "REA",
@@ -79,6 +93,8 @@ function categorySubIcon(cat?: SkillCategory): SubIconId {
       return "engineering";
     case "design":
       return "design";
+    case "media":
+      return "social";
     case "research":
       return "insights";
     case "social":
@@ -95,8 +111,9 @@ function categorySubIcon(cat?: SkillCategory): SubIconId {
 function inferLocalCategory(skill: Skill): SkillCategory {
   if (skill.category) return skill.category;
   const txt = `${skill.name} ${skill.description}`.toLowerCase();
+  if (/video edit|video editor|post[- ]production|timeline edit|motion graphics|color grad|audio mix|remotion|hyperframes|ffmpeg|subtitle|caption workflow/.test(txt)) return "media";
+  if (/canva|photoshop|figma|graphic design|art direction|design|ui|frontend|css|infographic/.test(txt)) return "design";
   if (/higgsfield|youtube|tiktok|instagram|social|twitter|linkedin|video/.test(txt)) return "social";
-  if (/canva|photoshop|figma|design|ui|frontend|css/.test(txt)) return "design";
   if (/reverse|rea|security|audit|vulnerability/.test(txt)) return "security";
   if (/research|brief|sources|citation|analyst/.test(txt)) return "research";
   if (/browser|mcp|workflow|schedule|automate|slack|gmail|notion/.test(txt)) return "automation";
@@ -124,6 +141,8 @@ export function SkillsView() {
   const [genAssignMode, setGenAssignMode] = useState<"none" | "all" | "pick">("none");
   const [genAgentIds, setGenAgentIds] = useState<string[]>([]);
   const [generating, setGenerating] = useState(false);
+  const [skillDraft, setSkillDraft] = useState<SkillDraft | null>(null);
+  const [teachOpen, setTeachOpen] = useState(false);
 
   // Manual create modal state
   const [createOpen, setCreateOpen] = useState(false);
@@ -193,23 +212,14 @@ export function SkillsView() {
     if (!goal.trim()) return;
     setGenerating(true);
     try {
-      const created = await store.request<Skill>({
+      const draft = await store.request<SkillDraft>({
         type: "skill.generate",
         goal: goal.trim(),
         targetApps: selectedApps,
-        assignToAll: genAssignMode === "all",
-        agentIds: genAssignMode === "pick" ? genAgentIds : undefined,
       });
-      setGoal("");
-      setSelectedApps([]);
-      if (created?.id) setSelectedId(created.id);
-      const countText =
-        genAssignMode === "all"
-          ? `and assigned to all ${store.agents.length} agents`
-          : genAssignMode === "pick" && genAgentIds.length > 0
-            ? `and assigned to ${genAgentIds.length} teammate(s)`
-            : "in Skill Factory";
-      store.pushToast("success", `Auto-generated "${created.name}" ${countText}`);
+      setSkillDraft(draft);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Could not generate a skill draft");
     } finally {
       setGenerating(false);
     }
@@ -344,11 +354,14 @@ export function SkillsView() {
                 <Badge tone="purple">Cross-Provider Sync</Badge>
               </div>
               <p className="text-xs text-ink-400 truncate">
-                Store, author, auto-generate, or import skill files (.md, .txt, .pdf, .json, .yaml) — assign to any teammate across all providers.
+                Author or import skills, learn from video/YouTube or a live demo, then review before saving or assigning across providers.
               </p>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            <Button size="sm" variant="secondary" onClick={() => setTeachOpen(true)}>
+              <Video size={14} /> Teach a Skill
+            </Button>
             <Button size="sm" variant="secondary" onClick={() => setImportOpen(true)}>
               <Upload size={14} /> Import files (.md, .txt, .pdf)
             </Button>
@@ -376,7 +389,7 @@ export function SkillsView() {
           >
             <div className="flex flex-wrap items-center gap-2">
               <SubSectionIcon name="sparkles" size="sm" active />
-              <span className="text-xs font-semibold text-ink-100">Auto-Generate Skill from Goal</span>
+              <span className="text-xs font-semibold text-ink-100">Generate a Skill Draft for Review</span>
               <div className="ml-auto flex flex-wrap items-center gap-1 text-[11px]">
                 <span className="text-ink-400 mr-1">Assign to:</span>
                 <button
@@ -436,12 +449,12 @@ export function SkillsView() {
                 className="flex-1 h-8 text-xs"
               />
               <Button type="submit" size="sm" variant="primary" disabled={!goal.trim() || generating}>
-                <Wand2 size={13} /> {generating ? "Generating…" : "Generate skill"}
+                <Wand2 size={13} /> {generating ? "Generating…" : "Generate draft"}
               </Button>
             </div>
 
             <div className="flex flex-wrap items-center gap-1">
-              <span className="text-[10.5px] text-ink-500 mr-1">Include tools:</span>
+              <span className="text-[10.5px] text-ink-500 mr-1" title="These names guide the draft; they do not confirm that a tool is installed or connected.">Tools to consider:</span>
               {QUICK_APPS.map((app) => {
                 const active = selectedApps.includes(app);
                 return (
@@ -995,6 +1008,42 @@ export function SkillsView() {
           </div>
         </div>
       </Modal>
+
+      <TeachSkillModal
+        open={teachOpen}
+        onClose={() => setTeachOpen(false)}
+        onDraft={(draft) => {
+          setTeachOpen(false);
+          setGenAssignMode("none");
+          setGenAgentIds([]);
+          setSkillDraft(draft);
+        }}
+      />
+
+      <SkillDraftReviewModal
+        draft={skillDraft}
+        assignableAgents={store.agents}
+        initialAgentIds={
+          genAssignMode === "all"
+            ? store.agents.map((agent) => agent.id)
+            : genAssignMode === "pick"
+              ? genAgentIds
+              : []
+        }
+        onClose={() => setSkillDraft(null)}
+        onSaved={(saved, assignedAgentIds) => {
+          setSkillDraft(null);
+          setSelectedId(saved.id);
+          setGoal("");
+          setSelectedApps([]);
+          setGenAssignMode("none");
+          setGenAgentIds([]);
+          store.pushToast(
+            "success",
+            `Saved "${saved.name}"${assignedAgentIds.length ? ` and assigned to ${assignedAgentIds.length} teammate(s)` : " to Skill Factory"}`,
+          );
+        }}
+      />
     </div>
   );
 }
@@ -1210,6 +1259,8 @@ function SkillInspector({
         </div>
       </div>
 
+      {skill.learning && <LearningEvidenceSummary learning={skill.learning} />}
+
       {/* Attached Skill Files (.md, .txt, .pdf, .json, .yaml) */}
       <Card className="p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1257,15 +1308,27 @@ function SkillInspector({
                       <span className="uppercase font-mono">{file.format}</span>
                       <span>·</span>
                       <span>{formatBytes(file.size)}</span>
+                      {file.retrievedAt && <><span>·</span><span title={`Retrieved ${file.retrievedAt}`}>Retrieved {new Date(file.retrievedAt).toLocaleDateString()}</span></>}
                     </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
+                  {file.sourceUrl && (
+                    <a
+                      href={file.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      title={`Original source: ${file.sourceUrl}`}
+                      className="inline-flex items-center gap-1 p-1.5 rounded-lg text-[var(--color-accent-soft)] hover:text-ink-100 hover:bg-[var(--chip-hover)] text-[10px]"
+                    >
+                      <ExternalLink size={12} /> Source
+                    </a>
+                  )}
                   <a
                     href={file.url}
                     target="_blank"
                     rel="noreferrer"
-                    title="Open file"
+                    title="Open stored file"
                     className="p-1.5 rounded-lg text-ink-300 hover:text-ink-100 hover:bg-[var(--chip-hover)]"
                   >
                     <ExternalLink size={12} />

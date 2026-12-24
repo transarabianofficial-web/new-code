@@ -1,0 +1,393 @@
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Check, Clock3, FileVideo2, Sparkles } from "lucide-react";
+import type { Agent, Skill, SkillDraft, SkillLearningProvenance } from "@opencrew/contracts";
+import { findSimilarSkills, sameSkillName } from "@opencrew/contracts";
+import { useStore } from "../lib/store";
+import { Button, Input, Modal, Select, Textarea } from "./ui";
+
+const SKILL_CATEGORIES: NonNullable<Skill["category"]>[] = [
+  "engineering",
+  "design",
+  "media",
+  "research",
+  "social",
+  "automation",
+  "security",
+  "general",
+];
+
+export function SkillDraftReviewModal({
+  draft,
+  assignableAgents = [],
+  initialAgentIds = [],
+  onClose,
+  onSaved,
+}: {
+  draft: SkillDraft | null;
+  assignableAgents?: Agent[];
+  initialAgentIds?: string[];
+  onClose: () => void;
+  onSaved: (skill: Skill, assignedAgentIds: string[]) => void;
+}) {
+  const store = useStore();
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [category, setCategory] = useState<NonNullable<Skill["category"]>>("general");
+  const [tagsText, setTagsText] = useState("");
+  const [instructions, setInstructions] = useState("");
+  const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>([]);
+  const [reviewedContentKey, setReviewedContentKey] = useState("");
+  const [reviewedDuplicatesKey, setReviewedDuplicatesKey] = useState("");
+  const [retainLearningEvidence, setRetainLearningEvidence] = useState(true);
+  const [reviewedLearningKey, setReviewedLearningKey] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const initialAssignmentKey = initialAgentIds.join("|");
+  const availableAgentKey = assignableAgents.map((agent) => agent.id).join("|");
+
+  useEffect(() => {
+    if (!draft) return;
+    setName(draft.skill.name);
+    setDescription(draft.skill.description);
+    setCategory(draft.skill.category ?? "general");
+    setTagsText((draft.skill.tags ?? []).join(", "));
+    setInstructions(draft.skill.instructions);
+    const available = new Set(assignableAgents.map((agent) => agent.id));
+    setSelectedAgentIds(initialAgentIds.filter((agentId) => available.has(agentId)));
+    setReviewedContentKey("");
+    setReviewedDuplicatesKey("");
+    setRetainLearningEvidence(true);
+    setReviewedLearningKey("");
+  }, [draft?.skill.id, initialAssignmentKey, availableAgentKey]);
+
+  const tags = useMemo(
+    () => tagsText.split(",").map((tag) => tag.trim().toLowerCase()).filter(Boolean),
+    [tagsText],
+  );
+  const comparableSkill = useMemo<Skill | null>(() => {
+    if (!draft) return null;
+    return { ...draft.skill, name: name.trim(), description: description.trim(), tags };
+  }, [draft?.skill.id, name, description, tags]);
+  const liveMatches = useMemo(
+    () => (comparableSkill ? findSimilarSkills(comparableSkill, store.skills, 4) : []),
+    [comparableSkill, store.skills],
+  );
+  const similarSkills = useMemo(() => {
+    if (!draft) return [];
+    const searchFieldsUnchanged =
+      name.trim() === draft.skill.name &&
+      description.trim() === draft.skill.description &&
+      tagsText === (draft.skill.tags ?? []).join(", ");
+    const combined = searchFieldsUnchanged ? [...draft.similarSkills, ...liveMatches] : liveMatches;
+    return Array.from(new Map(combined.map((skill) => [skill.id, skill])).values()).slice(0, 4);
+  }, [draft?.skill.id, draft?.similarSkills, name, description, tagsText, liveMatches]);
+
+  const exactNameMatch = useMemo(
+    () => store.skills.find((skill) => sameSkillName(skill.name, name)),
+    [store.skills, name],
+  );
+  const contentKey = [name.trim(), description.trim(), category, tagsText.trim(), instructions.trim()].join("\u0000");
+  const learningKey = draft?.skill.learning ? JSON.stringify(draft.skill.learning) : "";
+  const duplicateReviewKey = `${contentKey}\u0000${similarSkills.map((skill) => skill.id).join("\u0001")}`;
+  const contentReviewed = reviewedContentKey === contentKey;
+  const learningReviewed = !retainLearningEvidence || !learningKey || reviewedLearningKey === learningKey;
+  const duplicatesReviewed = reviewedDuplicatesKey === duplicateReviewKey;
+  const canSave = Boolean(
+    draft &&
+      name.trim() &&
+      contentReviewed &&
+      learningReviewed &&
+      !exactNameMatch &&
+      (similarSkills.length === 0 || duplicatesReviewed) &&
+      !saving,
+  );
+
+  const toggleAgent = (agentId: string) => {
+    setSelectedAgentIds((current) =>
+      current.includes(agentId) ? current.filter((id) => id !== agentId) : [...current, agentId],
+    );
+  };
+
+  const saveReviewedDraft = async () => {
+    if (!draft || !canSave) return;
+    setSaving(true);
+    let saved: Skill;
+    try {
+      saved = await store.request<Skill>({
+        type: "skill.upsert",
+        skill: {
+          name: name.trim(),
+          description: description.trim(),
+          category,
+          tags,
+          instructions: instructions.trim(),
+          targets: draft.skill.targets,
+          autoGenerated: true,
+          ...(retainLearningEvidence && draft.skill.learning ? { learning: draft.skill.learning } : {}),
+        },
+      });
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Could not save the reviewed skill");
+      setSaving(false);
+      return;
+    }
+
+    const agentIds = Array.from(new Set(selectedAgentIds.filter((id) => assignableAgents.some((agent) => agent.id === id))));
+    if (agentIds.length > 0) {
+      try {
+        await store.request({ type: "skill.assign", skillId: saved.id, agentIds });
+      } catch (err) {
+        store.pushToast(
+          "error",
+          `Saved "${saved.name}", but assignment failed: ${err instanceof Error ? err.message : "unknown error"}`,
+        );
+        onSaved(saved, []);
+        setSaving(false);
+        return;
+      }
+    }
+
+    onSaved(saved, agentIds);
+    setSaving(false);
+  };
+
+  return (
+    <Modal
+      open={Boolean(draft)}
+      onClose={() => {
+        if (!saving) onClose();
+      }}
+      title={draft?.skill.learning ? "Review learned skill" : "Review generated skill"}
+      width="max-w-3xl"
+    >
+      {draft && (
+        <div className="space-y-4">
+          <div className="flex items-start gap-3 rounded-xl border border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10 p-3">
+            <Sparkles size={16} className="mt-0.5 shrink-0 text-[var(--color-accent-soft)]" />
+            <div>
+              <div className="text-sm font-semibold text-ink-100">This is a draft — nothing has been saved or assigned yet.</div>
+              <p className="mt-1 text-xs leading-relaxed text-ink-300">
+                Review and generalize the proposal. Keep the reusable use case, required inputs, repeatable method, and checks; remove one-off names, IDs, customer details, dates, and project facts.
+              </p>
+            </div>
+          </div>
+
+          {draft.skill.learning && (
+            <>
+              <LearningEvidenceSummary learning={draft.skill.learning} />
+              <div className="space-y-2 rounded-xl border border-[var(--line-subtle)] bg-[var(--chip-bg)] p-3">
+                <label className="flex cursor-pointer items-start gap-2 text-xs leading-relaxed text-ink-300">
+                  <input type="checkbox" checked={retainLearningEvidence} onChange={(event) => setRetainLearningEvidence(event.target.checked)} className="mt-0.5 accent-[var(--color-accent)]" />
+                  <span>Retain this compact source metadata, timecodes, and text evidence with the saved skill. Raw video/audio/screen captures are not retained.</span>
+                </label>
+                {retainLearningEvidence && (
+                  <label className="flex cursor-pointer items-start gap-2 text-xs leading-relaxed text-ink-300">
+                    <input type="checkbox" checked={reviewedLearningKey === learningKey} onChange={(event) => setReviewedLearningKey(event.target.checked ? learningKey : "")} className="mt-0.5 accent-[var(--color-accent)]" />
+                    <span>I reviewed the source evidence and timecodes and confirmed they do not retain private or one-off details I want removed.</span>
+                  </label>
+                )}
+              </div>
+            </>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="text-xs font-medium text-ink-300" htmlFor="skill-draft-name">Skill name</label>
+              <Input id="skill-draft-name" value={name} onChange={(event) => setName(event.target.value)} className="mt-1" autoFocus />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-ink-300" htmlFor="skill-draft-category">Category</label>
+              <Select
+                id="skill-draft-category"
+                value={category}
+                onChange={(event) => setCategory(event.target.value as NonNullable<Skill["category"]>)}
+                className="mt-1 w-full"
+              >
+                {SKILL_CATEGORIES.map((value) => (
+                  <option key={value} value={value}>{value[0]!.toUpperCase() + value.slice(1)}</option>
+                ))}
+              </Select>
+            </div>
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-ink-300" htmlFor="skill-draft-description">Description / when to use</label>
+            <Input id="skill-draft-description" value={description} onChange={(event) => setDescription(event.target.value)} className="mt-1" />
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-ink-300" htmlFor="skill-draft-tags">Tags (comma-separated)</label>
+            <Input id="skill-draft-tags" value={tagsText} onChange={(event) => setTagsText(event.target.value)} className="mt-1" />
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-ink-300" htmlFor="skill-draft-instructions">Reusable method and verification checks</label>
+            <Textarea
+              id="skill-draft-instructions"
+              value={instructions}
+              onChange={(event) => setInstructions(event.target.value)}
+              rows={12}
+              className="mt-1 font-mono text-xs leading-relaxed"
+            />
+          </div>
+
+          {similarSkills.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-amber-200">
+                <AlertTriangle size={14} /> Compare with existing skills before saving
+              </div>
+              <div className="space-y-1.5">
+                {similarSkills.map((skill) => (
+                  <div key={skill.id} className="rounded-lg border border-amber-200/10 bg-black/10 px-2.5 py-2">
+                    <div className="text-xs font-medium text-ink-100">{skill.name}</div>
+                    <div className="mt-0.5 text-[11px] text-ink-400">{skill.description || "No description"}</div>
+                  </div>
+                ))}
+              </div>
+              {exactNameMatch ? (
+                <p className="text-xs text-rose-300">
+                  A skill with this name already exists. Rename this draft or cancel and update the existing skill instead.
+                </p>
+              ) : (
+                <label className="flex cursor-pointer items-start gap-2 text-xs leading-relaxed text-ink-300">
+                  <input
+                    type="checkbox"
+                    checked={duplicatesReviewed}
+                    onChange={(event) => setReviewedDuplicatesKey(event.target.checked ? duplicateReviewKey : "")}
+                    className="mt-0.5 accent-[var(--color-accent)]"
+                  />
+                  <span>I compared these suggestions and confirmed this draft adds a meaningfully different reusable method.</span>
+                </label>
+              )}
+            </div>
+          )}
+
+          {assignableAgents.length > 0 && (
+            <div className="space-y-2">
+              <div>
+                <div className="text-xs font-medium text-ink-300">Assign after saving</div>
+                <p className="mt-0.5 text-[11px] text-ink-500">Leave everyone unchecked to save it only in Skill Factory.</p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {assignableAgents.map((agent) => {
+                  const selected = selectedAgentIds.includes(agent.id);
+                  return (
+                    <button
+                      key={agent.id}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={selected}
+                      onClick={() => toggleAgent(agent.id)}
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs transition-colors ${
+                        selected
+                          ? "border-[var(--color-accent)]/45 bg-[var(--color-accent)]/20 text-ink-100"
+                          : "border-[var(--line-subtle)] bg-[var(--chip-bg)] text-ink-400 hover:text-ink-100"
+                      }`}
+                    >
+                      {selected ? <Check size={12} /> : <span className="w-3" />}
+                      <span>{agent.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-[var(--line-subtle)] bg-[var(--chip-bg)] p-3 text-xs leading-relaxed text-ink-300">
+            <input
+              type="checkbox"
+              checked={contentReviewed}
+              onChange={(event) => setReviewedContentKey(event.target.checked ? contentKey : "")}
+              className="mt-0.5 accent-[var(--color-accent)]"
+            />
+            <span>I reviewed this version: it describes a reusable use case, useful inputs, a repeatable method, and verifiable checks, with one-off facts removed.</span>
+          </label>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line-subtle)] pt-3">
+            <span className="text-[11px] text-ink-500">
+              {selectedAgentIds.length > 0 ? `Will assign to ${selectedAgentIds.length} teammate(s)` : "Will remain unassigned"}
+            </span>
+            <div className="flex gap-2">
+              <Button variant="ghost" disabled={saving} onClick={onClose}>Discard draft</Button>
+              <Button variant="primary" disabled={!canSave} onClick={() => void saveReviewedDraft()}>
+                {saving ? "Saving…" : "Save reviewed skill"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+export function LearningEvidenceSummary({ learning }: { learning: SkillLearningProvenance }) {
+  const sourceLabel = learning.source === "local-video"
+    ? "Local video"
+    : learning.source === "youtube"
+      ? "YouTube video"
+      : "Live desktop demonstration";
+  const transcriptLabel = learning.transcriptSource?.replaceAll("-", " ") ?? "none available";
+  const evidence = learning.evidence.slice(0, 12);
+  const timecode = (seconds?: number) => {
+    if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return "No timestamp";
+    const total = Math.floor(seconds);
+    const hours = Math.floor(total / 3_600);
+    const minutes = Math.floor((total % 3_600) / 60);
+    const rest = total % 60;
+    return hours > 0
+      ? `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`
+      : `${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
+  };
+  return (
+    <section className="space-y-3 rounded-xl border border-sky-400/25 bg-sky-500/5 p-3">
+      <div className="flex items-start gap-2">
+        <FileVideo2 size={15} className="mt-0.5 shrink-0 text-sky-300" />
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-semibold text-sky-100">Learning evidence · {sourceLabel}</div>
+          <div className="mt-0.5 break-words text-[11px] text-ink-300">
+            {learning.title || learning.sourceName || "Untitled source"}
+            {learning.channelName ? ` · ${learning.channelName}` : ""}
+            {learning.durationSeconds ? ` · ${Math.floor(learning.durationSeconds / 60)}m ${Math.floor(learning.durationSeconds % 60)}s` : ""}
+          </div>
+          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+            {learning.sourceUrl && <a href={learning.sourceUrl} target="_blank" rel="noreferrer" className="break-all text-[11px] text-sky-300 underline underline-offset-2">Open original source</a>}
+            {learning.channelUrl && <a href={learning.channelUrl} target="_blank" rel="noreferrer" className="break-all text-[11px] text-sky-300 underline underline-offset-2">Open channel</a>}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-ink-400">
+            <span>{learning.analyzedFrameCount} frame(s) visually analyzed of {learning.capturedFrameCount} captured</span>
+            <span>Transcript: {transcriptLabel}</span>
+            <span>Analyzed {new Date(learning.analyzedAt).toLocaleString()}</span>
+          </div>
+        </div>
+      </div>
+
+      {evidence.length > 0 && (
+        <details className="rounded-lg border border-[var(--line-subtle)] bg-black/10 p-2">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11px] font-medium text-ink-200">
+            <Clock3 size={12} /> Evidence and timecodes ({learning.evidence.length})
+          </summary>
+          <ol className="mt-2 max-h-48 space-y-1.5 overflow-y-auto pr-1">
+            {evidence.map((item, index) => (
+              <li key={`${item.kind}-${item.timestampSeconds ?? "none"}-${index}`} className="rounded-md bg-black/10 px-2 py-1.5 text-[10.5px] leading-relaxed text-ink-300">
+                <span className="mr-1.5 font-mono text-sky-300">{timecode(item.timestampSeconds)}</span>
+                <span className="mr-1 uppercase text-ink-500">{item.kind}</span>
+                {item.text}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+
+      {learning.limitations.length > 0 && (
+        <div className="rounded-lg border border-amber-400/25 bg-amber-500/5 px-2.5 py-2">
+          <div className="mb-1 flex items-center gap-1.5 text-[10.5px] font-semibold text-amber-200">
+            <AlertTriangle size={12} /> Signals and limits to verify
+          </div>
+          <ul className="list-disc space-y-0.5 pl-4 text-[10.5px] leading-relaxed text-amber-100/80">
+            {learning.limitations.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}

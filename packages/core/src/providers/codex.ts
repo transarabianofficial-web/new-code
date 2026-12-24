@@ -31,6 +31,7 @@ export class CodexAdapter implements ProviderAdapter {
 
   async run(ctx: RunContext): Promise<RunResult> {
     const args = ["exec", "--json", "--skip-git-repo-check"];
+    if (ctx.toolPolicy === "deny") args.push("--sandbox", "read-only", "--ephemeral");
     let model = ctx.agent.model;
     if (model.startsWith("ollama/")) {
       model = model.slice("ollama/".length);

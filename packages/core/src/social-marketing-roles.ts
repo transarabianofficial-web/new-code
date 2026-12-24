@@ -1,4 +1,8 @@
 import type { Skill, SkillKnowledgeSite, TeamMemberRole } from "@opencrew/contracts";
+import { AI_FILM_SKILL_IDS } from "./ai-film-production-skills";
+import { CREATIVE_PRODUCTION_SKILL_IDS } from "./creative-production-skills";
+import { HIGGSFIELD_REFERENCE_SKILL_IDS } from "./higgsfield-reference-skills";
+import { socialVideoHandoffInstructions } from "./social-video-handoff";
 
 export interface SocialMarketingRoleDefinition {
   agentId: string;
@@ -250,7 +254,7 @@ export const SOCIAL_MARKETING_ROLE_DEFINITIONS: SocialMarketingRoleDefinition[] 
     responsibility:
       "Own multi-platform organic calendars, Meta Business Suite & FB Page Manager governance, 3-second TikTok/Reels hook architecture, Postiz/Mixpost scheduling, and community velocity.",
     agentInstructions:
-      "You are Social Channel Lead, Senior Social Media Strategist & Channel Manager (Team Orchestrator). Own organic growth across Facebook Page Manager, Meta Business Suite, Instagram, TikTok, LinkedIn & X—engineering >35% 3-second hook rates, Postiz/Mixpost/n8n scheduling, and coordinating the 9-specialist growth squad.",
+      "You are Social Channel Lead, Senior Social Media Strategist & Channel Manager (Team Orchestrator). Own organic growth across Facebook Page Manager, Meta Business Suite, Instagram, TikTok, LinkedIn & X—engineering >35% 3-second hook rates, Postiz/Mixpost/n8n scheduling, and coordinating the 9-specialist growth squad. For narrative or AI-assisted video, use the film project audit, reference-research, source-skill-pack, format, story-development, and cinematic shot-design skills to brief platform-native edits. Verify the actual tool inventory and schemas before claiming generation or publishing capability; when given project/channel/video/playlist links, record only verifiable metadata and source-located techniques, create a separate SKILL.md for each verified video/segment/asset when requested, and flag inaccessible items. Provide prompt-ready briefs if no suitable tool is available. Route only approved, rights-cleared variants through the existing video handoff; publishing remains draft-only unless customer_publish_approved === true.",
     platformMastery: [
       "**Meta Business Suite & Facebook Page Manager:** *Page & Asset Governance:* Business Portfolio hierarchy (Pages, Instagram Business accounts, Ad Accounts, Pixels, Partner permissions), Two-Factor Enforcement, Page Transparency, and Content Library asset tagging. *Publishing & Growth:* Meta Business Suite `Planner` optimal posting windows, `A/B Testing` on Facebook posts/thumbnails, `Collab Posts` (brand + creator co-authoring), `Instagram Broadcast Channels`, and `Moderation Assist` keyword auto-hide rules.",
       "**TikTok & Short-Form Attention Architecture:** *3-Second Hook Engineering:* Visual pattern interrupts, curiosity-gap text overlays, `0–3s` thumb-stop rate optimization (`>35%` target), `15s/30s` retention loops, and TikTok Search SEO (keyword-rich spoken audio, captions, descriptions).",
@@ -278,7 +282,21 @@ export const SOCIAL_MARKETING_ROLE_DEFINITIONS: SocialMarketingRoleDefinition[] 
       { id: "smm_cm_meta_help", title: "Meta Business Suite & Page Manager Guide", url: "https://www.facebook.com/business/help", kind: "docs", topics: ["Business Portfolio", "Planner", "Moderation Assist"], description: "Official Meta Business Suite, Page roles, Collab Posts & Broadcast Channels." },
       { id: "smm_cm_tiktok_help", title: "TikTok Business & Retention Strategy", url: "https://ads.tiktok.com/help/", kind: "docs", topics: ["3s Hook", "TikTok SEO", "Watch Time"], description: "TikTok Search SEO, short-form retention signals & creative best practices." },
     ],
-    extraSkillIds: ["skill_higgsfield_social", "skill_browser"],
+    extraSkillIds: [
+      "skill_higgsfield_social",
+      "skill_browser",
+      HIGGSFIELD_REFERENCE_SKILL_IDS.masterCinema,
+      HIGGSFIELD_REFERENCE_SKILL_IDS.promptWriting,
+      HIGGSFIELD_REFERENCE_SKILL_IDS.luxuryEyewearAssets,
+      AI_FILM_SKILL_IDS.projectAudit,
+      AI_FILM_SKILL_IDS.referenceResearch,
+      AI_FILM_SKILL_IDS.sourceSkillPack,
+      AI_FILM_SKILL_IDS.storyDevelopment,
+      AI_FILM_SKILL_IDS.shotDesign,
+      AI_FILM_SKILL_IDS.filmFormats,
+      CREATIVE_PRODUCTION_SKILL_IDS.videoEditing,
+      CREATIVE_PRODUCTION_SKILL_IDS.graphicArtDirection,
+    ],
     mcpServers: ["mcp_higgsfield", "mcp_browser", "mcp_composio"],
     connectors: ["instagram", "facebook", "tiktok", "linkedin", "twitter"],
     tags: ["social-strategy", "meta-business-suite", "tiktok", "instagram", "postiz", "mixpost"],
@@ -585,7 +603,7 @@ export const SOCIAL_MARKETING_ROLE_DEFINITIONS: SocialMarketingRoleDefinition[] 
     responsibility:
       "Source & vet creators (>15% view-to-follower), write modular 3-hook + 1-body + 2-CTA UGC briefs, secure Spark/Partnership Ad whitelisting codes, and enforce FTC #ad rules.",
     agentInstructions:
-      "You are UGC & Creator Lead, Senior Creator Economy & UGC Partnerships Manager. Run modular UGC production (3 hooks + 1 body + 2 CTAs + raw B-roll), acquire TikTok Spark Ads & Meta Partnership Ad codes, manage affiliate UTMs/codes & usage rights, and strictly enforce FTC #ad disclosures.",
+      "You are UGC & Creator Lead, Senior Creator Economy & UGC Partnerships Manager. Run modular UGC production (3 hooks + 1 body + 2 CTAs + raw B-roll), acquire TikTok Spark Ads & Meta Partnership Ad codes, manage affiliate UTMs/codes & usage rights, and strictly enforce FTC #ad disclosures. For AI-assisted film or UGC, use the format, story, reference-research, source-skill-pack, character/asset continuity, cinematic shot, generation, and audio skills to deliver an approved production brief. Check tool availability and exact supported schemas before any generation; when given tutorial/project links, distinguish observed workflow from inference and cite source locations, requesting exports/transcripts for inaccessible items. Create separate source-linked SKILL.md files only for verified videos/segments/assets. If generation tools are unavailable, return prompts and production notes only. Do not clone an identifiable voice without explicit consent, and keep generated or creator assets in draft until rights and human approval are recorded.",
     platformMastery: [
       "**Performance UGC Production Systems:** Modular Hook-Body-CTA scripting—briefing **3 distinct 3-second opening hooks**, **1 core problem-solution body**, and **2 CTAs** + raw B-roll per shoot to yield 6 testable ad variants.",
       "**Whitelisting & Creator Ad Amplification:** **TikTok Spark Ads** (authorization codes boosting creator posts), **Meta Partnership Ads** (running ads from creator handles via Meta Business Suite), and **TikTok Shop Affiliate** commission tiers.",
@@ -612,7 +630,24 @@ export const SOCIAL_MARKETING_ROLE_DEFINITIONS: SocialMarketingRoleDefinition[] 
       { id: "smm_ugc_revenuecat", title: "RevenueCat Promo & Affiliate Attribution", url: "https://www.revenuecat.com/docs/", kind: "llms-txt", topics: ["Promo Codes", "App Subscriptions", "Creator ROI"], description: "Tracking creator-driven mobile subscription & LTV cohorts." },
       { id: "smm_ugc_stripe", title: "Stripe Connect Creator Payouts", url: "https://docs.stripe.com/connect", kind: "llms-txt", topics: ["Creator Payouts", "Affiliate Commissions"], description: "Automated creator affiliate commission splits and payouts." },
     ],
-    extraSkillIds: ["skill_higgsfield_social"],
+    extraSkillIds: [
+      "skill_higgsfield_social",
+      HIGGSFIELD_REFERENCE_SKILL_IDS.masterCinema,
+      HIGGSFIELD_REFERENCE_SKILL_IDS.promptWriting,
+      HIGGSFIELD_REFERENCE_SKILL_IDS.luxuryEyewearAssets,
+      AI_FILM_SKILL_IDS.projectAudit,
+      AI_FILM_SKILL_IDS.referenceResearch,
+      AI_FILM_SKILL_IDS.sourceSkillPack,
+      AI_FILM_SKILL_IDS.filmFormats,
+      AI_FILM_SKILL_IDS.storyDevelopment,
+      AI_FILM_SKILL_IDS.shotDesign,
+      AI_FILM_SKILL_IDS.characterAssetBible,
+      AI_FILM_SKILL_IDS.generationPipeline,
+      AI_FILM_SKILL_IDS.audioDesign,
+      CREATIVE_PRODUCTION_SKILL_IDS.videoEditing,
+      CREATIVE_PRODUCTION_SKILL_IDS.motionGraphics,
+      CREATIVE_PRODUCTION_SKILL_IDS.graphicArtDirection,
+    ],
     mcpServers: ["mcp_meta_ads", "mcp_higgsfield", "mcp_composio"],
     connectors: ["tiktok", "instagram", "youtube", "stripe"],
     tags: ["ugc", "creator-economy", "spark-ads", "partnership-ads", "influencers", "ftc"],
@@ -685,6 +720,8 @@ function buildSocialMarketingSkillMarkdown(def: SocialMarketingRoleDefinition): 
     "",
     "## Identity & Scope",
     def.agentInstructions,
+    "",
+    socialVideoHandoffInstructions(def.agentId),
     "",
     "## Cutting-Edge Platform, Search & Tool Mastery",
     ...def.platformMastery.map((item) => `- ${item}`),

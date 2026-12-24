@@ -12,6 +12,7 @@ import {
   Users,
 } from "lucide-react";
 import {
+  DEFAULT_YOUTUBE_CHANNEL_BRIEF,
   TEAM_CATEGORIES,
   type AgentTeam,
   type Attachment,
@@ -22,10 +23,12 @@ import {
   type TeamOnlineResource,
   type TeamRun,
   type TeamRunPhase,
+  type YouTubeChannelBrief,
 } from "@opencrew/contracts";
 import { useStore } from "../lib/store";
 import { cx } from "../lib/format";
 import { TeamChatBox } from "../components/TeamChatBox";
+import { Markdown } from "../lib/markdown";
 import {
   AGENT_AVATARS,
   Avatar,
@@ -92,6 +95,15 @@ const DOMAIN_META: Record<
       "Publish Technical SEO JSON-LD + /llms.txt AEO/GEO structure and verify GA4/Search Console attribution.",
     ],
   },
+  "video-production": {
+    label: "YouTube Video Production",
+    icon: "design",
+    badge: "yellow",
+    sampleGoals: [
+      "Build a fresh video concept pipeline from a topic I provide, and pause for my explicit selection and approval at every stage.",
+      "Plan a YouTube video about a topic I provide; do not assume channel details or write a script before the research gate is approved.",
+    ],
+  },
   custom: {
     label: "Custom Team",
     icon: "teams",
@@ -101,6 +113,15 @@ const DOMAIN_META: Record<
     ],
   },
 };
+
+const YOUTUBE_PIPELINE_STAGES = [
+  { id: "stage_1", label: "Ideas", checklist: ["Exactly 20 scored ideas across six patterns", "Top 3 recommendations", "Select one Idea ID"] },
+  { id: "stage_2", label: "Packaging", checklist: ["10 title options and five title-thumbnail pairs", "Honest, clear promise", "Lock one title and thumbnail"] },
+  { id: "stage_3", label: "Retention", checklist: ["Proof-of-promise 20-second hook", "Seven beats and retention fixes", "Research queries included; no full script"] },
+  { id: "stage_4", label: "Research", checklist: ["Claims have sources, dates, scope, and labels", "Unverified claims are flagged", "No invented sources or facts"] },
+  { id: "stage_5", label: "Script & Shoot", checklist: ["Approved package and outline are followed", "Claims are confirmed or softened", "Scene-by-scene shoot plan and flags included"] },
+  { id: "stage_6", label: "Performance", checklist: ["Uses supplied analytics and states sample limits", "Separates packaging from content", "No more than three actions; 2–3 learnings"] },
+] as const;
 
 const ROLE_META: Record<TeamMemberRole, { label: string; tone: "blue" | "purple" | "green" | "yellow" | "neutral" }> = {
   orchestrator: { label: "Orchestrator", tone: "blue" },
@@ -159,7 +180,7 @@ export function TeamsView() {
   const [enteredTeamId, setEnteredTeamId] = useState<string | null>(() =>
     store.view.kind === "teams" && store.view.teamId ? store.view.teamId : null,
   );
-  const [tab, setTab] = useState<"loop" | "members" | "roles" | "principles" | "online">("loop");
+  const [tab, setTab] = useState<"loop" | "brief" | "members" | "roles" | "principles" | "online">("loop");
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [memberRoleFilter, setMemberRoleFilter] = useState<"all" | TeamMemberRole>("all");
 
@@ -174,6 +195,11 @@ export function TeamsView() {
   const [goalInput, setGoalInput] = useState("");
   const [maxRounds, setMaxRounds] = useState(3);
   const [launchingLoop, setLaunchingLoop] = useState(false);
+  const [channelBriefDraft, setChannelBriefDraft] = useState<YouTubeChannelBrief>(structuredClone(DEFAULT_YOUTUBE_CHANNEL_BRIEF));
+  const [savingChannelBrief, setSavingChannelBrief] = useState(false);
+  const [stageFeedback, setStageFeedback] = useState("");
+  const [performanceDataDraft, setPerformanceDataDraft] = useState("");
+  const [stageDecisionBusy, setStageDecisionBusy] = useState(false);
 
   // Team Scope: Whole Team (null) vs Individual Member 1-on-1 (agentId)
   const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
@@ -249,15 +275,18 @@ export function TeamsView() {
 
   const enterTeam = (
     teamId: string,
-    nextTab: "loop" | "members" | "roles" | "principles" | "online" = "loop",
+    nextTab: "loop" | "brief" | "members" | "roles" | "principles" | "online" = "loop",
     memberId: string | null = null,
   ) => {
+    const team = store.teams.find((item) => item.id === teamId);
+    const safeTab = nextTab === "brief" && team?.domain !== "video-production" ? "loop" : nextTab;
+    const safeMemberId = team?.members.some((member) => member.agentId === memberId) ? memberId : null;
     setSelectedTeamId(teamId);
     setEnteredTeamId(teamId);
-    setTab(nextTab);
-    setFocusedMemberId(memberId);
-    if (memberId) {
-      void handleOpenMember(memberId, teamId);
+    setTab(safeTab);
+    setFocusedMemberId(safeMemberId);
+    if (safeMemberId) {
+      void handleOpenMember(safeMemberId, teamId);
     }
     store.setView({ kind: "teams", teamId });
   };
@@ -287,6 +316,9 @@ export function TeamsView() {
     setMaxRounds(selectedTeam.principles.maxRounds);
     setRulesDraft(selectedTeam.principles.harnessRules);
     setChecklistDraft(selectedTeam.qualityChecklist);
+    if (selectedTeam.domain === "video-production") {
+      setChannelBriefDraft(structuredClone(selectedTeam.channelBrief ?? DEFAULT_YOUTUBE_CHANNEL_BRIEF));
+    }
   }, [selectedTeam?.id, selectedTeam?.updatedAt]);
 
   useEffect(() => {
@@ -317,6 +349,46 @@ export function TeamsView() {
   }, [store.teamRuns, selectedTeam]);
 
   const activeRun = teamRuns[0] ?? null;
+  const activeVideoStageEntry = activeRun?.currentStageId
+    ? [...activeRun.entries].reverse().find((entry) => entry.stageId === activeRun.currentStageId) ?? null
+    : null;
+  const activeVideoHandoffEntry = activeVideoStageEntry ?? (activeRun?.awaitingPerformanceData
+    ? [...activeRun.entries].reverse().find((entry) => entry.stageId === "stage_5") ?? null
+    : null);
+  const activeVideoStageNumber = activeRun?.currentStageId ? Number(activeRun.currentStageId.match(/\d+/)?.[0] ?? 0) : 0;
+  const activeVideoStageMeta = YOUTUBE_PIPELINE_STAGES.find((stage) => stage.id === activeRun?.currentStageId);
+  const videoPipelineBusy = teamRuns.some((run) => run.status === "running" || run.status === "waiting-approval" || run.awaitingPerformanceData);
+
+  const updateBriefRoot = (key: "channel_name" | "niche", value: string) => {
+    setChannelBriefDraft((current) => ({ ...current, [key]: value }));
+  };
+  const updateBriefAudience = (key: keyof YouTubeChannelBrief["target_audience"], value: string) => {
+    setChannelBriefDraft((current) => ({
+      ...current,
+      target_audience: { ...current.target_audience, [key]: value },
+    }));
+  };
+  const updateBriefConstraint = (key: keyof YouTubeChannelBrief["constraints"], value: string) => {
+    setChannelBriefDraft((current) => ({
+      ...current,
+      constraints: { ...current.constraints, [key]: value },
+    }));
+  };
+  const updateBriefBenchmark = (key: "avg_views" | "avg_ctr" | "avg_avd", value: string) => {
+    setChannelBriefDraft((current) => ({
+      ...current,
+      benchmarks: { ...current.benchmarks, [key]: value },
+    }));
+  };
+  const updateBriefLines = (key: "top_performing_videos" | "past_learnings", value: string) => {
+    setChannelBriefDraft((current) => ({
+      ...current,
+      benchmarks: {
+        ...current.benchmarks,
+        [key]: value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+      },
+    }));
+  };
 
   const availableNonMembers = useMemo(() => {
     if (!selectedTeam) return [];
@@ -339,6 +411,12 @@ export function TeamsView() {
     () => (focusedMember ? store.agents.find((a) => a.id === focusedMember.agentId) ?? null : null),
     [store.agents, focusedMember],
   );
+  const focusedSkillIds = useMemo(
+    () => focusedAgent
+      ? Array.from(new Set([...(focusedAgent.skills ?? []), ...(focusedMember?.focusSkillIds ?? [])]))
+      : [],
+    [focusedAgent, focusedMember],
+  );
 
   const memberMessages = useMemo(() => {
     if (!memberChatConvId) return [];
@@ -348,7 +426,13 @@ export function TeamsView() {
   const handleOpenMember = async (agentId: string, explicitTeamId?: string) => {
     const targetTeamId = explicitTeamId ?? selectedTeam?.id;
     if (!targetTeamId) return;
+    const targetTeam = store.teams.find((team) => team.id === targetTeamId);
     setFocusedMemberId(agentId);
+    setMemberChatConvId(null);
+    if (targetTeam?.domain === "video-production") {
+      setOpeningMemberChat(false);
+      return;
+    }
     setOpeningMemberChat(true);
     try {
       const res = await store.request<{ conversation: { id: string } }>({
@@ -518,6 +602,76 @@ export function TeamsView() {
     }
   };
 
+  const handleSaveChannelBrief = async () => {
+    if (!selectedTeam || selectedTeam.domain !== "video-production") return;
+    setSavingChannelBrief(true);
+    try {
+      const normalized: YouTubeChannelBrief = {
+        channel_name: channelBriefDraft.channel_name.trim(),
+        niche: channelBriefDraft.niche.trim(),
+        target_audience: Object.fromEntries(
+          Object.entries(channelBriefDraft.target_audience).map(([key, value]) => [key, value.trim()]),
+        ) as YouTubeChannelBrief["target_audience"],
+        constraints: Object.fromEntries(
+          Object.entries(channelBriefDraft.constraints).map(([key, value]) => [key, value.trim()]),
+        ) as YouTubeChannelBrief["constraints"],
+        benchmarks: {
+          avg_views: channelBriefDraft.benchmarks.avg_views.trim(),
+          avg_ctr: channelBriefDraft.benchmarks.avg_ctr.trim(),
+          avg_avd: channelBriefDraft.benchmarks.avg_avd.trim(),
+          top_performing_videos: channelBriefDraft.benchmarks.top_performing_videos.map((item) => item.trim()).filter(Boolean),
+          past_learnings: channelBriefDraft.benchmarks.past_learnings.map((item) => item.trim()).filter(Boolean),
+        },
+      };
+      await store.request({
+        type: "team.update",
+        id: selectedTeam.id,
+        patch: { channelBrief: normalized },
+      });
+      setChannelBriefDraft(normalized);
+      store.pushToast("success", "Saved the channel brief for future production runs");
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Failed to save the channel brief");
+    } finally {
+      setSavingChannelBrief(false);
+    }
+  };
+
+  const handleStageDecision = async (decision: "approve" | "revise" | "submit-performance", explicitFeedback?: string) => {
+    if (!activeRun) return;
+    const feedback = explicitFeedback ?? (decision === "submit-performance" ? performanceDataDraft : stageFeedback);
+    setStageDecisionBusy(true);
+    try {
+      await store.request({
+        type: "team.stageDecision",
+        runId: activeRun.id,
+        decision,
+        feedback: feedback.trim() || undefined,
+      });
+      if (decision === "submit-performance") setPerformanceDataDraft("");
+      else setStageFeedback("");
+      store.pushToast("success", decision === "revise" ? "Sent revision notes to the current specialist" : decision === "submit-performance" ? "Started the post-publish performance review" : "Approved the handoff and advanced the pipeline");
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Unable to update the production stage");
+    } finally {
+      setStageDecisionBusy(false);
+    }
+  };
+
+  const handlePerformanceFile = async (file?: File) => {
+    if (!file) return;
+    if (!/\.(csv|json)$/i.test(file.name)) {
+      store.pushToast("error", "Upload a CSV or JSON analytics file");
+      return;
+    }
+    try {
+      setPerformanceDataDraft(await file.text());
+      store.pushToast("success", `Loaded analytics from ${file.name}`);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Could not read analytics file");
+    }
+  };
+
   const handleImportUrl = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTeam || !importUrl.trim()) return;
@@ -526,12 +680,11 @@ export function TeamsView() {
       const res = await store.request<{ skills: { name: string }[] }>({
         type: "skill.importFromUrl",
         url: importUrl.trim(),
-        teamId: selectedTeam.id,
       });
       setImportUrl("");
       store.pushToast(
         "success",
-        `Imported ${res.skills.length} SKILL.md bundle(s) and equipped ${selectedTeam.name}`,
+        `Imported ${res.skills.length} SKILL.md bundle(s) to Skill Factory for review; nothing was assigned.`,
       );
     } catch (err) {
       store.pushToast("error", err instanceof Error ? err.message : "GitHub/GitLab skill import failed");
@@ -544,12 +697,27 @@ export function TeamsView() {
     if (!selectedTeam) return;
     setInstallingId(res.id);
     try {
-      await store.request({
+      const result = await store.request<{ installedSkills?: { id: string }[] }>({
         type: "team.installResource",
         teamId: selectedTeam.id,
         resourceId: res.id,
       });
-      store.pushToast("success", `Attached "${res.title}" to ${selectedTeam.name}`);
+      if (res.kind === "github-reference" || res.kind === "public-api") {
+        const referenceType = res.kind === "public-api" ? "public API reference" : "GitHub reference";
+        store.pushToast(
+          "success",
+          res.skillId
+            ? `Added the ${referenceType} and equipped its OpenCrew skill on ${selectedTeam.name}.`
+            : `Added the ${referenceType} to ${selectedTeam.name}; no repository code was downloaded or executed.`,
+        );
+      } else if (res.kind === "skill-repo" && !res.skillId) {
+        store.pushToast(
+          "success",
+          `Imported ${result.installedSkills?.length ?? 0} skill(s) to Skill Factory for review; nothing was assigned.`,
+        );
+      } else {
+        store.pushToast("success", `Attached "${res.title}" to ${selectedTeam.name}`);
+      }
     } catch (err) {
       store.pushToast("error", err instanceof Error ? err.message : "Failed to install resource");
     } finally {
@@ -616,6 +784,7 @@ export function TeamsView() {
         if (cat.id === "accounting") return t.domain === "accounting";
         if (cat.id === "graphic-design") return t.domain === "graphic-design";
         if (cat.id === "social-media-marketing") return t.domain === "social-media-marketing";
+        if (cat.id === "video-production") return t.domain === "video-production";
         return t.domain === "custom";
       });
       return { category: cat, teams };
@@ -651,7 +820,7 @@ export function TeamsView() {
             <EmptyState
               icon={<SubSectionIcon name="teams" size="md" active />}
               title="No agent teams yet"
-              body="Create a custom team or provision the prebuilt Engineering, Data Analysis, Accounting, and Graphic Design crews."
+              body="Create a custom team or provision the prebuilt Engineering, Data Analysis, Accounting, Graphic Design, Social Media, and YouTube Video Production crews."
               action={
                 <Button variant="primary" onClick={() => void store.request({ type: "team.seedBuiltins" })}>
                   Provision Prebuilt Teams
@@ -755,6 +924,7 @@ export function TeamsView() {
                               <div className="flex flex-wrap items-center gap-1.5">
                                 {[
                                   { id: "loop" as const, label: "Whole Team · Huddle & Loop", icon: "loop" as const },
+                                  ...(team.domain === "video-production" ? [{ id: "brief" as const, label: "Channel Brief", icon: "principles" as const }] : []),
                                   { id: "members" as const, label: `Members (${team.members.length})`, icon: "teammates" as const },
                                   { id: "roles" as const, label: "Roles & SKILL.md", icon: "skills-mcp" as const },
                                   { id: "principles" as const, label: "AI Principles", icon: "principles" as const },
@@ -775,31 +945,22 @@ export function TeamsView() {
                               {/* Interconnected Team Members preview — click any member to jump straight into 1-on-1 */}
                               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--line-subtle)]">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  {team.members.slice(0, 6).map((m) => {
+                                  {team.members.map((m) => {
                                     const ag = store.agents.find((a) => a.id === m.agentId);
-                                    if (!ag) return null;
+                                    const name = ag?.name ?? m.agentId;
                                     return (
                                       <button
-                                        key={ag.id}
+                                        key={m.agentId}
                                         type="button"
-                                        onClick={() => enterTeam(team.id, "loop", ag.id)}
-                                        title={`Open ${ag.name} 1-on-1`}
+                                        onClick={() => enterTeam(team.id, "loop", m.agentId)}
+                                        title={`View ${name}`}
                                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--chip-bg)]/70 hover:bg-[var(--chip-hover)] text-[11px] text-ink-300 hover:text-ink-100 border border-[var(--line-subtle)]/70 transition-colors"
                                       >
-                                        <Avatar value={ag.avatar} size={16} color={ag.color} interactive={false} />
-                                        <span>{ag.name}</span>
+                                        <Avatar value={ag?.avatar ?? "🤖"} size={16} color={ag?.color ?? "#6366f1"} interactive={false} />
+                                        <span>{name}</span>
                                       </button>
                                     );
                                   })}
-                                  {team.members.length > 6 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => enterTeam(team.id, "members")}
-                                      className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--chip-bg)] text-ink-300 hover:text-ink-100 font-medium"
-                                    >
-                                      +{team.members.length - 6} more
-                                    </button>
-                                  )}
                                 </div>
                                 <span className="text-[11px] text-ink-400 shrink-0">
                                   {team.members.length} interconnected agents
@@ -861,6 +1022,7 @@ export function TeamsView() {
                 </div>
                 {[
                   { id: "loop" as const, label: "Whole Team · Huddle & Loop", icon: "loop" as const },
+                  ...(selectedTeam.domain === "video-production" ? [{ id: "brief" as const, label: "Channel Brief", icon: "principles" as const }] : []),
                   { id: "members" as const, label: `Members (${selectedTeam.members.length})`, icon: "teammates" as const },
                   { id: "roles" as const, label: `Roles & Knowledge (${roleSkills.length})`, icon: "skills-mcp" as const },
                   { id: "principles" as const, label: "AI Principles & Harness", icon: "principles" as const },
@@ -889,10 +1051,10 @@ export function TeamsView() {
                 })}
               </div>
 
-              {/* Interconnected Members (Open One-by-One) */}
+              {/* Team members and viewable specialist profiles */}
               <div className="space-y-1 border-t border-[var(--line-subtle)] pt-3">
                 <div className="px-2 pb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-ink-400">
-                  <span>Members · 1-by-1</span>
+                  <span>{selectedTeam.domain === "video-production" ? "Specialist Profiles" : "Members · 1-by-1"}</span>
                   <span>{selectedTeam.members.length}</span>
                 </div>
                 <button
@@ -999,9 +1161,15 @@ export function TeamsView() {
                 <div className="flex items-center gap-2 text-xs font-medium text-ink-200">
                   <Network size={14} className="text-[var(--color-accent-soft)] shrink-0" />
                   <span>
-                    {selectedTeam.members.length} Interconnected Team Agents — open the{" "}
-                    <strong className="text-ink-100">Whole Team</strong> or any member{" "}
-                    <strong className="text-ink-100">one by one</strong>
+                    {selectedTeam.domain === "video-production" ? (
+                      <>
+                        {selectedTeam.members.length} YouTube specialists — select a member to view their role and skills, or use the approved pipeline to invoke them.
+                      </>
+                    ) : (
+                      <>
+                        {selectedTeam.members.length} Interconnected Team Agents — open the <strong className="text-ink-100">Whole Team</strong> or any member <strong className="text-ink-100">one by one</strong>
+                      </>
+                    )}
                   </span>
                 </div>
                 {focusedMember && (
@@ -1103,53 +1271,74 @@ export function TeamsView() {
                         <p className="text-xs text-ink-300 mt-1">{focusedMember.responsibility}</p>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {(() => {
-                        const rs = focusedAgent.skills
-                          .map((sid) => store.skills.find((s) => s.id === sid))
-                          .find((s) => Boolean(s?.roleSlug));
-                        if (!rs) return null;
-                        return (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => {
-                              setFocusedMemberId(null);
-                              setSelectedRoleSkillId(rs.id);
-                              setTab("roles");
-                            }}
-                          >
-                            <FileText size={13} /> SKILL.md
-                          </Button>
-                        );
-                      })()}
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        disabled={launchingHuddle}
-                        onClick={() => {
-                          const lastMsg = [...memberMessages].reverse().find((m) => m.text.trim())?.text;
-                          const promptProblem =
-                            (lastMsg ? lastMsg.slice(0, 180) : "") ||
-                            `Coordinate across ${selectedTeam.name} with @${focusedAgent.name} to diagnose & fix our active blocker.`;
-                          void handleStartHuddle(promptProblem, { triggerAgentId: focusedAgent.id });
-                        }}
-                      >
-                        <Users size={13} /> Gather Whole Team to Solve
-                      </Button>
-                    </div>
+                    {selectedTeam.domain !== "video-production" && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {(() => {
+                          const rs = focusedAgent.skills
+                            .map((sid) => store.skills.find((s) => s.id === sid))
+                            .find((s) => Boolean(s?.roleSlug));
+                          if (!rs) return null;
+                          return (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setFocusedMemberId(null);
+                                setSelectedRoleSkillId(rs.id);
+                                setTab("roles");
+                              }}
+                            >
+                              <FileText size={13} /> SKILL.md
+                            </Button>
+                          );
+                        })()}
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={launchingHuddle}
+                          onClick={() => {
+                            const lastMsg = [...memberMessages].reverse().find((m) => m.text.trim())?.text;
+                            const promptProblem =
+                              (lastMsg ? lastMsg.slice(0, 180) : "") ||
+                              `Coordinate across ${selectedTeam.name} with @${focusedAgent.name} to diagnose & fix our active blocker.`;
+                            void handleStartHuddle(promptProblem, { triggerAgentId: focusedAgent.id });
+                          }}
+                        >
+                          <Users size={13} /> Gather Whole Team to Solve
+                        </Button>
+                      </div>
+                    )}
                   </div>
 
-                  {/* Full 1-on-1 Member Chat Box (Attachments + Voice Typing + Conversation Mode) */}
-                  <TeamChatBox
-                    team={selectedTeam}
-                    conversationId={memberChatConvId}
-                    focusedAgent={focusedAgent}
-                    loading={openingMemberChat}
-                    onStartHuddle={(problem, opts) =>
-                      handleStartHuddle(problem, { triggerAgentId: opts?.triggerAgentId ?? focusedAgent.id })
-                    }
-                  />
+                  {selectedTeam.domain === "video-production" ? (
+                    <div className="space-y-3 rounded-2xl border border-[var(--line-subtle)] bg-[var(--chip-bg)]/45 p-4">
+                      <div className="flex items-center gap-2">
+                        <Badge tone="yellow">Read-only specialist profile</Badge>
+                        <span className="text-[11px] text-ink-400">Stage-gated invocation</span>
+                      </div>
+                      <p className="text-xs text-ink-300 leading-relaxed">
+                        YouTube specialists are invoked only through the sequential production pipeline. Their role and skills are shown here; direct member chats and huddles stay disabled so approval gates cannot be bypassed.
+                      </p>
+                      {focusedAgent.instructions.trim() && (
+                        <details className="rounded-xl border border-[var(--line-subtle)] bg-[var(--panel-surface)]/60 p-3">
+                          <summary className="cursor-pointer text-xs font-medium text-ink-200">View agent instructions</summary>
+                          <div className="mt-3 text-xs text-ink-300 leading-relaxed">
+                            <Markdown text={focusedAgent.instructions} />
+                          </div>
+                        </details>
+                      )}
+                    </div>
+                  ) : (
+                    <TeamChatBox
+                      team={selectedTeam}
+                      conversationId={memberChatConvId}
+                      focusedAgent={focusedAgent}
+                      loading={openingMemberChat}
+                      onStartHuddle={(problem, opts) =>
+                        handleStartHuddle(problem, { triggerAgentId: opts?.triggerAgentId ?? focusedAgent.id })
+                      }
+                    />
+                  )}
                 </Card>
 
                 {/* Right: Interconnected Peers & Member Capabilities */}
@@ -1162,7 +1351,9 @@ export function TeamsView() {
                       </div>
                     </div>
                     <p className="text-[11px] text-ink-400 leading-relaxed">
-                      {focusedAgent.name} coordinates directly with every peer below. Click any teammate to switch 1-on-1, or gather everyone when a problem arises.
+                      {selectedTeam.domain === "video-production"
+                        ? `View each teammate's role and equipped skills. YouTube specialists are invoked only by the approved production stages.`
+                        : `${focusedAgent.name} coordinates directly with every peer below. Click any teammate to switch 1-on-1, or gather everyone when a problem arises.`}
                     </p>
                     <div className="space-y-1.5 max-h-[260px] overflow-y-auto pr-1">
                       {selectedTeam.members
@@ -1191,28 +1382,61 @@ export function TeamsView() {
                     </div>
                   </Card>
 
-                  <Card className="p-4 space-y-2.5">
-                    <div className="text-xs font-semibold uppercase tracking-wider text-ink-300">
-                      Equipped Skills &amp; Connectors
+                  <Card className="p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-semibold uppercase tracking-wider text-ink-300">
+                        Equipped Skills
+                      </div>
+                      <Badge tone="neutral">{focusedSkillIds.length}</Badge>
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {focusedAgent.skills.map((sid) => {
-                        const sk = store.skills.find((s) => s.id === sid);
-                        if (!sk) return null;
-                        return <Badge key={sid} tone={sk.roleSlug ? "blue" : "neutral"}>{sk.name}</Badge>;
-                      })}
-                    </div>
+                    {focusedSkillIds.length > 0 ? (
+                      <div className="space-y-2 max-h-[440px] overflow-y-auto pr-1">
+                        {focusedSkillIds.map((sid) => {
+                          const skill = store.skills.find((item) => item.id === sid);
+                          const fallbackName = sid.replace(/^skill_/, "").replace(/[_-]+/g, " ");
+                          return (
+                            <div key={sid} className="rounded-xl border border-[var(--line-subtle)] bg-[var(--chip-bg)]/45 p-3 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex min-w-0 items-center gap-2 text-xs font-semibold text-ink-100">
+                                  <Sparkles size={13} className="shrink-0 text-[var(--color-accent-soft)]" />
+                                  <span className="truncate">{skill?.name ?? fallbackName}</span>
+                                </div>
+                                {skill?.category && <Badge tone="neutral">{skill.category}</Badge>}
+                              </div>
+                              <p className="text-[11px] leading-relaxed text-ink-300">
+                                {skill?.description || `This skill is assigned to the agent (ID: ${sid}); its catalog details are not currently loaded.`}
+                              </p>
+                              {skill?.instructions && (
+                                <details className="border-t border-[var(--line-subtle)] pt-2">
+                                  <summary className="cursor-pointer text-[11px] font-medium text-ink-400 hover:text-ink-100">
+                                    View skill instructions
+                                  </summary>
+                                  <div className="mt-2 max-h-64 overflow-y-auto text-[11px] leading-relaxed text-ink-300">
+                                    <Markdown text={skill.instructions} />
+                                  </div>
+                                </details>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-ink-400">No skills are currently assigned to this agent.</p>
+                    )}
                     {focusedMember.connectors.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {focusedMember.connectors.map((slug) => (
-                          <span
-                            key={slug}
-                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[var(--chip-bg)] border border-[var(--line-subtle)] text-[11px] text-ink-200"
-                          >
-                            <ComposioBrandLogo slug={slug} size={14} />
-                            {slug}
-                          </span>
-                        ))}
+                      <div className="space-y-1.5 border-t border-[var(--line-subtle)] pt-3">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-ink-400">Connectors</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {focusedMember.connectors.map((slug) => (
+                            <span
+                              key={slug}
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-[var(--chip-bg)] border border-[var(--line-subtle)] text-[11px] text-ink-200"
+                            >
+                              <ComposioBrandLogo slug={slug} size={14} />
+                              {slug}
+                            </span>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </Card>
@@ -1224,6 +1448,7 @@ export function TeamsView() {
                 <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line-subtle)] pb-3">
                   {[
                     { id: "loop" as const, label: "Channel & Quality Loop", icon: "loop" as const },
+                    ...(selectedTeam.domain === "video-production" ? [{ id: "brief" as const, label: "Channel Brief", icon: "principles" as const }] : []),
                     { id: "members" as const, label: `Members (${selectedTeam.members.length})`, icon: "teammates" as const },
                     { id: "roles" as const, label: `Roles & Knowledge (${roleSkills.length})`, icon: "skills-mcp" as const },
                     { id: "principles" as const, label: "AI Principles & Harness", icon: "principles" as const },
@@ -1246,19 +1471,77 @@ export function TeamsView() {
               ))}
             </div>
 
+            {tab === "brief" && selectedTeam.domain === "video-production" && (
+              <div className="space-y-4">
+                <Card className="p-4 space-y-3">
+                  <div>
+                    <div className="text-sm font-semibold text-ink-100">YouTube Channel Brief</div>
+                    <p className="text-xs text-ink-400 mt-1">This shared profile is passed to every production stage. Blank fields stay unknown; the agents must ask rather than guess.</p>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <label className="text-xs text-ink-300 space-y-1">Channel name<Input value={channelBriefDraft.channel_name} onChange={(e) => updateBriefRoot("channel_name", e.target.value)} placeholder="Your channel name" /></label>
+                    <label className="text-xs text-ink-300 space-y-1">Niche<Input value={channelBriefDraft.niche} onChange={(e) => updateBriefRoot("niche", e.target.value)} placeholder="Your niche or topic area" /></label>
+                  </div>
+                </Card>
+
+                <Card className="p-4 space-y-3">
+                  <div className="text-sm font-semibold text-ink-100">Target Audience & Format</div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <label className="text-xs text-ink-300 space-y-1">Demographics<Input value={channelBriefDraft.target_audience.demographics} onChange={(e) => updateBriefAudience("demographics", e.target.value)} placeholder="Age range, region, language, etc." /></label>
+                    <label className="text-xs text-ink-300 space-y-1">Knowledge level<Input value={channelBriefDraft.target_audience.knowledge_level} onChange={(e) => updateBriefAudience("knowledge_level", e.target.value)} placeholder="Beginner, intermediate, advanced…" /></label>
+                    <label className="text-xs text-ink-300 space-y-1">Audience pain points or desires<Textarea rows={2} value={channelBriefDraft.target_audience.pain_points} onChange={(e) => updateBriefAudience("pain_points", e.target.value)} placeholder="Problems they want solved or outcomes they want" /></label>
+                    <label className="text-xs text-ink-300 space-y-1">Spoken language<Input value={channelBriefDraft.target_audience.language} onChange={(e) => updateBriefAudience("language", e.target.value)} placeholder="e.g. Sinhala, English, bilingual" /></label>
+                    <label className="text-xs text-ink-300 space-y-1">Tone and style<Input value={channelBriefDraft.target_audience.tone_and_style} onChange={(e) => updateBriefAudience("tone_and_style", e.target.value)} placeholder="e.g. warm, practical, humorous" /></label>
+                    <label className="text-xs text-ink-300 space-y-1">Video format<Input value={channelBriefDraft.target_audience.video_format} onChange={(e) => updateBriefAudience("video_format", e.target.value)} placeholder="e.g. long-form length or Shorts" /></label>
+                  </div>
+                </Card>
+
+                <Card className="p-4 space-y-3">
+                  <div className="text-sm font-semibold text-ink-100">Production Constraints</div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <label className="text-xs text-ink-300 space-y-1">Budget<Input value={channelBriefDraft.constraints.budget} onChange={(e) => updateBriefConstraint("budget", e.target.value)} placeholder="Budget range or amount" /></label>
+                    <label className="text-xs text-ink-300 space-y-1">Time per video<Input value={channelBriefDraft.constraints.time_per_video} onChange={(e) => updateBriefConstraint("time_per_video", e.target.value)} placeholder="Hours or days available" /></label>
+                    <label className="text-xs text-ink-300 space-y-1">Equipment<Textarea rows={2} value={channelBriefDraft.constraints.equipment} onChange={(e) => updateBriefConstraint("equipment", e.target.value)} placeholder="Camera, mic, lighting, editing software…" /></label>
+                    <label className="text-xs text-ink-300 space-y-1">Team size and roles<Input value={channelBriefDraft.constraints.team_size} onChange={(e) => updateBriefConstraint("team_size", e.target.value)} placeholder="Solo creator or available crew" /></label>
+                  </div>
+                </Card>
+
+                <Card className="p-4 space-y-3">
+                  <div>
+                    <div className="text-sm font-semibold text-ink-100">Benchmarks & Learning</div>
+                    <p className="text-xs text-ink-400 mt-1">Use actual channel metrics only. Add one top video or learning per line.</p>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <label className="text-xs text-ink-300 space-y-1">Average views<Input value={channelBriefDraft.benchmarks.avg_views} onChange={(e) => updateBriefBenchmark("avg_views", e.target.value)} placeholder="Actual number" /></label>
+                    <label className="text-xs text-ink-300 space-y-1">Average CTR<Input value={channelBriefDraft.benchmarks.avg_ctr} onChange={(e) => updateBriefBenchmark("avg_ctr", e.target.value)} placeholder="Actual percentage" /></label>
+                    <label className="text-xs text-ink-300 space-y-1">Average view duration<Input value={channelBriefDraft.benchmarks.avg_avd} onChange={(e) => updateBriefBenchmark("avg_avd", e.target.value)} placeholder="Actual duration" /></label>
+                  </div>
+                  <label className="block text-xs text-ink-300 space-y-1">Top-performing videos<Textarea rows={3} value={channelBriefDraft.benchmarks.top_performing_videos.join("\n")} onChange={(e) => updateBriefLines("top_performing_videos", e.target.value)} placeholder="One title, URL, or note per line" /></label>
+                  <label className="block text-xs text-ink-300 space-y-1">Past learnings<Textarea rows={3} value={channelBriefDraft.benchmarks.past_learnings.join("\n")} onChange={(e) => updateBriefLines("past_learnings", e.target.value)} placeholder="One verified learning per line" /></label>
+                  <div className="flex justify-end">
+                    <Button variant="primary" disabled={savingChannelBrief} onClick={() => void handleSaveChannelBrief()}>
+                      {savingChannelBrief ? <Spinner /> : "Save Channel Brief"}
+                    </Button>
+                  </div>
+                </Card>
+              </div>
+            )}
+
             {/* TAB 1: Channel & Quality Loop */}
             {tab === "loop" && (
               <div className="space-y-4">
-                {/* Full Whole-Team Chat & Task Composer (Attachments + Voice Typing + Conversation Mode) */}
-                <TeamChatBox
-                  team={selectedTeam}
-                  conversationId={selectedTeam.conversationId}
-                  onStartHuddle={(problem, opts) => handleStartHuddle(problem, opts)}
-                  onLaunchTask={(goal, atts) => handleLaunchLoop(undefined, goal, atts)}
-                />
+                {selectedTeam.domain !== "video-production" && (
+                  <>
+                    {/* Full Whole-Team Chat & Task Composer (Attachments + Voice Typing + Conversation Mode) */}
+                    <TeamChatBox
+                      team={selectedTeam}
+                      conversationId={selectedTeam.conversationId}
+                      onStartHuddle={(problem, opts) => handleStartHuddle(problem, opts)}
+                      onLaunchTask={(goal, atts) => handleLaunchLoop(undefined, goal, atts)}
+                    />
 
-                {/* Interconnected Team Problem-Solving Huddle */}
-                <Card className="p-4 space-y-3 border-[var(--color-accent)]/25">
+                    {/* Interconnected Team Problem-Solving Huddle */}
+                    <Card className="p-4 space-y-3 border-[var(--color-accent)]/25">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Network size={16} className="text-[var(--color-accent-soft)] shrink-0" />
@@ -1315,7 +1598,9 @@ export function TeamsView() {
                       {launchingHuddle ? <Spinner /> : <><Users size={13} /> Gather Team &amp; Solve</>}
                     </Button>
                   </form>
-                </Card>
+                    </Card>
+                  </>
+                )}
 
                 {/* Quality Loop Goal Launcher */}
                 <Card className="p-4 space-y-3">
@@ -1324,20 +1609,24 @@ export function TeamsView() {
                       <SubSectionIcon name="harness" size="sm" active />
                       <div>
                         <div className="text-sm font-semibold text-ink-100">
-                          Orchestrate → Create → Trial & Error → Validate → Recheck
+                          {selectedTeam.domain === "video-production"
+                            ? "Idea → Packaging → Retention → Research → Script → Performance"
+                            : "Orchestrate → Create → Trial & Error → Validate → Recheck"}
                         </div>
                         <div className="text-[11px] text-ink-400">
-                          Independent evaluator loop ({selectedTeam.principles.loopMode} · Pass Gate ≥ {selectedTeam.principles.qualityThreshold}%)
+                          {selectedTeam.domain === "video-production"
+                            ? "Six sequential specialist stages · explicit human approval after every handoff"
+                            : `Independent evaluator loop (${selectedTeam.principles.loopMode} · Pass Gate ≥ ${selectedTeam.principles.qualityThreshold}%)`}
                         </div>
                       </div>
                     </div>
-                    {activeRun?.status === "running" && (
+                    {(activeRun?.status === "running" || activeRun?.status === "waiting-approval" || activeRun?.awaitingPerformanceData) && (
                       <Button
                         size="sm"
                         variant="danger"
                         onClick={() => void store.request({ type: "team.cancelRun", runId: activeRun.id })}
                       >
-                        Stop Loop
+                        {selectedTeam.domain === "video-production" ? "Stop Pipeline" : "Stop Loop"}
                       </Button>
                     )}
                   </div>
@@ -1346,26 +1635,28 @@ export function TeamsView() {
                     <Input
                       value={goalInput}
                       onChange={(e) => setGoalInput(e.target.value)}
-                      placeholder={`Give ${selectedTeam.name} an end-to-end objective...`}
+                      placeholder={selectedTeam.domain === "video-production" ? "Add a topic or production brief; channel details live in Channel Brief..." : `Give ${selectedTeam.name} an end-to-end objective...`}
                       className="flex-1"
                     />
-                    <Select
-                      aria-label="Max rounds"
-                      value={maxRounds}
-                      onChange={(e) => setMaxRounds(Number(e.target.value))}
-                      className="sm:w-32"
-                    >
-                      <option value={2}>2 rounds</option>
-                      <option value={3}>3 rounds</option>
-                      <option value={4}>4 rounds</option>
-                      <option value={5}>5 rounds</option>
-                    </Select>
+                    {selectedTeam.domain !== "video-production" && (
+                      <Select
+                        aria-label="Max rounds"
+                        value={maxRounds}
+                        onChange={(e) => setMaxRounds(Number(e.target.value))}
+                        className="sm:w-32"
+                      >
+                        <option value={2}>2 rounds</option>
+                        <option value={3}>3 rounds</option>
+                        <option value={4}>4 rounds</option>
+                        <option value={5}>5 rounds</option>
+                      </Select>
+                    )}
                     <Button
                       type="submit"
                       variant="primary"
-                      disabled={launchingLoop || !goalInput.trim() || activeRun?.status === "running"}
+                      disabled={launchingLoop || !goalInput.trim() || (selectedTeam.domain === "video-production" ? videoPipelineBusy : activeRun?.status === "running")}
                     >
-                      {launchingLoop ? <Spinner /> : "Launch Quality Loop"}
+                      {launchingLoop ? <Spinner /> : selectedTeam.domain === "video-production" ? "Start YouTube Pipeline" : "Launch Quality Loop"}
                     </Button>
                   </form>
 
@@ -1409,40 +1700,178 @@ export function TeamsView() {
                               ? "green"
                               : activeRun.status === "running"
                                 ? "blue"
-                                : activeRun.status === "needs-attention"
+                                : activeRun.status === "waiting-approval" || activeRun.status === "needs-attention"
                                   ? "yellow"
                                   : "red"
                           }
                         >
-                          {activeRun.status.toUpperCase()}
+                          {activeRun.awaitingPerformanceData ? "AWAITING ANALYTICS" : activeRun.status.toUpperCase()}
                         </Badge>
                       </div>
                     </div>
 
-                    {/* 7-Stage Pipeline Ribbon */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5">
-                      {PIPELINE_STAGES.map((stage) => {
-                        const hit =
-                          activeRun.currentPhase === stage.id ||
-                          activeRun.entries.some((e) => e.phase === stage.id);
-                        const activeNow = activeRun.status === "running" && activeRun.currentPhase === stage.id;
-                        return (
-                          <div
-                            key={stage.id}
-                            className={cx(
-                              "px-2 py-1.5 rounded-xl text-[11px] font-medium border text-center truncate",
-                              activeNow
-                                ? "bg-[var(--color-accent)]/20 border-[var(--color-accent)] text-ink-100"
-                                : hit
-                                  ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-300"
-                                  : "bg-[var(--chip-bg)]/40 border-[var(--line-subtle)] text-ink-500",
-                            )}
-                          >
-                            {stage.label}
+                    {selectedTeam.domain === "video-production" ? (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
+                        {YOUTUBE_PIPELINE_STAGES.map((stage) => {
+                          const approved = Boolean(activeRun.stageApprovals?.[stage.id]);
+                          const current = activeRun.currentStageId === stage.id;
+                          const activeNow = current && activeRun.status === "running";
+                          const waiting = current && activeRun.status === "waiting-approval";
+                          return (
+                            <div
+                              key={stage.id}
+                              className={cx(
+                                "px-2 py-1.5 rounded-xl text-[11px] font-medium border text-center truncate",
+                                activeNow
+                                  ? "bg-[var(--color-accent)]/20 border-[var(--color-accent)] text-ink-100"
+                                  : waiting
+                                    ? "bg-amber-500/10 border-amber-500/40 text-amber-200"
+                                    : approved
+                                      ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-300"
+                                      : "bg-[var(--chip-bg)]/40 border-[var(--line-subtle)] text-ink-500",
+                              )}
+                            >
+                              {stage.label}{waiting ? " · review" : ""}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5">
+                        {PIPELINE_STAGES.map((stage) => {
+                          const hit = activeRun.currentPhase === stage.id || activeRun.entries.some((e) => e.phase === stage.id);
+                          const activeNow = activeRun.status === "running" && activeRun.currentPhase === stage.id;
+                          return (
+                            <div
+                              key={stage.id}
+                              className={cx(
+                                "px-2 py-1.5 rounded-xl text-[11px] font-medium border text-center truncate",
+                                activeNow
+                                  ? "bg-[var(--color-accent)]/20 border-[var(--color-accent)] text-ink-100"
+                                  : hit
+                                    ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-300"
+                                    : "bg-[var(--chip-bg)]/40 border-[var(--line-subtle)] text-ink-500",
+                              )}
+                            >
+                              {stage.label}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {selectedTeam.domain === "video-production" && activeRun.currentStageId && (
+                      <div className="rounded-2xl border border-[var(--line-strong)] bg-[var(--panel-surface)]/70 p-3 space-y-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-semibold text-ink-100">
+                              {activeRun.awaitingPerformanceData
+                                ? "Script approved · waiting for published-video analytics"
+                                : `Stage ${activeVideoStageNumber} of 6 · ${activeVideoStageEntry?.stageTitle ?? activeVideoStageMeta?.label ?? "Production"}`}
+                            </div>
+                            <div className="text-xs text-ink-400 mt-0.5">
+                              {activeRun.awaitingPerformanceData
+                                ? "The Performance Analyst is locked until you provide real post-publication data."
+                                : activeRun.status === "waiting-approval"
+                                  ? "Review the complete handoff below. The next specialist is paused until your decision."
+                                  : activeRun.status === "running"
+                                    ? "The assigned specialist is preparing this handoff. No later stage is running."
+                                    : activeRun.finalReport || "Pipeline status saved."}
+                            </div>
                           </div>
-                        );
-                      })}
-                    </div>
+                          {activeRun.status === "waiting-approval" && <Badge tone="yellow">HUMAN REVIEW REQUIRED</Badge>}
+                        </div>
+
+                        {activeVideoHandoffEntry?.output ? (
+                          <div className="max-h-[55vh] overflow-y-auto rounded-xl border border-[var(--line-subtle)] bg-[var(--chip-bg)]/35 p-3">
+                            <Markdown text={activeVideoHandoffEntry.output} />
+                          </div>
+                        ) : activeRun.status === "running" ? (
+                          <div className="flex items-center gap-2 text-sm text-ink-300"><Spinner /> Running {activeVideoStageMeta?.label ?? "the next stage"} sequentially…</div>
+                        ) : null}
+
+                        {activeVideoStageMeta && !activeRun.awaitingPerformanceData && (
+                          <div className="rounded-xl bg-[var(--chip-bg)]/50 border border-[var(--line-subtle)] p-3">
+                            <div className="text-xs font-semibold text-ink-100 mb-2">Review checklist</div>
+                            <ul className="space-y-1">
+                              {activeVideoStageMeta.checklist.map((item) => <li key={item} className="text-xs text-ink-300">• {item}</li>)}
+                            </ul>
+                          </div>
+                        )}
+
+                        {activeRun.status === "waiting-approval" && (
+                          <div className="space-y-2">
+                            <Textarea
+                              rows={3}
+                              value={stageFeedback}
+                              onChange={(e) => setStageFeedback(e.target.value)}
+                              placeholder={activeVideoStageNumber === 1
+                                ? "Required: select one Idea ID (and optionally add direction)."
+                                : activeVideoStageNumber === 2
+                                  ? "Required: lock one title and its matching thumbnail concept."
+                                  : "Optional approval note, or revision instructions for the current specialist…"}
+                            />
+                            <div className="flex flex-wrap justify-end gap-2">
+                              <Button
+                                variant="secondary"
+                                disabled={stageDecisionBusy || !stageFeedback.trim()}
+                                onClick={() => void handleStageDecision("revise")}
+                              >
+                                Request Revisions
+                              </Button>
+                              <Button
+                                variant="primary"
+                                disabled={stageDecisionBusy || ((activeVideoStageNumber === 1 || activeVideoStageNumber === 2) && !stageFeedback.trim())}
+                                onClick={() => void handleStageDecision("approve")}
+                              >
+                                {stageDecisionBusy ? <Spinner /> : activeVideoStageNumber === 6 ? "Approve & Save Learnings" : "Approve & Continue"}
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+
+                        {activeRun.awaitingPerformanceData && activeRun.status === "passed" && (
+                          <div className="space-y-3 rounded-xl border border-[var(--color-accent)]/30 bg-[var(--chip-bg)]/40 p-3">
+                            <div>
+                              <div className="text-xs font-semibold text-ink-100">Submit post-publication analytics (CSV or JSON)</div>
+                              <p className="text-xs text-ink-400 mt-1">Include views, impressions, CTR, AVD/APV, retention timestamps or notes, and audience comments when available. Only data you supply is analyzed.</p>
+                            </div>
+                            <input
+                              type="file"
+                              accept=".csv,.json,text/csv,application/json"
+                              aria-label="Upload published video analytics CSV or JSON"
+                              className="block w-full text-xs text-ink-300 file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--color-accent)]/20 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-ink-100"
+                              onChange={(e) => {
+                                void handlePerformanceFile(e.target.files?.[0]);
+                                e.currentTarget.value = "";
+                              }}
+                            />
+                            <Textarea
+                              rows={5}
+                              value={performanceDataDraft}
+                              onChange={(e) => setPerformanceDataDraft(e.target.value)}
+                              placeholder={'Paste CSV or JSON, or metrics such as:\nviews, impressions, CTR, AVD/APV, retention dips/spikes, replay moments, comments'}
+                            />
+                            <div className="flex justify-end">
+                              <Button
+                                variant="primary"
+                                disabled={stageDecisionBusy || !performanceDataDraft.trim()}
+                                onClick={() => void handleStageDecision("submit-performance")}
+                              >
+                                {stageDecisionBusy ? <Spinner /> : "Run Performance Analyst"}
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+
+                        {activeRun.status === "passed" && !activeRun.awaitingPerformanceData && activeRun.learningUpdates && activeRun.learningUpdates.length > 0 && (
+                          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-1">
+                            <div className="text-xs font-semibold text-emerald-200">Saved to Channel Brief → Past Learnings</div>
+                            {activeRun.learningUpdates.map((item, index) => <div key={`${index}-${item}`} className="text-xs text-ink-300">• {item}</div>)}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {activeRun.lessonsLearned.length > 0 && (
                       <div className="rounded-xl bg-[var(--chip-bg)]/60 border border-[var(--line-subtle)] p-2.5 space-y-1">
@@ -1603,7 +2032,7 @@ export function TeamsView() {
                               variant="primary"
                               onClick={() => void handleOpenMember(ag.id)}
                             >
-                              Open 1-on-1
+                              {selectedTeam.domain === "video-production" ? "View Agent" : "Open 1-on-1"}
                             </Button>
                             {roleSkill && (
                               <Button
@@ -1745,7 +2174,8 @@ export function TeamsView() {
                             ...(roleCatalog?.socialMarketingRoles ?? []),
                           ];
                           const def = allRoleDefs.find((r) => r.skillId === sk.id);
-                          const ownerAgent = def ? store.agents.find((a) => a.id === def.agentId) : undefined;
+                          const ownerMember = selectedTeam.members.find((member) => member.focusSkillIds.includes(sk.id));
+                          const ownerAgent = store.agents.find((agent) => agent.id === (def?.agentId ?? ownerMember?.agentId));
                           return (
                             <button
                               key={sk.id}
@@ -2143,7 +2573,7 @@ export function TeamsView() {
                         Live GitHub / GitLab <code className="px-1 py-0.5 rounded bg-[var(--chip-bg)] text-xs font-mono">SKILL.md</code> Importer
                       </div>
                       <div className="text-[11px] text-ink-400">
-                        Paste any public GitHub repo (e.g. <code>https://github.com/obra/superpowers</code>), subfolder, or <code>SKILL.md</code> URL to fetch, parse, and equip {selectedTeam.name}.
+                        Import a public GitHub/GitLab repository, subfolder, or <code>SKILL.md</code> into Skill Factory for review. Remote instructions are untrusted; this step does not assign them. Inspect the imported prompt and choose teammates from Skills.
                       </div>
                     </div>
                   </div>
@@ -2155,12 +2585,15 @@ export function TeamsView() {
                       className="flex-1"
                     />
                     <Button type="submit" variant="primary" className="shrink-0 whitespace-nowrap" disabled={importingUrl || !importUrl.trim()}>
-                      {importingUrl ? <Spinner /> : "Import & Equip Team"}
+                      {importingUrl ? <Spinner /> : "Import to Skill Factory"}
                     </Button>
                   </form>
                 </Card>
 
                 {/* Catalog Search & Filter */}
+                <div className="rounded-xl border border-sky-400/20 bg-sky-500/5 px-3 py-2 text-[11px] leading-relaxed text-ink-300">
+                  GitHub reference cards are citations only: adding one does not clone, install, execute, or connect the repository. Cards mapped to an OpenCrew skill may equip that native skill; imported repository instructions remain unassigned for review.
+                </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap gap-1.5">
                     {(
@@ -2171,6 +2604,7 @@ export function TeamsView() {
                         { id: "data", label: "Data Analysis" },
                         { id: "accounting", label: "Accounting" },
                         { id: "design", label: "Graphic Design" },
+                        { id: "media", label: "Video & Media" },
                         { id: "social", label: "Social & SEO/AEO" },
                       ] as const
                     ).map((cat) => (
@@ -2201,6 +2635,26 @@ export function TeamsView() {
                   {onlineCatalog.map((res) => {
                     const attached = selectedTeam.resources.some((r) => r.id === res.id);
                     const mcpEnabled = res.mcpId ? Boolean(store.mcpServers.find((m) => m.id === res.mcpId)?.enabled) : false;
+                    const importForReview = res.kind === "skill-repo" && !res.skillId;
+                    const isReferenceResource = res.kind === "github-reference" || res.kind === "public-api";
+                    const passiveReference = isReferenceResource && !res.skillId && !res.mcpId && !res.composioSlug;
+                    const alreadyAddedWithoutAction = attached && (importForReview || passiveReference);
+                    let actionLabel = "Install & Equip";
+                    if (installingId === res.id) {
+                      actionLabel = importForReview || isReferenceResource ? "Adding..." : "Equipping...";
+                    } else if (importForReview) {
+                      actionLabel = attached ? "Added · review in Skills" : "Import for review";
+                    } else if (passiveReference) {
+                      actionLabel = attached ? "Reference added" : "Add reference";
+                    } else if (isReferenceResource) {
+                      actionLabel = res.skillId
+                        ? attached ? "Re-attach native skill" : "Add reference & equip skill"
+                        : attached ? "Reference added" : "Add reference";
+                    } else if (res.mcpId && !mcpEnabled) {
+                      actionLabel = "Enable & Attach";
+                    } else if (attached) {
+                      actionLabel = "Re-Sync";
+                    }
                     return (
                       <Card key={res.id} className="p-4 flex flex-col justify-between gap-3">
                         <div className="space-y-1.5">
@@ -2211,7 +2665,7 @@ export function TeamsView() {
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
                               {res.license && <Badge tone="green">{res.license}</Badge>}
-                              <Badge tone="blue">{res.kind}</Badge>
+                              <Badge tone="blue">{res.kind === "github-reference" ? "GitHub reference" : res.kind === "public-api" ? "Public API" : res.kind}</Badge>
                             </div>
                           </div>
                           <p className="text-xs text-ink-300 leading-relaxed">{res.description}</p>
@@ -2234,16 +2688,10 @@ export function TeamsView() {
                             size="sm"
                             variant={attached && (!res.mcpId || mcpEnabled) ? "secondary" : "primary"}
                             className="shrink-0 whitespace-nowrap"
-                            disabled={installingId === res.id}
+                            disabled={installingId === res.id || alreadyAddedWithoutAction}
                             onClick={() => void handleInstallResource(res)}
                           >
-                            {installingId === res.id
-                              ? "Equipping..."
-                              : res.mcpId && !mcpEnabled
-                                ? "Enable & Attach"
-                                : attached
-                                  ? "Re-Sync"
-                                  : "Install & Equip"}
+                            {actionLabel}
                           </Button>
                         </div>
                       </Card>

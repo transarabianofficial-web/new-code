@@ -23,6 +23,8 @@
 :root {
   --chat-color: #6c5ce7;
   --logo-color: #c4b5fd;
+  --panel-surface: #141a2a;
+  --surface-1: #171d2d;
   --line-subtle: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.16);
   --chip-bg: #181e30;
@@ -83,7 +85,9 @@
   --line-strong: rgba(15, 23, 42, 0.15);
   --chip-bg: #eef2fa;
   --chip-hover: #e3e9f5;
-  --input-bg: #e7edf8;
+  --input-bg: #f8f9ff;
+  --panel-surface: #ffffff;
+  --surface-1: #f3f5fb;
   --bevel-top: rgba(255, 255, 255, 0.96);
   --bevel-bottom: rgba(15, 23, 42, 0.14);
   --bevel-shadow: 0 10px 24px -10px rgba(15, 23, 42, 0.16), 0 3px 8px -3px rgba(15, 23, 42, 0.08);
@@ -112,6 +116,191 @@
   --badge-blue-fg: #0369a1;
   --badge-blue-border: rgba(2, 132, 199, 0.24);
   color-scheme: light;
+}
+
+/* Coordinated palettes: the selected light palette has its own visible canvas, surfaces, and accents. */
+[data-theme="light"][data-palette="violet"] {
+  --color-ink-950: #f0edfa;
+  --color-ink-900: #faf9ff;
+  --color-ink-850: #ffffff;
+  --color-ink-800: #e7e3f2;
+  --color-ink-700: #d3cde6;
+  --color-ink-600: #aaa0c7;
+  --color-ink-500: #70658a;
+  --color-ink-400: #554a6c;
+  --color-ink-300: #403550;
+  --color-ink-200: #2f263e;
+  --color-ink-100: #1e1830;
+  --color-accent: #5840c6;
+  --color-accent-soft: #4934a9;
+  --color-mint: #0f766e;
+  --color-coral: #bd3f59;
+  --line-subtle: rgba(58, 43, 102, .12);
+  --line-strong: rgba(58, 43, 102, .2);
+  --panel-surface: #f8f6ff;
+  --surface-1: #f1eef9;
+  --chip-bg: #ebe7f7;
+  --chip-hover: #dfd9f2;
+  --input-bg: #faf8ff;
+  --bevel-surface-grad: linear-gradient(180deg, #ffffff 0%, #f0edfa 100%);
+  --bevel-card-grad: linear-gradient(180deg, #ffffff 0%, #f5f2fc 100%);
+  --bevel-top: #ffffff;
+  --bevel-bottom: rgba(52, 37, 91, .13);
+  --bevel-shadow: 0 10px 24px -10px rgba(52, 37, 91, .15), 0 3px 8px -3px rgba(52, 37, 91, .08);
+  --bevel-inset-shadow: inset 0 2px 5px rgba(52, 37, 91, .08), inset 0 -1px 0 #ffffff;
+  --badge-neutral-bg: #ebe8f5;
+  --badge-neutral-fg: #443b5f;
+  --badge-neutral-border: rgba(58, 43, 102, .16);
+  --badge-purple-bg: #ebe5ff;
+  --badge-purple-fg: #4b369e;
+  --badge-purple-border: rgba(91, 69, 198, .25);
+}
+
+[data-theme="dark"][data-palette="rose-gold"] {
+  --color-ink-950: #120d11; --color-ink-900: #1a1218; --color-ink-850: #21181e; --color-ink-800: #30232a;
+  --color-ink-700: #44313a; --color-ink-600: #5c4550; --color-ink-500: #8a6d79; --color-ink-400: #b99ca6;
+  --color-ink-300: #dcc8cf; --color-ink-200: #f1e3e6; --color-ink-100: #fff8f6;
+  --color-accent: #b95e6a; --color-accent-soft: #f0aab0; --color-mint: #71c9aa; --color-coral: #fa7c94;
+  --line-subtle: rgba(255, 218, 225, .09); --line-strong: rgba(255, 218, 225, .17);
+  --panel-surface: #21181e; --surface-1: #25191f;
+  --chip-bg: #25191f; --chip-hover: #34232b; --input-bg: #160f14;
+  --bevel-surface-grad: linear-gradient(180deg, #30232a 0%, #1a1218 100%);
+  --bevel-card-grad: linear-gradient(180deg, #34252d 0%, #1b1319 100%);
+  --bevel-top: rgba(255, 236, 239, .14); --bevel-bottom: rgba(0, 0, 0, .7);
+}
+[data-theme="light"][data-palette="rose-gold"] {
+  --color-ink-950: #f2e0e2;
+  --color-ink-900: #fff8f8;
+  --color-ink-850: #fffefe;
+  --color-ink-800: #f0dadd;
+  --color-ink-700: #e0c2c6;
+  --color-ink-600: #c39ca3;
+  --color-ink-500: #8c6570;
+  --color-ink-400: #704650;
+  --color-ink-300: #573640;
+  --color-ink-200: #3e252d;
+  --color-ink-100: #28171e;
+  --color-accent: #9c4051;
+  --color-accent-soft: #823344;
+  --color-mint: #13745d;
+  --color-coral: #b83e56;
+  --line-subtle: rgba(78, 32, 43, .12);
+  --line-strong: rgba(78, 32, 43, .2);
+  --panel-surface: #fff5f5;
+  --surface-1: #f7e9eb;
+  --chip-bg: #f0e1e3;
+  --chip-hover: #e8d2d6;
+  --input-bg: #fff9f9;
+  --bevel-surface-grad: linear-gradient(180deg, #fffefe 0%, #f4e5e7 100%);
+  --bevel-card-grad: linear-gradient(180deg, #fffefe 0%, #faeff0 100%);
+  --bevel-top: #ffffff;
+  --bevel-bottom: rgba(73, 32, 45, .14);
+  --bevel-shadow: 0 10px 24px -10px rgba(73, 32, 45, .16), 0 3px 8px -3px rgba(73, 32, 45, .08);
+  --bevel-inset-shadow: inset 0 2px 5px rgba(73, 32, 45, .08), inset 0 -1px 0 #ffffff;
+  --badge-neutral-bg: #f0e1e3;
+  --badge-neutral-fg: #623b45;
+  --badge-neutral-border: rgba(78, 32, 43, .18);
+  --badge-purple-bg: #f6e5e9;
+  --badge-purple-fg: #813749;
+  --badge-purple-border: rgba(156, 64, 81, .24);
+}
+
+[data-theme="dark"][data-palette="emerald"] {
+  --color-ink-950: #07120e; --color-ink-900: #0c1c16; --color-ink-850: #10251b; --color-ink-800: #183328;
+  --color-ink-700: #28513e; --color-ink-600: #386b52; --color-ink-500: #65947b; --color-ink-400: #91bba3;
+  --color-ink-300: #bedcc8; --color-ink-200: #e0f1e4; --color-ink-100: #f5fcf6;
+  --color-accent: #087a5d; --color-accent-soft: #6ee7b7; --color-mint: #34d399; --color-coral: #fb7185;
+  --line-subtle: rgba(183, 238, 204, .09); --line-strong: rgba(183, 238, 204, .17);
+  --panel-surface: #10251b; --surface-1: #10271d;
+  --chip-bg: #10271d; --chip-hover: #193629; --input-bg: #091810;
+  --bevel-surface-grad: linear-gradient(180deg, #183328 0%, #0c1c16 100%);
+  --bevel-card-grad: linear-gradient(180deg, #1a382b 0%, #0d1e17 100%);
+  --bevel-top: rgba(224, 255, 236, .13); --bevel-bottom: rgba(0, 0, 0, .72);
+}
+[data-theme="light"][data-palette="emerald"] {
+  --color-ink-950: #e4f1e8;
+  --color-ink-900: #f6fbf7;
+  --color-ink-850: #ffffff;
+  --color-ink-800: #d8e8dd;
+  --color-ink-700: #bfd5c5;
+  --color-ink-600: #97b7a0;
+  --color-ink-500: #587863;
+  --color-ink-400: #43624e;
+  --color-ink-300: #33523d;
+  --color-ink-200: #223b2a;
+  --color-ink-100: #13271a;
+  --color-accent: #06704f;
+  --color-accent-soft: #075f43;
+  --color-mint: #08715d;
+  --color-coral: #b43d55;
+  --line-subtle: rgba(20, 67, 39, .12);
+  --line-strong: rgba(20, 67, 39, .2);
+  --panel-surface: #f4faf5;
+  --surface-1: #eaf4ed;
+  --chip-bg: #e2efe6;
+  --chip-hover: #d3e7d9;
+  --input-bg: #f7fbf8;
+  --bevel-surface-grad: linear-gradient(180deg, #ffffff 0%, #e9f3ec 100%);
+  --bevel-card-grad: linear-gradient(180deg, #ffffff 0%, #f0f7f2 100%);
+  --bevel-top: #ffffff;
+  --bevel-bottom: rgba(18, 60, 34, .14);
+  --bevel-shadow: 0 10px 24px -10px rgba(18, 60, 34, .16), 0 3px 8px -3px rgba(18, 60, 34, .08);
+  --bevel-inset-shadow: inset 0 2px 5px rgba(18, 60, 34, .08), inset 0 -1px 0 #ffffff;
+  --badge-neutral-bg: #e2efe6;
+  --badge-neutral-fg: #345240;
+  --badge-neutral-border: rgba(20, 67, 39, .17);
+  --badge-purple-bg: #e4f2e9;
+  --badge-purple-fg: #215c40;
+  --badge-purple-border: rgba(6, 112, 79, .24);
+}
+
+[data-theme="dark"][data-palette="crimson-rose"] {
+  --color-ink-950: #150a10; --color-ink-900: #200d16; --color-ink-850: #2c101c; --color-ink-800: #3b1927;
+  --color-ink-700: #562539; --color-ink-600: #7a3951; --color-ink-500: #a96b82; --color-ink-400: #cf91a4;
+  --color-ink-300: #edb9c6; --color-ink-200: #f8dce2; --color-ink-100: #fff4f6;
+  --color-accent: #b82b51; --color-accent-soft: #ffa4bc; --color-mint: #55c5ad; --color-coral: #fb7185;
+  --line-subtle: rgba(255, 211, 224, .09); --line-strong: rgba(255, 211, 224, .18);
+  --panel-surface: #2c101c; --surface-1: #2a111d;
+  --chip-bg: #2a111d; --chip-hover: #3a1727; --input-bg: #190b12;
+  --bevel-surface-grad: linear-gradient(180deg, #3b1927 0%, #200d16 100%);
+  --bevel-card-grad: linear-gradient(180deg, #401b2a 0%, #210e17 100%);
+  --bevel-top: rgba(255, 232, 238, .14); --bevel-bottom: rgba(0, 0, 0, .74);
+}
+[data-theme="light"][data-palette="crimson-rose"] {
+  --color-ink-950: #f5e1e7;
+  --color-ink-900: #fff8fa;
+  --color-ink-850: #ffffff;
+  --color-ink-800: #efd4dd;
+  --color-ink-700: #dec0ca;
+  --color-ink-600: #bd91a0;
+  --color-ink-500: #8e5c6f;
+  --color-ink-400: #714252;
+  --color-ink-300: #582f40;
+  --color-ink-200: #3d2130;
+  --color-ink-100: #28141f;
+  --color-accent: #961a43;
+  --color-accent-soft: #811638;
+  --color-mint: #0c735d;
+  --color-coral: #a91f45;
+  --line-subtle: rgba(75, 20, 41, .12);
+  --line-strong: rgba(75, 20, 41, .2);
+  --panel-surface: #fff4f7;
+  --surface-1: #f7e9ee;
+  --chip-bg: #f0dfe6;
+  --chip-hover: #e9d1dc;
+  --input-bg: #fff8fa;
+  --bevel-surface-grad: linear-gradient(180deg, #ffffff 0%, #f3e2e8 100%);
+  --bevel-card-grad: linear-gradient(180deg, #ffffff 0%, #f8edf1 100%);
+  --bevel-top: #ffffff;
+  --bevel-bottom: rgba(75, 20, 41, .14);
+  --bevel-shadow: 0 10px 24px -10px rgba(75, 20, 41, .16), 0 3px 8px -3px rgba(75, 20, 41, .08);
+  --bevel-inset-shadow: inset 0 2px 5px rgba(75, 20, 41, .08), inset 0 -1px 0 #ffffff;
+  --badge-neutral-bg: #f0dfe6;
+  --badge-neutral-fg: #673449;
+  --badge-neutral-border: rgba(75, 20, 41, .18);
+  --badge-purple-bg: #f5e2e9;
+  --badge-purple-fg: #871c43;
+  --badge-purple-border: rgba(150, 26, 67, .24);
 }
 
 html,

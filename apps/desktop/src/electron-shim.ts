@@ -18,6 +18,7 @@ export interface WebContentsLike {
   setZoomFactor(factor: number): void;
   openDevTools(): void;
   on(event: string, listener: (...args: unknown[]) => void): void;
+  setWindowOpenHandler?(handler: (details: { url: string }) => { action: "deny" | "allow" }): void;
 }
 
 export interface WebContentsViewLike {
@@ -29,9 +30,28 @@ export interface WebContentsViewLike {
 export interface BaseWindowLike {
   contentView: { addChildView(view: WebContentsViewLike): void; removeChildView(view: WebContentsViewLike): void };
   getContentBounds(): { x: number; y: number; width: number; height: number };
-  on(event: string, listener: () => void): void;
-  loadURL(url: string): Promise<void>;
+  on(event: string, listener: (...args: unknown[]) => void): void;
   show(): void;
+  hide(): void;
+  focus(): void;
+  isVisible(): boolean;
+  close(): void;
+  setAlwaysOnTop(flag: boolean): void;
+}
+
+export interface BrowserWindowLike extends BaseWindowLike {
+  webContents: WebContentsLike;
+  loadURL(url: string): Promise<void>;
+}
+
+export interface ElectronScreenSourceLike {
+  id: string;
+  display_id: string;
+  name: string;
+  thumbnail: {
+    toJPEG(quality: number): Buffer;
+    getSize(): { width: number; height: number };
+  };
 }
 
 export interface ElectronLike {
@@ -40,7 +60,23 @@ export interface ElectronLike {
     on(event: string, listener: (...args: unknown[]) => void): void;
     quit(): void;
   };
-  BaseWindow: new (options: Record<string, unknown>) => BaseWindowLike;
+  BrowserWindow: new (options: Record<string, unknown>) => BrowserWindowLike;
   WebContentsView: new (options: Record<string, unknown>) => WebContentsViewLike;
+  desktopCapturer: {
+    getSources(options: { types: ["screen"]; thumbnailSize: { width: number; height: number }; fetchWindowIcons: false }): Promise<ElectronScreenSourceLike[]>;
+  };
+  screen: {
+    getPrimaryDisplay(): { id: number; bounds: { x: number; y: number; width: number; height: number }; scaleFactor: number };
+    getAllDisplays(): Array<{ id: number; bounds: { x: number; y: number; width: number; height: number }; scaleFactor: number }>;
+  };
+  systemPreferences: { getMediaAccessStatus(mediaType: "screen"): "not-determined" | "granted" | "denied" | "restricted" | "unknown" };
+  ipcMain: {
+    handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): void;
+    removeHandler(channel: string): void;
+  };
+  globalShortcut: {
+    register(accelerator: string, callback: () => void): boolean;
+    unregisterAll(): void;
+  };
   session: { defaultSession: { setUserAgent(ua: string): void } };
 }

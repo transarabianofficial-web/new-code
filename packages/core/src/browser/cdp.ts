@@ -83,6 +83,10 @@ export class CdpBrowserRuntime implements BrowserRuntime {
   }
 
   async #start(): Promise<void> {
+    const runningAsRoot = typeof process.getuid === "function" && process.getuid() === 0;
+    if (runningAsRoot) {
+      throw new Error("Refusing to launch Chromium as root without its sandbox. Run OpenCrew as an unprivileged user.");
+    }
     const resolved = await resolveChromium();
     if (!resolved) {
       throw new Error(
@@ -94,7 +98,7 @@ export class CdpBrowserRuntime implements BrowserRuntime {
     this.#executable = executable;
     await mkdir(this.#profileDir, { recursive: true });
     const args = [
-      ...resolved.args.filter((arg) => !arg.startsWith("--headless")),
+      ...secureChromiumRecommendedArgs(resolved.args),
       "--remote-debugging-port=0",
       "--remote-debugging-address=127.0.0.1",
       `--user-data-dir=${this.#profileDir}`,
@@ -115,7 +119,6 @@ export class CdpBrowserRuntime implements BrowserRuntime {
       "--window-size=1280,800",
       "--headless=new",
       "--disable-gpu",
-      "--no-sandbox",
       "about:blank",
     ];
     const child = spawn(executable, args, {
@@ -787,10 +790,51 @@ export function findChromiumExecutable(env: NodeJS.ProcessEnv = process.env): st
   return null;
 }
 
+const UNSAFE_CHROMIUM_SWITCHES = new Set([
+  "--allow-file-access",
+  "--allow-file-access-from-files",
+  "--allow-running-insecure-content",
+  "--disable-gpu-sandbox",
+  "--disable-seccomp-filter-sandbox",
+  "--disable-setuid-sandbox",
+  "--disable-site-isolation-trials",
+  "--disable-web-security",
+  "--ignore-certificate-errors",
+  "--ignore-urlfetcher-cert-requests",
+  "--no-sandbox",
+]);
+
+/** Keep bundled Chromium defaults from disabling browser security boundaries. */
+export function secureChromiumRecommendedArgs(args: string[], runningAsRoot = false): string[] {
+  if (runningAsRoot) {
+    throw new Error("Refusing to launch Chromium as root without its sandbox. Run OpenCrew as an unprivileged user.");
+  }
+  const safe = args.filter((arg) => {
+    const flag = arg.split("=", 1)[0]!.toLowerCase();
+    if (!flag.startsWith("--") || flag.startsWith("--headless")) return false;
+    if (UNSAFE_CHROMIUM_SWITCHES.has(flag)) return false;
+    if (flag === "--disable-features" || flag === "--enable-features") return false;
+    if (flag === "--user-data-dir" || flag === "--remote-debugging-port" || flag === "--remote-debugging-address") return false;
+    if (flag === "--no-zygote") return false;
+    return true;
+  });
+  return safe;
+}
+
 export function normalizeUrl(input: string): string {
   const trimmed = input.trim();
   if (!trimmed) return "about:blank";
-  if (/^(https?:\/\/|about:|file:|data:)/i.test(trimmed)) return trimmed;
+  if (/^(?:file|data|javascript|blob|filesystem|chrome|chrome-extension|chrome-untrusted|devtools|view-source|ftp|ws|wss):/i.test(trimmed)) {
+    throw new Error("Only HTTP(S) pages and about:blank are allowed in the browser");
+  }
+  if (/^about:blank$/i.test(trimmed)) return "about:blank";
+  if (/^https?:\/\//i.test(trimmed)) {
+    const url = new URL(trimmed);
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname) {
+      throw new Error("Invalid browser URL");
+    }
+    return trimmed;
+  }
   if (/^[\w-]+(\.[\w-]+)+([/?#].*)?$/i.test(trimmed)) return `https://${trimmed}`;
   return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
 }

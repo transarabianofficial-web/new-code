@@ -2,10 +2,13 @@ services:
   opencrew:
     build: .
     ports:
-      - "4777:4777"
+      - "127.0.0.1:4777:4777"
     environment:
       OPENCREW_HOST: 0.0.0.0
       OPENCREW_PORT: 4777
+      OPENCREW_AUTH_TOKEN: ${OPENCREW_AUTH_TOKEN:?Set a random OPENCREW_AUTH_TOKEN (at least 32 bytes) in .env}
+      OPENCREW_ALLOWED_HOSTS: ${OPENCREW_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      OPENCREW_AUTH_ALLOW_HTTP_LOOPBACK: "true"
       OPENCREW_DATA_DIR: /data
       # Optional provider credentials
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}

@@ -559,7 +559,7 @@ export const DATA_ROLE_DEFINITIONS: DataRoleDefinition[] = [
       "Fetch `<domain>/llms.txt` first when verifying model architectures, loss functions, or distributed GPU training APIs.",
       "Use Power Query (`From Text/CSV`) and `PivotTables` when aggregating multi-run JSON/CSV evaluation logs into stakeholder benchmark tables.",
     ],
-    extraSkillIds: ["skill_da_duckdb_sql", "skill_research"],
+    extraSkillIds: ["skill_da_duckdb_sql", "skill_research", "skill_public_api_discovery"],
     mcpServers: ["mcp_browser", "mcp_duckdb"],
     connectors: ["github", "notion"],
     knowledgeSites: [

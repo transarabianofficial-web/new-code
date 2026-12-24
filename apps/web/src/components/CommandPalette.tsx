@@ -78,6 +78,7 @@ export function CommandPaletteModal({
     const entries: { id: string; group: string; label: string; sub?: string; icon: React.ReactNode; run: () => void }[] = [
       { id: "nav-teams", group: "Views", label: "Agent Teams", sub: "Multi-agent crews & Create -> Trial -> Validate -> Recheck quality loops", icon: <Section3DIcon name="teams" size="xs" />, run: () => store.setView({ kind: "teams" }) },
       { id: "nav-workflows", group: "Views", label: "Workflows", sub: "Templates, canvas & schedules", icon: <Section3DIcon name="workflows" size="xs" />, run: () => store.setView({ kind: "workflows" }) },
+      { id: "nav-task-rooms", group: "Views", label: "Task rooms", sub: "Invite people and agents; assign shared work", icon: <Section3DIcon name="tasks" size="xs" />, run: () => store.setView({ kind: "rooms" }) },
       { id: "nav-threads", group: "Views", label: "Threads", sub: "Triage & quick dispatch", icon: <Section3DIcon name="threads" size="xs" />, run: () => store.setView({ kind: "threads" }) },
       { id: "nav-skills", group: "Views", label: "Skill Factory", sub: "Create, auto-generate & assign skills to any agent", icon: <Section3DIcon name="skills" size="xs" />, run: () => store.setView({ kind: "skills" }) },
       { id: "nav-composio", group: "Views", label: "Composio Apps", sub: "1,176+ apps, Higgsfield MCP, YouTube, TikTok & Social", icon: <Section3DIcon name="composio" size="xs" />, run: () => store.setView({ kind: "composio" }) },
@@ -101,13 +102,17 @@ export function CommandPaletteModal({
       }
       entries.push({
         id: `conv-${conv.id}`,
-        group: "Chats",
+        group: conv.kind === "channel" ? "Task rooms" : "Chats",
         label: conv.title,
-        sub: conv.lastMessagePreview ?? (conv.kind === "channel" ? "Channel" : "Direct message"),
+        sub: conv.lastMessagePreview ?? (conv.kind === "channel" ? "Shared task room" : "Direct message"),
         icon: conv.kind === "channel" ? <Hash size={15} /> : <MessageSquare size={15} />,
         run: () => {
-          store.setActiveConversationId(conv.id);
-          store.setView({ kind: "chat", conversationId: conv.id });
+          if (conv.kind === "channel") {
+            store.setView({ kind: "rooms", conversationId: conv.id });
+          } else {
+            store.setActiveConversationId(conv.id);
+            store.setView({ kind: "chat", conversationId: conv.id });
+          }
         },
       });
     }

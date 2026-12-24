@@ -1,7 +1,7 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { McpServer } from "@opencrew/contracts";
 import { dataPaths } from "../paths";
+import { secureRoot } from "../secure-fs";
 
 export interface AttachedMcp {
   id: string;
@@ -23,9 +23,10 @@ export function attachedMcp(servers: McpServer[]): AttachedMcp[] {
 export async function writeClaudeMcpConfig(servers: McpServer[], profile: string, dataDir?: string): Promise<string | null> {
   const attached = attachedMcp(servers);
   if (attached.length === 0) return null;
-  const dir = join(dataPaths(dataDir).root, "provider-config", "claude", profile);
-  await mkdir(dir, { recursive: true });
-  const file = join(dir, "mcp.json");
+  const dataRoot = dataPaths(dataDir).root;
+  const safeProfile = profile.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120) || "default";
+  const relativeFile = join("provider-config", "claude", safeProfile, "mcp.json");
+  const file = join(dataRoot, relativeFile);
   const mcpServers: Record<string, unknown> = {};
   for (const server of attached) {
     if (server.transport === "stdio" && server.command) {
@@ -43,7 +44,7 @@ export async function writeClaudeMcpConfig(servers: McpServer[], profile: string
       };
     }
   }
-  await writeFile(file, JSON.stringify({ mcpServers }, null, 2), "utf8");
+  await secureRoot(dataRoot).writeFile(relativeFile, JSON.stringify({ mcpServers }, null, 2), { mode: 0o600 });
   return file;
 }
 
@@ -51,13 +52,14 @@ export async function writeClaudeMcpConfig(servers: McpServer[], profile: string
 export async function writeGeminiSettings(servers: McpServer[], workspace: string): Promise<void> {
   const attached = attachedMcp(servers);
   if (attached.length === 0) return;
-  const dir = join(workspace, ".gemini");
-  await mkdir(dir, { recursive: true });
-  const file = join(dir, "settings.json");
+  const absoluteWorkspace = resolve(workspace);
+  const workspaceName = basename(absoluteWorkspace);
+  if (!workspaceName || workspaceName === "." || workspaceName === "..") throw new Error("Invalid Gemini workspace");
+  const workspaceFs = secureRoot(dirname(absoluteWorkspace));
+  const relativeFile = join(workspaceName, ".gemini", "settings.json");
   let existing: Record<string, unknown> = {};
   try {
-    const { readFile } = await import("node:fs/promises");
-    existing = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+    existing = JSON.parse(await workspaceFs.readText(relativeFile)) as Record<string, unknown>;
   } catch {
     existing = {};
   }
@@ -78,7 +80,7 @@ export async function writeGeminiSettings(servers: McpServer[], workspace: strin
       };
     }
   }
-  await writeFile(file, JSON.stringify({ ...existing, mcpServers }, null, 2), "utf8");
+  await workspaceFs.writeFile(relativeFile, JSON.stringify({ ...existing, mcpServers }, null, 2), { mode: 0o600 });
 }
 
 /**

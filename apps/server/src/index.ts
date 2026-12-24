@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 import { resolve } from "node:path";
 import { existsSync } from "node:fs";
-import { startServer } from "./server";
-import { dataPaths } from "@opencrew/core";
+import { loadLocalEnvironment } from "./env";
+
+await loadLocalEnvironment();
+const { startServer } = await import("./server");
+const { dataPaths } = await import("@opencrew/core");
 
 const port = Number(process.env.OPENCREW_PORT ?? process.argv.find((a) => a.startsWith("--port="))?.split("=")[1] ?? 0) || undefined;
-const host = process.env.OPENCREW_HOST ?? "0.0.0.0";
+const host = process.env.OPENCREW_HOST ?? "127.0.0.1";
 const staticDir = process.env.OPENCREW_WEB_DIR ?? resolve(import.meta.dirname, "../../web/dist");
 const serveStatic = existsSync(staticDir) ? staticDir : undefined;
 

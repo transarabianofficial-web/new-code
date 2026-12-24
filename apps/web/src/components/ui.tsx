@@ -565,7 +565,7 @@ export function AvatarPicker({
             )}
           >
             <Avatar value={item.path} size={54} color={item.accent} className="group-hover:scale-110 transition-transform" />
-            <span className="text-[10px] text-ink-200 font-semibold tracking-wider truncate max-w-full">AGENT {item.id}</span>
+            <span className="text-[10px] text-ink-200 font-semibold tracking-wider truncate max-w-full">{item.label}</span>
           </button>
         );
       })}

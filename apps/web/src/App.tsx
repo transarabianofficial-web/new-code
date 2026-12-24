@@ -35,6 +35,7 @@ import { AgentsView } from "./views/AgentsView";
 import { BrowserView } from "./views/BrowserView";
 import { ChatView } from "./views/ChatView";
 import { ComposioView } from "./views/ComposioView";
+import { CopilotView } from "./views/CopilotView";
 import { LibraryView } from "./views/LibraryView";
 import { NewAgentModal } from "./views/NewAgentModal";
 import { ReaView } from "./views/ReaView";
@@ -42,6 +43,7 @@ import { SettingsView } from "./views/SettingsView";
 import { SkillsView } from "./views/SkillsView";
 import { TasksView } from "./views/TasksView";
 import { TeamsView } from "./views/TeamsView";
+import { TaskRoomsView } from "./views/TaskRoomsView";
 import { ThreadsView } from "./views/ThreadsView";
 import { UsageView } from "./views/UsageView";
 import { WorkflowsView } from "./views/WorkflowsView";
@@ -56,6 +58,7 @@ interface RailItemDef {
 
 const PINNABLE_ITEMS: RailItemDef[] = [
   { id: "teams", label: "Teams", icon3d: "teams", isActive: (k) => k === "teams", go: (s) => s.setView({ kind: "teams" }) },
+  { id: "task-rooms", label: "Task rooms", icon3d: "tasks", isActive: (k) => k === "rooms", go: (s) => s.setView({ kind: "rooms" }) },
   { id: "workflows", label: "Workflows", icon3d: "workflows", isActive: (k, t) => k === "workflows" && t !== "schedule", go: (s) => s.setView({ kind: "workflows", tab: "canvas" }) },
   { id: "threads", label: "Threads", icon3d: "threads", isActive: (k) => k === "threads", go: (s) => s.setView({ kind: "threads" }) },
   { id: "skills", label: "Skill Factory", icon3d: "skills", isActive: (k) => k === "skills", go: (s) => s.setView({ kind: "skills" }) },
@@ -65,14 +68,16 @@ const PINNABLE_ITEMS: RailItemDef[] = [
   { id: "library", label: "Library", icon3d: "library", isActive: (k) => k === "library", go: (s) => s.setView({ kind: "library" }) },
   { id: "providers", label: "Providers", icon3d: "providers", isActive: (k, t) => k === "settings" && t === "providers", go: (s) => s.setView({ kind: "settings", scope: "server", tab: "providers" }) },
   { id: "browser", label: "Browser", icon3d: "browser", isActive: (k) => k === "browser", go: (s) => s.setView({ kind: "browser" }) },
+  { id: "copilot", label: "Live Copilot", icon3d: "rea", isActive: (k) => k === "copilot", go: (s) => s.setView({ kind: "copilot" }) },
   { id: "tasks", label: "Tasks", icon3d: "tasks", isActive: (k) => k === "tasks", go: (s) => s.setView({ kind: "tasks" }) },
   { id: "rea", label: "REA Lab", icon3d: "rea", isActive: (k) => k === "rea", go: (s) => s.setView({ kind: "rea" }) },
 ];
 
 export default function App() {
+  const copilotOverlay = new URLSearchParams(window.location.search).get("opencrewCopilotOverlay") === "1";
   return (
     <StoreProvider>
-      <Shell />
+      {copilotOverlay ? <CopilotView compact /> : <Shell />}
     </StoreProvider>
   );
 }
@@ -105,8 +110,15 @@ function Shell() {
         const ag = store.agents.find((a) => a.id === c.agentIds[0]);
         return !isTeamOnlyAgent(ag);
       });
-      const firstDm = standaloneDm ?? store.conversations.find((c) => c.kind === "dm") ?? store.conversations[0]!;
-      store.setActiveConversationId(firstDm.id);
+      const firstDm = standaloneDm ?? store.conversations.find((c) => c.kind === "dm");
+      if (firstDm) {
+        store.setActiveConversationId(firstDm.id);
+      } else {
+        const firstChannel = store.conversations.find((conversation) => conversation.kind === "channel" && !conversation.archived);
+        const team = firstChannel ? store.teams.find((item) => item.conversationId === firstChannel.id) : undefined;
+        if (team) store.setView({ kind: "teams", teamId: team.id });
+        else if (firstChannel) store.setView({ kind: "rooms", conversationId: firstChannel.id });
+      }
     }
   }, [store.conversations, store.activeConversationId, store.teams, store.agents]);
 
@@ -120,10 +132,11 @@ function Shell() {
       store.settings.theme === "light" ||
       (store.settings.theme === "system" && !matchMedia("(prefers-color-scheme: dark)").matches);
     root.setAttribute("data-theme", isLight ? "light" : "dark");
+    root.setAttribute("data-palette", store.settings.colorPalette ?? "violet");
     root.style.setProperty("--chat-color", store.settings.chatColor || "#6c5ce7");
     root.style.setProperty("--logo-color", store.settings.logoColor || "#c4b5fd");
     root.style.fontSize = `${store.settings.interfaceSize || 100}%`;
-  }, [store.settings.theme, store.settings.chatColor, store.settings.logoColor, store.settings.interfaceSize]);
+  }, [store.settings.theme, store.settings.colorPalette, store.settings.chatColor, store.settings.logoColor, store.settings.interfaceSize]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -175,7 +188,7 @@ function Shell() {
       }
       if (e.altKey && e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
         e.preventDefault();
-        const list = store.conversations.filter((c) => !c.archived);
+        const list = store.conversations.filter((c) => !c.archived && c.kind === "dm");
         if (list.length === 0) return;
         const idx = list.findIndex((c) => c.id === store.activeConversationId);
         const nextIdx =
@@ -194,7 +207,7 @@ function Shell() {
   const sortedConversations = useMemo(() => {
     const teamChannelIds = new Set(store.teams.map((t) => t.conversationId));
     const list = [...store.conversations].filter((c) => {
-      if (c.archived) return false;
+      if (c.archived || c.kind === "channel") return false;
       if (c.teamId || teamChannelIds.has(c.id)) return false;
       if (c.kind === "dm" && c.agentIds.length === 1) {
         const ag = store.agents.find((a) => a.id === c.agentIds[0]);
@@ -225,7 +238,7 @@ function Shell() {
   const savedCount = store.conversations.filter((c) => !c.archived && (c.starred || c.saved)).length;
   const pinnedIds = store.settings.pinnedNavItems?.length
     ? store.settings.pinnedNavItems
-    : ["teams", "workflows", "threads", "skills", "usage", "library", "browser"];
+    : ["teams", "workflows", "threads", "skills", "usage", "library", "browser", "copilot"];
   const pinnedRailItems = PINNABLE_ITEMS.filter((item) => pinnedIds.includes(item.id));
   const unreadConvs = sortedConversations.filter((c) => c.unread > 0);
   const readConvs = sortedConversations.filter((c) => c.unread === 0);
@@ -630,6 +643,7 @@ function Shell() {
                             (cat.id === "accounting" && t.domain === "accounting") ||
                             (cat.id === "graphic-design" && t.domain === "graphic-design") ||
                             (cat.id === "social-media-marketing" && t.domain === "social-media-marketing") ||
+                            (cat.id === "video-production" && t.domain === "video-production") ||
                             (cat.id === "custom" && t.domain === "custom" && !TEAM_CATEGORIES.slice(0, 5).some((c) => c.label === t.category));
                           if (!catMatch) return false;
                           if (!query) return true;
@@ -825,6 +839,7 @@ function Shell() {
               <MotionViewShell viewKey={viewKey}>
                 {store.view.kind === "chat" && <ChatView searchTrigger={chatSearchTrigger} />}
                 {store.view.kind === "teams" && <TeamsView />}
+                {store.view.kind === "rooms" && <TaskRoomsView />}
                 {store.view.kind === "workflows" && <WorkflowsView />}
                 {store.view.kind === "threads" && <ThreadsView />}
                 {store.view.kind === "skills" && <SkillsView />}
@@ -835,6 +850,7 @@ function Shell() {
                 {store.view.kind === "agents" && <AgentsView onNew={() => setNewAgentOpen(true)} />}
                 {store.view.kind === "rea" && <ReaView />}
                 {store.view.kind === "browser" && <BrowserView />}
+                {store.view.kind === "copilot" && <CopilotView />}
               </MotionViewShell>
             </main>
           </div>
@@ -955,7 +971,13 @@ function DynamicIslandOverlay() {
             store.setView({ kind: "teams", teamId: team.id });
             return;
           }
-          const dm = store.conversations.find((c) => c.agentIds[0] === workingAgent.id);
+          const activeTask = store.tasks.find((task) => task.agentId === workingAgent.id && (task.status === "running" || task.status === "queued"));
+          const taskConversation = activeTask ? store.conversations.find((conversation) => conversation.id === activeTask.conversationId) : undefined;
+          if (taskConversation?.kind === "channel") {
+            store.setView({ kind: "rooms", conversationId: taskConversation.id });
+            return;
+          }
+          const dm = store.conversations.find((c) => c.kind === "dm" && c.agentIds[0] === workingAgent.id);
           if (dm) {
             store.setActiveConversationId(dm.id);
             store.setView({ kind: "chat", conversationId: dm.id });

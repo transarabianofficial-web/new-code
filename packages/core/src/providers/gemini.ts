@@ -38,7 +38,9 @@ export class GeminiAdapter implements ProviderAdapter {
     // Headless Gemini refuses to run in an untrusted folder (exit 55). OpenCrew agents
     // own their workspace, so trust it explicitly. `--skip-trust` is required even with
     // --yolo because Gemini downgrades the approval mode in untrusted directories.
-    const args = ["--output-format", "stream-json", "--skip-trust", "--yolo"];
+    const args = ["--output-format", "stream-json", "--skip-trust"];
+    if (ctx.toolPolicy === "deny") args.push("--approval-mode", "plan");
+    else args.push("--yolo");
     if (ctx.agent.model && ctx.agent.model !== "auto") args.push("--model", ctx.agent.model);
     if (ctx.sessionId) args.push("--resume", ctx.sessionId);
     args.push(...ctx.agent.extraArgs);

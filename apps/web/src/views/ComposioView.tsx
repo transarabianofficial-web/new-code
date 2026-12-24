@@ -12,10 +12,11 @@ import {
   Wand2,
   Zap,
 } from "lucide-react";
-import type { ComposioAuthField, ComposioToolkit } from "@opencrew/contracts";
+import type { ComposioAuthField, ComposioToolkit, SkillDraft } from "@opencrew/contracts";
 import { Badge, Button, Card, Input, Modal, SectionHeader } from "../components/ui";
 import { SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
 import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
+import { SkillDraftReviewModal } from "../components/SkillDraftReviewModal";
 import { triggerAnimePop, useGsapStagger } from "../components/MotionStudio";
 import { useStore } from "../lib/store";
 import { cx } from "../lib/format";
@@ -72,6 +73,7 @@ export function ComposioView() {
   const [visibleLimit, setVisibleLimit] = useState(60);
   const [authModal, setAuthModal] = useState<{ toolkit: ComposioToolkit; fields: ComposioAuthField[]; values: Record<string, string> } | null>(null);
   const [oauthModal, setOauthModal] = useState<{ toolkit: ComposioToolkit; redirectUrl: string } | null>(null);
+  const [skillDraft, setSkillDraft] = useState<SkillDraft | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
   const toolkits = store.composio.toolkits;
@@ -212,13 +214,14 @@ export function ComposioView() {
     setBusySlug(tk.slug);
     try {
       const goal = `Use ${tk.name} cleanly: inspect workspace assets, perform ${tk.name} actions via Composio Hosted MCP, and save outputs cleanly.`;
-      const created = await store.request<{ name: string }>({
+      const draft = await store.request<SkillDraft>({
         type: "skill.generate",
         goal,
-        agentId: store.agents[0]?.id,
         targetApps: [tk.name],
       });
-      store.pushToast("success", `Generated skill "${created.name}" for ${tk.name}`);
+      setSkillDraft(draft);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : `Could not generate a skill draft for ${tk.name}`);
     } finally {
       setBusySlug(null);
     }
@@ -606,6 +609,22 @@ export function ComposioView() {
           </div>
         )}
       </Modal>
+
+      <SkillDraftReviewModal
+        draft={skillDraft}
+        assignableAgents={store.agents}
+        initialAgentIds={store.agents[0] ? [store.agents[0].id] : []}
+        onClose={() => setSkillDraft(null)}
+        onSaved={(saved, assignedAgentIds) => {
+          setSkillDraft(null);
+          store.pushToast(
+            "success",
+            assignedAgentIds.length > 0
+              ? `Saved reviewed skill "${saved.name}" and assigned it to ${assignedAgentIds.length} teammate(s).`
+              : `Saved reviewed skill "${saved.name}" in Skill Factory.`,
+          );
+        }}
+      />
     </div>
   );
 }

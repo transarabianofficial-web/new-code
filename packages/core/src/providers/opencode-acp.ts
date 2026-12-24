@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { McpServer, ModelOption, ProviderId } from "@opencrew/contracts";
 import { isFreeOpencodeModelName } from "@opencrew/contracts";
 import { id, now } from "../util";
+import { relativePathWithin, secureRoot } from "../secure-fs";
 import type { RunContext, RunResult } from "./types";
 
 interface JsonRpcMessage {
@@ -454,9 +454,12 @@ async function handleReadFile(
   cwd: string,
   params: { path?: string; line?: number; limit?: number },
 ): Promise<unknown> {
-  const target = resolve(cwd, params.path ?? "");
-  if (!target.startsWith(resolve(cwd))) return { content: "" };
-  const text = await readFile(target, "utf8").catch(() => "");
+  const requestedPath = typeof params.path === "string" ? params.path : "";
+  const localPath = relativePathWithin(cwd, requestedPath);
+  if (!localPath || localPath === ".") return { content: "" };
+  const absoluteCwd = resolve(cwd);
+  const root = secureRoot(dirname(absoluteCwd));
+  const text = await root.readText(join(basename(absoluteCwd), localPath)).catch(() => "");
   if (params.line !== undefined || params.limit !== undefined) {
     const lines = text.split("\n");
     return { content: lines.slice(params.line ?? 0, (params.line ?? 0) + (params.limit ?? lines.length)).join("\n") };
@@ -469,10 +472,17 @@ async function handleWriteFile(
   cwd: string,
   params: { path?: string; content?: string },
 ): Promise<unknown> {
-  const target = resolve(cwd, params.path ?? "");
-  if (!target.startsWith(resolve(cwd))) return {};
-  await mkdir(dirname(target), { recursive: true });
-  await writeFile(target, params.content ?? "", "utf8");
+  const requestedPath = typeof params.path === "string" ? params.path : "";
+  const localPath = relativePathWithin(cwd, requestedPath);
+  if (!localPath || localPath === ".") return {};
+  const absoluteCwd = resolve(cwd);
+  const root = secureRoot(dirname(absoluteCwd));
+  try {
+    await root.writeFile(join(basename(absoluteCwd), localPath), params.content ?? "", { mode: 0o644 });
+  } catch {
+    return {};
+  }
+  const target = resolve(absoluteCwd, localPath);
   ctx?.onStep({
     id: id("step"),
     kind: "file-write",

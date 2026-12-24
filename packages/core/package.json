@@ -15,10 +15,14 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@opencrew/contracts": "*"
+    "@opencrew/contracts": "*",
+    "cross-spawn": "^7.1.2"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "typescript": "^5.7.2"
+  },
+  "optionalDependencies": {
+    "@cocalc/openat2": "^0.2.0"
   }
 }

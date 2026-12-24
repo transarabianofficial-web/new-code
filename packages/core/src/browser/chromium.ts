@@ -80,7 +80,9 @@ async function loadBundledChromium(env: NodeJS.ProcessEnv): Promise<BundledChrom
     const fontDir = join(executable, "..", "fonts");
     if (process.platform === "linux" && !existsSync(join(libDir, "libnspr4.so"))) {
       const require = createRequire(import.meta.url);
-      const pkgDir = dirname(require.resolve("@sparticuz/chromium/package.json"));
+      // package.json is not exported by @sparticuz/chromium; resolve its entry
+      // and walk up from build/index.js to the package root instead.
+      const pkgDir = dirname(dirname(require.resolve("@sparticuz/chromium")));
       const binDir = join(pkgDir, "bin");
       const lambdafsPath = join(pkgDir, "build", "lambdafs.js");
       const lambdafs = (await import(pathToFileURL(lambdafsPath).href)) as unknown as {

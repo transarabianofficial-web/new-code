@@ -1,8 +1,34 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
-import { basename, extname, join, normalize, resolve, sep } from "node:path";
-import { randomBytes } from "node:crypto";
+import { basename, dirname, extname, join, normalize, resolve } from "node:path";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
+import {
+  AUTH_SESSION_TTL_SECONDS,
+  AUTH_TOKEN_MIN_BYTES,
+  authCookie,
+  clearAuthCookie,
+  cookieValue,
+  isAuthenticatedRequest,
+  isLoopbackBindHost,
+  isLoopbackHostname,
+  isSecureTransport,
+  issueAuthSession,
+  parseAllowedHostnames,
+  tokenMatches,
+} from "./auth";
+import { collectSystemResources } from "./system-resources";
+import { buildSkillLearningDraft } from "./skill-learning";
+import {
+  copilotServerStatus,
+  copilotVisionModel,
+  geminiLiveApiKey,
+  geminiLiveModel,
+  roboflowApiKey,
+  roboflowVisionModel,
+  pullCopilotVisionModel,
+  COPILOT_PLANNER_INSTRUCTIONS,
+  CopilotLiveRelay,
+} from "./copilot-live";
 import type {
   Agent,
   AppSettings,
@@ -15,10 +41,11 @@ import type {
   ResponseEnvelope,
   ServerEvent,
   Skill,
+  SkillDraft,
   Snapshot,
   Workflow,
 } from "@opencrew/contracts";
-import { DEFAULT_SETTINGS, PROVIDERS, TEAM_CATEGORIES } from "@opencrew/contracts";
+import { DEFAULT_SETTINGS, findSimilarSkills, PROVIDERS, TEAM_CATEGORIES } from "@opencrew/contracts";
 import {
   AccountPool,
   ACCOUNTING_ROLE_DEFINITIONS,
@@ -67,12 +94,110 @@ import {
   modelsForProvider,
   providerStatuses,
   redactValue,
-  workflowFromTemplate,
+  relativePathWithin,
+  secureRoot,
   id,
   now,
 } from "@opencrew/core";
 
 const VERSION = "0.1.0";
+const DEFAULT_JSON_BODY_LIMIT = 1024 * 1024;
+const UPLOAD_JSON_BODY_LIMIT = 28 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+const MAX_SKILL_FILE_BYTES = 25 * 1024 * 1024;
+
+export class HttpPayloadTooLargeError extends Error {
+  constructor() {
+    super("Request body exceeds the configured limit");
+    this.name = "HttpPayloadTooLargeError";
+  }
+}
+
+interface RequestAuthority {
+  hostname: string;
+  authority: string;
+}
+
+interface LoginAttemptWindow {
+  startedAt: number;
+  failures: number;
+}
+
+interface ServerAccess {
+  required: boolean;
+  token?: string;
+  allowedHosts: ReadonlySet<string>;
+  trustProxy: boolean;
+  allowHttpLoopback: boolean;
+  loginAttempts: Map<string, LoginAttemptWindow>;
+}
+
+function parseRequestAuthority(value: string | undefined): RequestAuthority | null {
+  if (!value || /[\r\n]/.test(value)) return null;
+  try {
+    const parsed = new URL(`http://${value}`);
+    if (parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash) return null;
+    return {
+      hostname: parsed.hostname.toLowerCase().replace(/^\[|\]$/g, ""),
+      authority: parsed.host.toLowerCase(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isAllowedRequestHostname(hostname: string, allowDevPreview: boolean, allowedHosts: ReadonlySet<string>): boolean {
+  return isLoopbackHostname(hostname) || allowedHosts.has(hostname) || (allowDevPreview && hostname.endsWith(".e2b.app"));
+}
+
+function isLoopbackAddress(address: string | undefined): boolean {
+  if (!address) return false;
+  const normalized = address.toLowerCase().replace(/^::ffff:/, "");
+  return normalized === "::1" || /^127(?:\.\d{1,3}){3}$/.test(normalized);
+}
+
+/** Reject cross-origin browser requests and DNS-rebinding Host headers. */
+export function isTrustedLocalRequest(
+  headers: { host?: string; origin?: string; "sec-fetch-site"?: string },
+  remoteAddress?: string,
+  allowDevPreview = process.env.NODE_ENV !== "production",
+  allowedHosts: ReadonlySet<string> = new Set(),
+): boolean {
+  const host = parseRequestAuthority(headers.host);
+  if (!host || !isAllowedRequestHostname(host.hostname, allowDevPreview, allowedHosts)) return false;
+  const fetchSite = headers["sec-fetch-site"]?.toLowerCase();
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") return false;
+  if (!headers.origin) return isLoopbackAddress(remoteAddress) || allowedHosts.has(host.hostname);
+  if (headers.origin === "null") return false;
+
+  try {
+    const originUrl = new URL(headers.origin);
+    if ((originUrl.protocol !== "http:" && originUrl.protocol !== "https:") ||
+        originUrl.username || originUrl.password || originUrl.origin !== headers.origin) return false;
+    const origin = parseRequestAuthority(originUrl.host);
+    return Boolean(
+      origin &&
+      origin.authority === host.authority &&
+      isAllowedRequestHostname(origin.hostname, allowDevPreview, allowedHosts),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function setHttpSecurityHeaders(req: IncomingMessage, res: ServerResponse): void {
+  res.setHeader("x-content-type-options", "nosniff");
+  res.setHeader("referrer-policy", "same-origin");
+  const host = parseRequestAuthority(req.headers.host);
+  const arenaPreview = host?.hostname.endsWith(".e2b.app") ?? false;
+  res.setHeader(
+    "content-security-policy",
+    arenaPreview
+      ? "frame-ancestors 'self' https://arena.ai https://*.arena.ai"
+      : "frame-ancestors 'self'",
+  );
+  if (!arenaPreview) res.setHeader("x-frame-options", "SAMEORIGIN");
+}
 
 export interface OpenCrewServer {
   store: Store;
@@ -97,9 +222,31 @@ export async function startServer(options: { port?: number; host?: string; stati
   const rea = new ReaIntegration(store, runtime);
   const browser = browserService();
   const browserTokenValue = await browserToken();
+  const copilotTokenValue = randomBytes(32).toString("base64url");
+  const activeCopilotModelPulls = new Set<AbortController>();
   const startedAt = now();
   const port = options.port ?? store.settings.serverPort ?? DEFAULT_SETTINGS.serverPort;
-  const host = options.host ?? "0.0.0.0";
+  const host = options.host ?? "127.0.0.1";
+  const allowedHosts = parseAllowedHostnames(process.env.OPENCREW_ALLOWED_HOSTS);
+  const authToken = process.env.OPENCREW_AUTH_TOKEN?.trim() || undefined;
+  const externallyBound = !isLoopbackBindHost(host);
+  if (authToken && Buffer.byteLength(authToken, "utf8") < AUTH_TOKEN_MIN_BYTES) {
+    throw new Error(`OPENCREW_AUTH_TOKEN must contain at least ${AUTH_TOKEN_MIN_BYTES} bytes`);
+  }
+  if (externallyBound && !authToken) {
+    throw new Error("Refusing an external bind without OPENCREW_AUTH_TOKEN (use a random secret of at least 32 bytes)");
+  }
+  if (externallyBound && allowedHosts.size === 0) {
+    throw new Error("Refusing an external bind without OPENCREW_ALLOWED_HOSTS (comma-separated exact hostnames)");
+  }
+  const access: ServerAccess = {
+    required: externallyBound || Boolean(authToken),
+    token: authToken,
+    allowedHosts,
+    trustProxy: process.env.OPENCREW_AUTH_TRUST_PROXY === "true",
+    allowHttpLoopback: process.env.OPENCREW_AUTH_ALLOW_HTTP_LOOPBACK === "true",
+    loginAttempts: new Map(),
+  };
   const browserMcp = browserMcpConfig({
     serverUrl: `http://127.0.0.1:${port}`,
     token: browserTokenValue,
@@ -119,9 +266,24 @@ export async function startServer(options: { port?: number; host?: string; stati
         .catch(() => undefined);
     }
   }
-  if (store.settings.autoConnectBrowser) {
-    for (const agent of store.agents) {
-      let dirty = false;
+  for (const agent of store.agents) {
+    const isVideoProductionMember = store.teams.some(
+      (team) => team.domain === "video-production" && team.members.some((member) => member.agentId === agent.id),
+    );
+    const canUseBrowser = !isVideoProductionMember || agent.id === "agent_ytp_research_agent";
+    let dirty = false;
+    if (isVideoProductionMember && !canUseBrowser) {
+      const mcpServers = agent.mcpServers.filter((serverId) => serverId !== "mcp_browser");
+      const skills = agent.skills.filter((skillId) => skillId !== "skill_browser");
+      if (mcpServers.length !== agent.mcpServers.length) {
+        agent.mcpServers = mcpServers;
+        dirty = true;
+      }
+      if (skills.length !== agent.skills.length) {
+        agent.skills = skills;
+        dirty = true;
+      }
+    } else if (store.settings.autoConnectBrowser) {
       if (!agent.mcpServers.includes("mcp_browser")) {
         agent.mcpServers = [...agent.mcpServers, "mcp_browser"];
         dirty = true;
@@ -130,33 +292,100 @@ export async function startServer(options: { port?: number; host?: string; stati
         agent.skills = [...agent.skills, "skill_browser"];
         dirty = true;
       }
-      if (dirty) store.upsertAgent(agent);
     }
-    void browser.status().catch(() => undefined);
+    if (dirty) store.upsertAgent(agent);
   }
+  if (store.settings.autoConnectBrowser) void browser.status().catch(() => undefined);
   browser.setSink({ emit: (event) => store.bus.emit(event) });
-  if (store.workflows.length === 0) seedWorkflows(store);
+  removeLegacySeededWorkflows(store);
   if (!store.teamsProvisioned || store.teams.length === 0) {
-    await teams.ensurePrebuiltTeams();
+    await teams.ensurePrebuiltTeams({ refreshVideoDefaults: true });
   } else {
     await teams.ensureBuiltinSkillFiles();
   }
 
-  let cachedProviders = await providerStatuses().catch(() => []);
+  let cachedProviders = await providerStatuses(store.accounts).catch(() => []);
   const getProviders = async (refresh = false) => {
     if (refresh || cachedProviders.length === 0) {
-      cachedProviders = await providerStatuses().catch(() => cachedProviders);
+      cachedProviders = await providerStatuses(store.accounts).catch(() => cachedProviders);
     }
     return cachedProviders;
   };
 
   const httpServer = createServer((req, res) => {
-    void handleHttp(req, res, { store, runtime, browser, browserToken: browserTokenValue, staticDir: options.staticDir, getProviders }).catch((error) => {
+    void handleHttp(req, res, {
+      store,
+      runtime,
+      browser,
+      browserToken: browserTokenValue,
+      copilotToken: copilotTokenValue,
+      access,
+      activeCopilotModelPulls,
+      staticDir: options.staticDir,
+      getProviders,
+    }).catch((error) => {
+      if (res.writableEnded || res.destroyed) return;
+      if (error instanceof HttpPayloadTooLargeError) {
+        sendJson(res, 413, { error: error.message });
+        return;
+      }
       sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) });
     });
   });
 
-  const wss = new WebSocketServer({ server: httpServer, path: "/ws" });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 36 * 1024 * 1024 });
+  const copilotWss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
+  httpServer.on("upgrade", (req, socket, head) => {
+    let pathname = "";
+    try {
+      pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    } catch {
+      socket.destroy();
+      return;
+    }
+    if (!isTrustedLocalRequest(req.headers, req.socket.remoteAddress, undefined, access.allowedHosts)) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    if (access.required && !isAuthenticatedRequest(req, access.token)) {
+      socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
+    if (pathname === "/ws") {
+      wss.handleUpgrade(req, socket, head, (client) => wss.emit("connection", client, req));
+      return;
+    }
+    if (pathname === "/api/copilot/live") {
+      // isTrustedLocalRequest already enforces an exact same-origin Origin/Host match
+      // (or loopback for native clients); do not require Sec-Fetch-Site because some
+      // embedded Chromium clients report "none" for their same-origin WebSocket.
+      copilotWss.handleUpgrade(req, socket, head, (client) => {
+        const relay = new CopilotLiveRelay(client, {
+          apiKey: geminiLiveApiKey(store.accounts),
+          model: geminiLiveModel(),
+          roboflowApiKey: roboflowApiKey(),
+          roboflowModel: roboflowVisionModel(),
+          visionModel: copilotVisionModel(),
+          ollamaUrl: process.env.OLLAMA_URL,
+          sherpaOnnxWsUrl: process.env.OPENCREW_SHERPA_ONNX_WS_URL,
+          sessionToken: copilotTokenValue,
+          plannerExists: (agentId) => {
+            const agent = store.agent(agentId);
+            return Boolean(agent && !agent.teamOnly);
+          },
+          planText: (agentId, prompt, signal) => runtime.runCopilotPlanner({
+            agentId,
+            prompt,
+            instructions: COPILOT_PLANNER_INSTRUCTIONS,
+            signal,
+          }),
+        });
+        relay.attach();
+      });
+      return;
+    }
+    socket.destroy();
+  });
   const clients = new Set<WebSocket>();
 
   const broadcast = (event: ServerEvent) => {
@@ -211,7 +440,22 @@ export async function startServer(options: { port?: number; host?: string; stati
     }).catch(() => undefined);
   });
 
-  await new Promise<void>((resolveListen) => httpServer.listen(port, host, resolveListen));
+  await new Promise<void>((resolveListen, rejectListen) => {
+    httpServer.once("error", rejectListen);
+    httpServer.listen(port, host, () => {
+      httpServer.off("error", rejectListen);
+      resolveListen();
+    });
+  });
+  const address = httpServer.address();
+  const listeningPort = typeof address === "object" && address ? address.port : port;
+  if (port === 0) {
+    await ensureBrowserMcp(
+      store,
+      browserMcpConfig({ serverUrl: `http://127.0.0.1:${listeningPort}`, token: browserTokenValue }),
+      runtime,
+    );
+  }
   workflows.startScheduler();
 
   return {
@@ -222,11 +466,14 @@ export async function startServer(options: { port?: number; host?: string; stati
     accounts,
     rea,
     browser,
-    port,
+    port: listeningPort,
     close: async () => {
       closeAllOpenCodeAcpConnections();
+      for (const controller of activeCopilotModelPulls) controller.abort();
       for (const client of clients) client.terminate();
+      for (const client of copilotWss.clients) client.terminate();
       wss.close();
+      copilotWss.close();
       httpServer.closeAllConnections?.();
       await Promise.all([
         new Promise<void>((resolveClose) => httpServer.close(() => resolveClose())),
@@ -249,6 +496,18 @@ interface Deps {
   getProviders?: (refresh?: boolean) => Promise<Awaited<ReturnType<typeof providerStatuses>>>;
 }
 
+function assertNoDirectYouTubePipelineInvocation(store: Store, agentId: string, conversationId?: string): void {
+  const isVideoProductionMember = store.teams.some(
+    (team) => team.domain === "video-production" && team.members.some((member) => member.agentId === agentId),
+  );
+  const conversation = conversationId ? store.conversation(conversationId) : undefined;
+  const conversationTeam = (conversation?.teamId ? store.team(conversation.teamId) : undefined)
+    ?? store.teams.find((team) => team.conversationId === conversationId);
+  if (isVideoProductionMember || conversationTeam?.domain === "video-production") {
+    throw new Error("YouTube specialists can only be invoked through the sequential production pipeline and its approval gates.");
+  }
+}
+
 export async function dispatch(request: ClientRequest, deps: Deps): Promise<unknown> {
   const { store, runtime, workflows, teams, accounts, rea, browser, startedAt, getProviders } = deps;
   switch (request.type) {
@@ -267,7 +526,12 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       const agent = store.agent(request.id);
       if (!agent) throw new Error("Agent not found");
       const previousName = agent.name;
-      Object.assign(agent, request.patch, { updatedAt: now() });
+      const { workSchedule, ...patch } = request.patch;
+      Object.assign(agent, patch, { updatedAt: now() });
+      if ("workSchedule" in request.patch) {
+        if (workSchedule === null || workSchedule === undefined) delete agent.workSchedule;
+        else agent.workSchedule = workSchedule;
+      }
       if (typeof agent.name === "string") agent.name = agent.name.trim() || previousName;
       const member = store.member(`member_${agent.id}`);
       if (member && (request.patch.avatar || request.patch.name)) {
@@ -355,6 +619,8 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
     case "usage.report": {
       return buildUsageReport(store, { days: request.days, agentId: request.agentId });
     }
+    case "system.resources":
+      return collectSystemResources();
     case "library.list": {
       return listLibraryFiles(store, runtime, {
         category: request.category,
@@ -367,8 +633,12 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       if (!agent) throw new Error("Agent not found");
       const root = runtime.workspaceFor(agent);
       const safeFolder = normalize(request.name).replace(/^(\.\.[/\\])+/, "").replace(/[/\\]/g, "-").trim();
-      if (!safeFolder) throw new Error("Invalid folder name");
-      await mkdir(join(root, safeFolder), { recursive: true });
+      const localFolder = relativePathWithin(root, safeFolder);
+      const workspaceName = basename(root);
+      if (!localFolder || localFolder === "." || !workspaceName || workspaceName === "." || workspaceName === "..") {
+        throw new Error("Invalid folder name");
+      }
+      await secureRoot(dirname(root)).mkdir(join(workspaceName, localFolder));
       return { ok: true, folder: safeFolder };
     }
     case "profile.update": {
@@ -445,6 +715,7 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       return store.upsertMessage(message);
     }
     case "task.create":
+      assertNoDirectYouTubePipelineInvocation(store, request.agentId, request.conversationId);
       return runtime.enqueueTask(request);
     case "task.cancel":
       await runtime.cancelTask(request.id);
@@ -452,18 +723,16 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
     case "task.retry": {
       const task = store.task(request.id);
       if (!task) throw new Error("Task not found");
-      task.status = "queued";
-      task.error = undefined;
-      task.continuations = 0;
-      task.noProgressTurns = 0;
-      store.upsertTask(task);
-      await runtime.enqueueTask({
+      assertNoDirectYouTubePipelineInvocation(store, task.agentId, task.conversationId);
+      // Keep the terminal task as history; create a distinct queued attempt instead of
+      // reviving an old task that is no longer present in the runtime queue.
+      return runtime.enqueueTask({
         agentId: task.agentId,
         conversationId: task.conversationId,
         title: task.title,
         prompt: task.prompt,
+        freshContext: task.freshContext,
       });
-      return task;
     }
     case "workflow.create": {
       const workflow: Workflow = {
@@ -482,7 +751,12 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
     case "workflow.update": {
       const workflow = store.workflow(request.id);
       if (!workflow) throw new Error("Workflow not found");
-      Object.assign(workflow, request.patch, { updatedAt: now() });
+      const { schedule, ...patch } = request.patch;
+      Object.assign(workflow, patch, { updatedAt: now() });
+      if ("schedule" in request.patch) {
+        if (schedule === null || schedule === undefined) delete workflow.schedule;
+        else workflow.schedule = schedule;
+      }
       return store.upsertWorkflow(workflow);
     }
     case "workflow.delete":
@@ -509,6 +783,7 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
         label: request.account.label ?? PROVIDERS.find((p) => p.id === request.account.provider)?.name ?? request.account.provider,
         kind: request.account.kind ?? "api-key",
         apiKey: request.account.apiKey?.startsWith("••••") ? existing?.apiKey : request.account.apiKey,
+        accountId: request.account.accountId?.trim() || existing?.accountId,
         email: request.account.email,
         plan: request.account.plan,
         priority: request.account.priority ?? 0,
@@ -535,11 +810,11 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
     }
     case "models.list": {
       const provider = request.provider ?? store.settings.defaultProvider;
-      const models = await modelsForProvider(provider);
+      const models = await modelsForProvider(provider, accounts.select(provider));
       return { provider, models };
     }
     case "providers.status": {
-      const providers = await (getProviders ? getProviders(true) : providerStatuses());
+      const providers = await (getProviders ? getProviders(true) : providerStatuses(store.accounts));
       store.bus.emit({ type: "providers.status", providers });
       return { providers };
     }
@@ -562,6 +837,7 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
         autoGenerated: request.skill.autoGenerated ?? existing?.autoGenerated,
         sourceFormat: request.skill.sourceFormat ?? existing?.sourceFormat,
         files: request.skill.files ?? existing?.files,
+        learning: request.skill.learning ?? existing?.learning,
         createdAt: existing?.createdAt ?? stamp,
         updatedAt: stamp,
       };
@@ -576,20 +852,21 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
     case "skill.importFile": {
       const rawName = request.name || "imported-skill.md";
       const safeName = basename(rawName).replace(/[^a-zA-Z0-9._-]/g, "_").slice(-90) || "imported-skill.md";
-      const base64Part = request.dataBase64.includes(",") ? request.dataBase64.split(",")[1]! : request.dataBase64;
-      const buf = Buffer.from(base64Part, "base64");
-      if (buf.length === 0 || buf.length > 25 * 1024 * 1024) {
-        throw new Error("Skill file empty or exceeds 25 MB limit");
+      const buf = decodeBase64Payload(request.dataBase64, MAX_SKILL_FILE_BYTES);
+      if (!buf) {
+        throw new Error("Skill file is invalid, empty, or exceeds 25 MB limit");
       }
 
       const fileId = id("sfile");
       const format = normalizeSkillFormat(safeName, request.mime);
       const mime = request.mime || contentType(safeName);
-      const skillFilesDir = join(dataPaths().root, "skill-files");
-      await mkdir(skillFilesDir, { recursive: true });
+      const dataRoot = dataPaths().root;
+      const skillFilesDir = resolve(join(dataRoot, "skill-files"));
+      const dataFs = secureRoot(dataRoot);
+      await dataFs.mkdir("skill-files");
       const storedName = `${fileId}_${safeName}`;
       const storedPath = join(skillFilesDir, storedName);
-      await writeFile(storedPath, buf);
+      await dataFs.writeFile(join("skill-files", storedName), buf, { exclusive: true, mode: 0o600 });
 
       const attachment: import("@opencrew/contracts").SkillFileAttachment = {
         id: fileId,
@@ -653,7 +930,13 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
         updatedAt: now(),
       };
       if (target?.path) {
-        await unlink(target.path).catch(() => undefined);
+        const dataRoot = resolve(dataPaths().root);
+        const skillFilesDir = resolve(join(dataRoot, "skill-files"));
+        const localPath = relativePathWithin(skillFilesDir, target.path);
+        if (localPath && localPath !== ".") {
+          // Unlink the supplied directory entry without following an in-tree symlink.
+          await secureRoot(dataRoot).unlink(join("skill-files", localPath)).catch(() => undefined);
+        }
       }
       const saved = store.upsertSkill(updated);
       for (const agent of store.agents) {
@@ -664,24 +947,21 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       return saved;
     }
     case "skill.generate": {
-      const skill = store.upsertSkill(generateSkillFromGoal(request.goal, request.targetApps ?? []));
-      const targetIds = new Set<string>(
-        request.assignToAll
-          ? store.agents.map((a) => a.id)
-          : [
-              ...(request.agentId ? [request.agentId] : []),
-              ...(request.agentIds ?? []),
-            ],
-      );
-      for (const targetId of targetIds) {
-        const agent = store.agent(targetId);
-        if (agent && !agent.skills.includes(skill.id)) {
-          agent.skills = [...agent.skills, skill.id];
-          store.upsertAgent(agent);
-          await runtime.ensureWorkspace(agent);
-        }
-      }
-      return skill;
+      const skill = generateSkillFromGoal(request.goal, request.targetApps ?? []);
+      const draft: SkillDraft = {
+        skill,
+        similarSkills: findSimilarSkills(skill, store.skills).map(({ id: skillId, name, description }) => ({
+          id: skillId,
+          name,
+          description,
+        })),
+      };
+      // Generation is deliberately proposal-only. Saving and assigning happen only after
+      // the user reviews the draft in Skill Factory or the originating workflow.
+      return draft;
+    }
+    case "skill.learn": {
+      return buildSkillLearningDraft(request, { skills: store.skills, runtime });
     }
     case "skill.assign": {
       const skill = store.skill(request.skillId);
@@ -716,6 +996,11 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
         agentId: request.entry.agentId,
         topic: request.entry.topic?.trim() || "Note",
         summary: request.entry.summary.trim(),
+        kind: request.entry.kind ?? existing?.kind,
+        taskFingerprint: request.entry.taskFingerprint ?? existing?.taskFingerprint,
+        taskSignature: request.entry.taskSignature ?? existing?.taskSignature,
+        taskAttachmentProfile: request.entry.taskAttachmentProfile ?? existing?.taskAttachmentProfile,
+        sourceTaskId: request.entry.sourceTaskId ?? existing?.sourceTaskId,
         sourceConversationId: request.entry.sourceConversationId ?? existing?.sourceConversationId,
         pinned: request.entry.pinned ?? existing?.pinned,
         createdAt: existing?.createdAt ?? now(),
@@ -832,6 +1117,7 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       store.removeMcp(request.id);
       return { ok: true };
     case "rea.analyze":
+      assertNoDirectYouTubePipelineInvocation(store, request.agentId);
       return rea.analyze(request);
     case "keep-working":
       return runtime.keepWorking(request.messageId);
@@ -898,7 +1184,7 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       const spec = CLI_INSTALL_SPECS.find((s) => s.provider === request.provider);
       if (!spec) throw new Error(`No CLI installer for ${request.provider}`);
       const result = await installCli(spec, (progress) => store.bus.emit({ type: "cli.progress", progress }));
-      const providers = await (getProviders ? getProviders(true) : providerStatuses());
+      const providers = await (getProviders ? getProviders(true) : providerStatuses(store.accounts));
       store.bus.emit({ type: "providers.status", providers });
       return result;
     }
@@ -907,7 +1193,7 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       for (const spec of CLI_INSTALL_SPECS) {
         results[spec.provider] = await installCli(spec, (progress) => store.bus.emit({ type: "cli.progress", progress }));
       }
-      const providers = await (getProviders ? getProviders(true) : providerStatuses());
+      const providers = await (getProviders ? getProviders(true) : providerStatuses(store.accounts));
       store.bus.emit({ type: "providers.status", providers });
       return { results };
     }
@@ -921,7 +1207,7 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
             progress: { provider: "opencode", phase: p.phase, message: p.message, percent: p.percent },
           }),
       });
-      const providers = await (getProviders ? getProviders(true) : providerStatuses());
+      const providers = await (getProviders ? getProviders(true) : providerStatuses(store.accounts));
       store.bus.emit({ type: "providers.status", providers });
       return { ok: true, ...res };
     }
@@ -945,6 +1231,8 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       return teams.removeMember(request.teamId, request.agentId);
     case "team.run":
       return teams.startRun(request.teamId, request.goal, { maxRounds: request.maxRounds });
+    case "team.stageDecision":
+      return teams.decideVideoStage(request.runId, request.decision, request.feedback);
     case "team.cancelRun": {
       const cancelled = teams.cancelRun(request.runId);
       if (!cancelled) throw new Error("Team run not found");
@@ -973,31 +1261,9 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
         url: request.url,
         category: request.category,
       });
-      const savedSkills: Skill[] = [];
-      const team = request.teamId ? store.team(request.teamId) : undefined;
-      const targetAgentIds = new Set<string>(
-        request.agentIds && request.agentIds.length > 0
-          ? request.agentIds
-          : team
-            ? team.members.map((m) => m.agentId)
-            : [],
-      );
-      for (const sk of imported.skills) {
-        const saved = store.upsertSkill(sk);
-        savedSkills.push(saved);
-        for (const aid of targetAgentIds) {
-          const ag = store.agent(aid);
-          if (ag && !ag.skills.includes(saved.id)) {
-            ag.skills = [...ag.skills, saved.id];
-            ag.updatedAt = now();
-            store.upsertAgent(ag);
-          }
-        }
-      }
-      for (const aid of targetAgentIds) {
-        const ag = store.agent(aid);
-        if (ag) await runtime.ensureWorkspace(ag);
-      }
+      // Repository instructions are untrusted until a user reviews them in Skill Factory.
+      // Legacy teamId/agentIds fields never imply assignment; equipping happens separately after review.
+      const savedSkills = imported.skills.map((skill) => store.upsertSkill(skill));
       return { skills: savedSkills, sourceUrl: imported.sourceUrl };
     }
     case "online.catalog":
@@ -1045,19 +1311,214 @@ async function buildSnapshot(deps: {
       startedAt,
       dataDir: dataPaths().root,
       platform: `${process.platform}-${process.arch}`,
-      providers: await (getProviders ? getProviders(false) : providerStatuses()),
+      providers: await (getProviders ? getProviders(false) : providerStatuses(store.accounts)),
     },
   };
 }
 
-function seedWorkflows(store: Store): void {
-  for (const template of ["weekly-report", "review-and-ship", "research-brief"] as const) {
-    const data = workflowFromTemplate(template);
-    store.upsertWorkflow({ ...data, id: id("wf"), createdAt: now(), updatedAt: now() });
+/** Remove only pristine first-run examples from the retired gallery, not user-edited workflows. */
+export function removeLegacySeededWorkflows(store: Store): void {
+  const retired: Array<{
+    name: string;
+    description: string;
+    icon: string;
+    schedule?: string;
+    steps: Array<{ kind: Workflow["steps"][number]["kind"]; title: string; prompt?: string }>;
+  }> = [
+    {
+      name: "Weekly report",
+      description: "Every Friday at 16:00, sum up the week. You approve it before it is sent.",
+      icon: "📊",
+      schedule: "16:00",
+      steps: [
+        { kind: "agent", title: "Summarize last week's activity", prompt: "Summarize what this crew shipped last week from git logs and task history. Write weekly-report.md." },
+        { kind: "agent", title: "Collect usage numbers", prompt: "Collect token usage and task counts per agent and append them to weekly-report.md." },
+        { kind: "approval", title: "Approve weekly report before sending?" },
+        { kind: "agent", title: "Send the weekly report", prompt: "Finalize weekly-report.md into a crisp executive report and publish it." },
+      ],
+    },
+    {
+      name: "Review and ship",
+      description: "Implement, review, approve, then open a PR.",
+      icon: "🚢",
+      steps: [
+        { kind: "agent", title: "Implement the change", prompt: "Implement the requested change in the workspace and run the tests." },
+        { kind: "agent", title: "Review the diff", prompt: "Review the current git diff for bugs and security issues. Report findings." },
+        { kind: "approval", title: "Open the pull request?" },
+      ],
+    },
+    {
+      name: "Research brief",
+      description: "Research with sources, then write a brief.",
+      icon: "🔎",
+      steps: [
+        { kind: "agent", title: "Research the topic", prompt: "Research the topic using web search. Save sources to research.md." },
+        { kind: "agent", title: "Write the brief", prompt: "Write a concise sourced brief from research.md." },
+      ],
+    },
+  ];
+  for (const workflow of [...store.workflows]) {
+    const signature = retired.find((item) => item.name === workflow.name);
+    if (!signature || !workflow.id.startsWith("wf_")) continue;
+    const unchangedSinceCreation = Math.abs(Date.parse(workflow.updatedAt) - Date.parse(workflow.createdAt)) <= 10;
+    const hasRecordedRun = Boolean(workflow.lastRunAt) || store.workflowRuns.some((run) => run.workflowId === workflow.id);
+    const exactStarterShape =
+      workflow.description === signature.description &&
+      workflow.icon === signature.icon &&
+      workflow.schedule === signature.schedule &&
+      workflow.enabled &&
+      workflow.steps.length === signature.steps.length &&
+      workflow.steps.every((step, index) => {
+        const expected = signature.steps[index];
+        if (!expected) return false;
+        return step.kind === expected.kind &&
+          step.title === expected.title &&
+          step.prompt === expected.prompt &&
+          step.agentId === undefined &&
+          step.condition === undefined &&
+          step.delayMinutes === undefined &&
+          step.next === (workflow.steps[index + 1]?.id ?? null);
+      });
+    if (unchangedSinceCreation && !hasRecordedRun && exactStarterShape) store.removeWorkflow(workflow.id);
   }
 }
 
 // ---- HTTP -----------------------------------------------------------------
+
+async function handleCopilotVisionPull(
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: { copilotToken: string; activeCopilotModelPulls: Set<AbortController> },
+): Promise<void> {
+  res.setHeader("cache-control", "no-store");
+  if (req.headers["sec-fetch-site"] !== "same-origin" || !copilotBearerTokenMatches(req.headers.authorization, deps.copilotToken)) {
+    sendJson(res, 403, { error: "Local model downloads are available only to the same-origin OpenCrew app." });
+    return;
+  }
+  if (deps.activeCopilotModelPulls.size > 0) {
+    sendJson(res, 409, { error: "A local vision model download is already in progress." });
+    return;
+  }
+
+  const controller = new AbortController();
+  deps.activeCopilotModelPulls.add(controller);
+  const abortIfDisconnected = () => {
+    if (!res.writableEnded) controller.abort();
+  };
+  res.once("close", abortIfDisconnected);
+  res.writeHead(200, {
+    "content-type": "application/x-ndjson; charset=utf-8",
+    "x-content-type-options": "nosniff",
+  });
+
+  try {
+    for await (const progress of pullCopilotVisionModel({ signal: controller.signal })) {
+      if (controller.signal.aborted || res.destroyed) return;
+      res.write(`${JSON.stringify(progress)}\n`);
+    }
+    if (!controller.signal.aborted && !res.destroyed) res.end();
+  } catch (error) {
+    if (controller.signal.aborted || res.destroyed) return;
+    const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
+    res.write(`${JSON.stringify({ status: "error", error: message })}\n`);
+    res.end();
+  } finally {
+    res.off("close", abortIfDisconnected);
+    deps.activeCopilotModelPulls.delete(controller);
+  }
+}
+
+function copilotBearerTokenMatches(authorization: string | undefined, expected: string): boolean {
+  if (!authorization?.startsWith("Bearer ")) return false;
+  const candidate = Buffer.from(authorization.slice(7), "utf8");
+  const reference = Buffer.from(expected, "utf8");
+  return candidate.length === reference.length && timingSafeEqual(candidate, reference);
+}
+
+function authAttemptIsLimited(access: ServerAccess, remoteAddress: string | undefined): boolean {
+  const key = remoteAddress ?? "unknown";
+  const nowMs = Date.now();
+  let window = access.loginAttempts.get(key);
+  if (!window || nowMs - window.startedAt >= 60_000) {
+    window = { startedAt: nowMs, failures: 0 };
+    access.loginAttempts.set(key, window);
+  }
+  if (access.loginAttempts.size > 1_024) {
+    for (const [address, attempt] of access.loginAttempts) {
+      if (nowMs - attempt.startedAt >= 60_000) access.loginAttempts.delete(address);
+    }
+    while (access.loginAttempts.size > 1_024) {
+      const oldest = access.loginAttempts.keys().next().value;
+      if (oldest === undefined) break;
+      access.loginAttempts.delete(oldest);
+    }
+  }
+  return window.failures >= 8;
+}
+
+function recordAuthFailure(access: ServerAccess, remoteAddress: string | undefined): void {
+  const key = remoteAddress ?? "unknown";
+  const current = access.loginAttempts.get(key) ?? { startedAt: Date.now(), failures: 0 };
+  current.failures += 1;
+  access.loginAttempts.set(key, current);
+}
+
+async function handleAuthRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  access: ServerAccess,
+): Promise<boolean> {
+  if (url.pathname === "/api/auth/status" && req.method === "GET") {
+    res.setHeader("cache-control", "no-store");
+    sendJson(res, 200, {
+      required: access.required,
+      authenticated: !access.required || isAuthenticatedRequest(req, access.token),
+      sessionTtlSeconds: access.required ? AUTH_SESSION_TTL_SECONDS : 0,
+    });
+    return true;
+  }
+
+  if (url.pathname === "/api/auth/logout" && req.method === "POST") {
+    res.setHeader("cache-control", "no-store");
+    res.setHeader("set-cookie", clearAuthCookie(isSecureTransport(req, access.trustProxy)));
+    sendJson(res, 200, { authenticated: false });
+    return true;
+  }
+
+  if (url.pathname !== "/api/auth/login" || req.method !== "POST") return false;
+  res.setHeader("cache-control", "no-store");
+  if (!access.required || !access.token) {
+    sendJson(res, 404, { error: "Authentication is not enabled" });
+    return true;
+  }
+  const host = parseRequestAuthority(req.headers.host);
+  const secure = isSecureTransport(req, access.trustProxy);
+  const localHttpAllowed = Boolean(
+    host && isLoopbackHostname(host.hostname) &&
+    (isLoopbackAddress(req.socket.remoteAddress) || access.allowHttpLoopback),
+  );
+  if (!secure && !localHttpAllowed) {
+    sendJson(res, 400, { error: "Remote authentication requires HTTPS (or a trusted TLS-terminating proxy)." });
+    return true;
+  }
+  if (authAttemptIsLimited(access, req.socket.remoteAddress)) {
+    res.setHeader("retry-after", "60");
+    sendJson(res, 429, { error: "Too many sign-in attempts; try again in one minute." });
+    return true;
+  }
+  const body = await readJsonBody(req, 4 * 1024);
+  const candidate = typeof body.token === "string" ? body.token : "";
+  if (!candidate || !tokenMatches(candidate, access.token)) {
+    recordAuthFailure(access, req.socket.remoteAddress);
+    sendJson(res, 401, { error: "Invalid access token" });
+    return true;
+  }
+  access.loginAttempts.delete(req.socket.remoteAddress ?? "unknown");
+  res.setHeader("set-cookie", authCookie(issueAuthSession(access.token), secure));
+  sendJson(res, 200, { authenticated: true, expiresInSeconds: AUTH_SESSION_TTL_SECONDS });
+  return true;
+}
 
 async function handleHttp(
   req: IncomingMessage,
@@ -1067,14 +1528,26 @@ async function handleHttp(
     runtime: AgentRuntime;
     browser: BrowserService;
     browserToken: string;
+    copilotToken: string;
+    activeCopilotModelPulls: Set<AbortController>;
+    access: ServerAccess;
     staticDir?: string;
     getProviders?: (refresh?: boolean) => Promise<Awaited<ReturnType<typeof providerStatuses>>>;
   },
 ): Promise<void> {
+  setHttpSecurityHeaders(req, res);
+  if (!isTrustedLocalRequest(req.headers, req.socket.remoteAddress, undefined, deps.access.allowedHosts)) {
+    sendJson(res, 403, { error: "OpenCrew rejected this Host or Origin." });
+    return;
+  }
   const url = new URL(req.url ?? "/", "http://localhost");
-  res.setHeader("access-control-allow-origin", "*");
-  res.setHeader("access-control-allow-headers", "content-type,authorization");
-  res.setHeader("access-control-allow-methods", "GET,POST,OPTIONS");
+  if (await handleAuthRoute(req, res, url, deps.access)) return;
+  if (deps.access.required && url.pathname.startsWith("/api/") && !isAuthenticatedRequest(req, deps.access.token)) {
+    res.setHeader("cache-control", "no-store");
+    res.setHeader("www-authenticate", 'Bearer realm="OpenCrew"');
+    sendJson(res, 401, { error: "Authentication required" });
+    return;
+  }
   if (req.method === "OPTIONS") {
     res.writeHead(204).end();
     return;
@@ -1082,6 +1555,19 @@ async function handleHttp(
 
   if (url.pathname.startsWith("/api/browser/")) {
     await handleBrowserApi(req, res, url, deps);
+    return;
+  }
+  if (url.pathname === "/api/copilot/status" && req.method === "GET") {
+    res.setHeader("cache-control", "no-store");
+    if (req.headers["sec-fetch-site"] !== "same-origin") {
+      sendJson(res, 403, { error: "Live Copilot status is available only to the same-origin app." });
+      return;
+    }
+    sendJson(res, 200, { ...copilotServerStatus(deps.store.accounts), sessionToken: deps.copilotToken });
+    return;
+  }
+  if (url.pathname === "/api/copilot/local-model/pull" && req.method === "POST") {
+    await handleCopilotVisionPull(req, res, deps);
     return;
   }
   if (url.pathname === "/api/health") {
@@ -1094,12 +1580,13 @@ async function handleHttp(
     return;
   }
   if (url.pathname === "/api/providers") {
-    sendJson(res, 200, { providers: await (deps.getProviders ? deps.getProviders(true) : providerStatuses()) });
+    sendJson(res, 200, { providers: await (deps.getProviders ? deps.getProviders(true) : providerStatuses(deps.store.accounts)) });
     return;
   }
   if (url.pathname === "/api/models") {
     const provider = (url.searchParams.get("provider") ?? deps.store.settings.defaultProvider) as Parameters<typeof modelsForProvider>[0];
-    sendJson(res, 200, { provider, models: await modelsForProvider(provider) });
+    const account = deps.store.accounts.find((entry) => entry.provider === provider && (entry.apiKey || entry.accountId));
+    sendJson(res, 200, { provider, models: await modelsForProvider(provider, account) });
     return;
   }
   if (url.pathname === "/api/export") {
@@ -1108,15 +1595,17 @@ async function handleHttp(
   }
   if (url.pathname.startsWith("/api/skills/files/")) {
     const fileName = decodeURIComponent(url.pathname.slice("/api/skills/files/".length));
-    const skillFilesDir = resolve(join(dataPaths().root, "skill-files"));
-    const target = resolve(skillFilesDir, fileName);
-    if (!target.startsWith(skillFilesDir + sep)) {
+    const dataRoot = resolve(dataPaths().root);
+    const skillFilesDir = resolve(join(dataRoot, "skill-files"));
+    const localPath = relativePathWithin(skillFilesDir, fileName);
+    if (!localPath || localPath === ".") {
       res.writeHead(403).end();
       return;
     }
+    const target = join(skillFilesDir, localPath);
     try {
-      const data = await readFile(target);
-      res.writeHead(200, { "content-type": contentType(target), "cache-control": "private, max-age=3600" });
+      const data = await secureRoot(dataRoot).readBuffer(join("skill-files", localPath), MAX_SKILL_FILE_BYTES);
+      res.writeHead(200, { ...userFileResponseHeaders(target), "cache-control": "private, no-store" });
       res.end(data);
     } catch {
       sendJson(res, 404, { error: "Skill file not found" });
@@ -1164,20 +1653,17 @@ async function handleHttp(
       sendJson(res, 404, { error: "File not found" });
       return;
     }
-    const root = deps.runtime.workspaceFor(agent);
-    const resolved = resolve(root, filePath);
-    if (resolved !== root && !resolved.startsWith(root + sep)) {
+    const workspace = deps.runtime.workspaceFor(agent);
+    const localPath = relativePathWithin(workspace, filePath);
+    if (!localPath || localPath === ".") {
       res.writeHead(403).end();
       return;
     }
+    const target = resolve(workspace, localPath);
     try {
-      const info = await stat(resolved);
-      if (!info.isFile()) {
-        sendJson(res, 404, { error: "Not a file" });
-        return;
-      }
-      const data = await readFile(resolved);
-      res.writeHead(200, { "content-type": contentType(resolved), "cache-control": "private, max-age=60" });
+      const parentFs = secureRoot(dirname(workspace));
+      const data = await parentFs.readBuffer(join(basename(workspace), localPath));
+      res.writeHead(200, { ...userFileResponseHeaders(target), "cache-control": "private, no-store" });
       res.end(data);
     } catch {
       sendJson(res, 404, { error: "File not found" });
@@ -1185,22 +1671,23 @@ async function handleHttp(
     return;
   }
   if (url.pathname === "/api/upload" && req.method === "POST") {
-    const body = await readJsonBody(req);
+    const body = await readJsonBody(req, UPLOAD_JSON_BODY_LIMIT);
     const rawName = typeof body.name === "string" ? body.name : "upload.bin";
     const safeBase = rawName.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-80) || "upload.bin";
     const dataUrl = typeof body.dataBase64 === "string" ? body.dataBase64 : "";
-    const base64Part = dataUrl.includes(",") ? dataUrl.split(",")[1]! : dataUrl;
-    const buf = Buffer.from(base64Part, "base64");
-    if (buf.length === 0 || buf.length > 20 * 1024 * 1024) {
-      sendJson(res, 400, { error: "Upload missing or exceeds 20 MB" });
+    const buf = decodeBase64Payload(dataUrl, MAX_UPLOAD_BYTES);
+    if (!buf) {
+      sendJson(res, 400, { error: "Upload data is invalid, empty, or exceeds 20 MB" });
       return;
     }
-    const uploadsDir = join(dataPaths().root, "uploads");
-    await mkdir(uploadsDir, { recursive: true });
+    const dataRoot = resolve(dataPaths().root);
+    const uploadsDir = resolve(join(dataRoot, "uploads"));
+    const dataFs = secureRoot(dataRoot);
+    await dataFs.mkdir("uploads");
     const fileId = id("att");
     const storedName = `${fileId}_${safeBase}`;
     const storedPath = join(uploadsDir, storedName);
-    await writeFile(storedPath, buf);
+    await dataFs.writeFile(join("uploads", storedName), buf, { exclusive: true, mode: 0o600 });
 
     // Also mirror into agent workspace (or all team member workspaces) if supplied.
     const agentId = typeof body.agentId === "string" ? body.agentId : undefined;
@@ -1220,11 +1707,20 @@ async function handleHttp(
       }
     }
     for (const target of targetAgents) {
-      const wsUploads = join(deps.runtime.workspaceFor(target), "uploads");
-      await mkdir(wsUploads, { recursive: true });
-      const dest = join(wsUploads, safeBase);
-      await writeFile(dest, buf);
-      if (!workspacePath) workspacePath = dest;
+      const workspaceRoot = deps.runtime.workspaceFor(target);
+      const uploadFolder = relativePathWithin(workspaceRoot, "uploads");
+      const workspaceName = basename(workspaceRoot);
+      if (!uploadFolder || uploadFolder === "." || !workspaceName || workspaceName === "." || workspaceName === "..") continue;
+      const dest = join(workspaceRoot, uploadFolder, safeBase);
+      try {
+        const workspaceFs = secureRoot(dirname(workspaceRoot));
+        const destRelative = join(workspaceName, uploadFolder, safeBase);
+        await workspaceFs.mkdir(join(workspaceName, uploadFolder));
+        await workspaceFs.writeFile(destRelative, buf, { exclusive: true, mode: 0o600 });
+        if (!workspacePath) workspacePath = dest;
+      } catch {
+        // A same-name upload already exists or the workspace is not writable; retain the global upload.
+      }
     }
     const mime = typeof body.mime === "string" ? body.mime : contentType(safeBase);
     sendJson(res, 200, {
@@ -1239,15 +1735,17 @@ async function handleHttp(
   }
   if (url.pathname.startsWith("/api/uploads/")) {
     const name = decodeURIComponent(url.pathname.slice("/api/uploads/".length));
-    const uploadsDir = resolve(join(dataPaths().root, "uploads"));
-    const target = resolve(uploadsDir, name);
-    if (!target.startsWith(uploadsDir + sep)) {
+    const dataRoot = resolve(dataPaths().root);
+    const uploadsDir = resolve(join(dataRoot, "uploads"));
+    const localPath = relativePathWithin(uploadsDir, name);
+    if (!localPath || localPath === ".") {
       res.writeHead(403).end();
       return;
     }
+    const target = join(uploadsDir, localPath);
     try {
-      const data = await readFile(target);
-      res.writeHead(200, { "content-type": contentType(target), "cache-control": "public, max-age=86400" });
+      const data = await secureRoot(dataRoot).readBuffer(join("uploads", localPath), MAX_UPLOAD_BYTES);
+      res.writeHead(200, { ...userFileResponseHeaders(target), "cache-control": "private, no-store" });
       res.end(data);
     } catch {
       sendJson(res, 404, { error: "Upload not found" });
@@ -1259,34 +1757,36 @@ async function handleHttp(
     return;
   }
 
-  // Static web app (built preview).
+  // Static web app (built preview). openat2 performs each read beneath the bundle root.
   if (deps.staticDir) {
-    const safePath = normalize(url.pathname).replace(/^(\.\.[/\\])+/, "");
-    let filePath = join(deps.staticDir, safePath === "/" ? "index.html" : safePath);
-    if (!filePath.startsWith(resolve(deps.staticDir))) {
-      res.writeHead(403).end();
-      return;
-    }
-    try {
-      const data = await readFile(filePath);
-      const isHashedAsset = safePath.startsWith("/assets/") || safePath.startsWith("assets/");
-      res.writeHead(200, {
-        "content-type": contentType(filePath),
-        "cache-control": isHashedAsset ? "public, max-age=31536000, immutable" : "no-cache, must-revalidate",
-      });
-      res.end(data);
-      return;
-    } catch {
+    const staticRoot = resolve(deps.staticDir);
+    const staticFs = secureRoot(staticRoot);
+    const safePath = normalize(url.pathname);
+    const requestedLocal = safePath === "/" ? "index.html" : safePath.replace(/^[/\\]+/, "");
+    const localPath = relativePathWithin(staticRoot, requestedLocal);
+    if (localPath && localPath !== ".") {
       try {
-        const data = await readFile(join(deps.staticDir, "index.html"));
-        res.writeHead(200, { "content-type": "text/html", "cache-control": "no-cache, must-revalidate" });
+        const data = await staticFs.readBuffer(localPath);
+        const filePath = join(staticRoot, localPath);
+        const isHashedAsset = safePath.startsWith("/assets/") || safePath.startsWith("assets/");
+        res.writeHead(200, {
+          "content-type": contentType(filePath),
+          "cache-control": isHashedAsset ? "public, max-age=31536000, immutable" : "no-cache, must-revalidate",
+        });
         res.end(data);
         return;
       } catch {
-        res.writeHead(404).end("Not found");
-        return;
+        // Fall through to the SPA entry point for client-side routes.
       }
     }
+    try {
+      const data = await staticFs.readBuffer("index.html");
+      res.writeHead(200, { "content-type": "text/html", "cache-control": "no-cache, must-revalidate" });
+      res.end(data);
+    } catch {
+      res.writeHead(404).end("Not found");
+    }
+    return;
   }
   sendJson(res, 200, { name: "OpenCrew server", version: VERSION, ws: "/ws", api: "/api/snapshot" });
 }
@@ -1369,15 +1869,53 @@ async function handleBrowserApi(
   }
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(Buffer.from(chunk));
-  if (chunks.length === 0) return {};
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
+export function decodeBase64Payload(value: string, maxBytes: number): Buffer | null {
+  const comma = value.indexOf(",");
+  const encoded = comma >= 0 ? value.slice(comma + 1) : value;
+  const maxEncodedChars = Math.ceil(maxBytes / 3) * 4;
+  if (!encoded || encoded.length > maxEncodedChars || encoded.length % 4 !== 0 ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) return null;
+  const decoded = Buffer.from(encoded, "base64");
+  if (decoded.length === 0 || decoded.length > maxBytes || decoded.toString("base64") !== encoded) return null;
+  return decoded;
+}
+
+export function readJsonBody(
+  req: IncomingMessage,
+  maxBytes = DEFAULT_JSON_BODY_LIMIT,
+): Promise<Record<string, unknown>> {
+  return new Promise((resolveBody, rejectBody) => {
+    const chunks: Buffer[] = [];
+    let received = 0;
+    let exceeded = false;
+
+    req.on("data", (chunk: Buffer | string) => {
+      if (exceeded) return;
+      const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      received += data.length;
+      if (received > maxBytes) {
+        exceeded = true;
+        chunks.length = 0;
+        rejectBody(new HttpPayloadTooLargeError());
+        return;
+      }
+      chunks.push(data);
+    });
+    req.once("end", () => {
+      if (exceeded) return;
+      if (chunks.length === 0) {
+        resolveBody({});
+        return;
+      }
+      try {
+        resolveBody(JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>);
+      } catch {
+        resolveBody({});
+      }
+    });
+    req.once("error", rejectBody);
+    req.once("aborted", () => rejectBody(new Error("Request body was interrupted")));
+  });
 }
 
 async function ensureBrowserMcp(
@@ -1391,7 +1929,8 @@ async function ensureBrowserMcp(
   } else if (
     existing.command !== server.command ||
     JSON.stringify(existing.args) !== JSON.stringify(server.args) ||
-    existing.env.OPENCREW_BROWSER_TOKEN !== server.env.OPENCREW_BROWSER_TOKEN
+    existing.env.OPENCREW_BROWSER_TOKEN !== server.env.OPENCREW_BROWSER_TOKEN ||
+    existing.env.OPENCREW_BROWSER_URL !== server.env.OPENCREW_BROWSER_URL
   ) {
     store.upsertMcp({ ...existing, command: server.command, args: server.args, env: { ...existing.env, ...server.env } });
   }
@@ -1448,6 +1987,26 @@ function contentType(path: string): string {
       ".map": "application/json",
     }[ext] ?? "application/octet-stream"
   );
+}
+
+const ACTIVE_FILE_EXTENSIONS = new Set([
+  ".cjs", ".htm", ".html", ".js", ".mjs", ".svgz", ".xht", ".xhtml", ".xsl", ".xslt",
+]);
+
+export function userFileResponseHeaders(path: string): Record<string, string> {
+  const ext = extname(path).toLowerCase();
+  if (ext === ".svg") {
+    return {
+      "content-type": "image/svg+xml",
+      "content-security-policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
+    };
+  }
+  if (!ACTIVE_FILE_EXTENSIONS.has(ext)) return { "content-type": contentType(path) };
+  const filename = basename(path).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) || "download";
+  return {
+    "content-type": "application/octet-stream",
+    "content-disposition": `attachment; filename="${filename}"`,
+  };
 }
 
 export { buildSnapshot };

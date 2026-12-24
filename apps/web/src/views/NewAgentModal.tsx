@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Plus, X, Zap } from "lucide-react";
-import type { ProviderId } from "@opencrew/contracts";
+import type { ProviderId, Skill } from "@opencrew/contracts";
 import { PROVIDERS, defaultModelForProvider, defaultSpecializedTasksForRole, modelsForProvider } from "@opencrew/contracts";
 import { AGENT_AVATARS, AgentStage3D, AvatarPicker, Badge, Button, Input, Modal, Select, Textarea } from "../components/ui";
 import { SubSectionIcon } from "../components/Bevel3DIcons";
@@ -38,6 +38,7 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
   const standaloneAgents = useStandaloneAgents();
   const [name, setName] = useState("");
   const [avatar, setAvatar] = useState<string>(AGENT_AVATARS[0]!.path);
+  const [color, setColor] = useState<string>(AGENT_AVATARS[0]!.accent);
   const [role, setRole] = useState("AI teammate");
   const [provider, setProvider] = useState<ProviderId>("opencode");
   const [providerMode, setProviderMode] = useState<"any" | "pinned">("any");
@@ -51,6 +52,10 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
   );
   const [tasksCustomized, setTasksCustomized] = useState(false);
   const [newTaskDraft, setNewTaskDraft] = useState("");
+  const [customSkillName, setCustomSkillName] = useState("");
+  const [customSkillInstructions, setCustomSkillInstructions] = useState("");
+  const [workSchedule, setWorkSchedule] = useState("");
+  const [scheduledPrompt, setScheduledPrompt] = useState("");
   const [creating, setCreating] = useState(false);
   const wasOpenRef = useRef(false);
 
@@ -64,6 +69,7 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
       AGENT_AVATARS.find((opt) => !used.has(opt.path))?.path ??
       AGENT_AVATARS[standaloneAgents.length % AGENT_AVATARS.length]!.path;
     setAvatar(nextAvatar);
+    setColor(AGENT_AVATARS.find((opt) => opt.path === nextAvatar)?.accent ?? AGENT_AVATARS[0]!.accent);
     setRole("AI teammate");
     setProvider("opencode");
     setProviderMode("any");
@@ -73,6 +79,10 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
     setSpecializedTasks(defaultSpecializedTasksForRole("AI teammate", ["skill_code_review", "skill_browser"]));
     setTasksCustomized(false);
     setNewTaskDraft("");
+    setCustomSkillName("");
+    setCustomSkillInstructions("");
+    setWorkSchedule("");
+    setScheduledPrompt("");
   }, [open, standaloneAgents]);
 
   useEffect(() => {
@@ -116,8 +126,27 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
 
   const create = async () => {
     if (!name.trim()) return;
+    const schedule = workSchedule.trim();
+    if (schedule && (!/^(?:(?:[01]?\d|2[0-3]):[0-5]\d|@every\s+[1-9]\d*[mh])$/i.test(schedule) || !scheduledPrompt.trim())) {
+      store.pushToast("error", "Scheduled work needs a valid HH:MM or @every interval and a task prompt.");
+      return;
+    }
     setCreating(true);
     try {
+      const assignedSkills = [...skills];
+      if (customSkillName.trim()) {
+        const existing = store.skills.find((skill) => skill.name.trim().toLowerCase() === customSkillName.trim().toLowerCase());
+        const saved = existing ?? await store.request<Skill>({
+          type: "skill.upsert",
+          skill: {
+            name: customSkillName.trim(),
+            description: "Custom skill created while configuring an agent.",
+            instructions: customSkillInstructions.trim() || `Apply the ${customSkillName.trim()} skill carefully and report concrete results.`,
+            targets: ["agents", "claude", "gemini"],
+          },
+        });
+        if (saved?.id && !assignedSkills.includes(saved.id)) assignedSkills.push(saved.id);
+      }
       const [acpBin, ...acpRest] = acpCommand.trim().split(/\s+/).filter(Boolean);
       await store.request({
         type: "agent.create",
@@ -125,17 +154,21 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
           name: name.trim(),
           role,
           avatar,
+          color,
           provider,
           providerMode,
           model,
           specializedTasks,
           instructions,
-          skills,
+          skills: assignedSkills,
+          workSchedule: schedule ? { schedule, prompt: scheduledPrompt.trim() } : undefined,
           acpCommand: provider === "acp" ? acpBin : undefined,
           acpArgs: provider === "acp" ? acpRest : undefined,
         },
       });
       onClose();
+    } catch (error) {
+      store.pushToast("error", error instanceof Error ? error.message : "Could not create the agent.");
     } finally {
       setCreating(false);
     }
@@ -145,7 +178,7 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
     <Modal open={open} onClose={onClose} title="New AI teammate" width="max-w-xl">
       <div className="space-y-4">
         <div className="flex items-center gap-4 p-3.5 rounded-2xl bg-[var(--chip-bg)] border border-[var(--line-subtle)]">
-          <AgentStage3D value={avatar} size={90} />
+          <AgentStage3D value={avatar} size={90} color={color} />
           <div className="flex-1 grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-medium text-ink-300">Name</label>
@@ -165,8 +198,28 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
         </div>
 
         <div>
-          <label className="text-xs font-medium text-ink-300 block mb-1.5">3D Agent Icon</label>
-          <AvatarPicker value={avatar} onChange={setAvatar} />
+          <label className="text-xs font-medium text-ink-300 block mb-1.5">Avatar &amp; outfit</label>
+          <AvatarPicker
+            value={avatar}
+            onChange={(nextAvatar) => {
+              setAvatar(nextAvatar);
+              const preset = AGENT_AVATARS.find((item) => item.path === nextAvatar);
+              if (preset) setColor(preset.accent);
+            }}
+          />
+          <div className="mt-2 flex items-center justify-between gap-3 rounded-xl bg-[var(--chip-bg)] border border-[var(--line-subtle)] px-3 py-2">
+            <div>
+              <div className="text-xs font-medium text-ink-200">Agent color</div>
+              <div className="text-[11px] text-ink-400">Personalizes the avatar glow and identity accents.</div>
+            </div>
+            <input
+              aria-label="Agent color"
+              type="color"
+              value={color}
+              onChange={(e) => setColor(e.target.value)}
+              className="h-9 w-12 rounded-lg border border-[var(--line-strong)] bg-transparent p-1 cursor-pointer"
+            />
+          </div>
         </div>
 
         <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/25 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
@@ -289,6 +342,14 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
               );
             })}
           </div>
+          <div className="mt-3 border-t border-[var(--line-subtle)] pt-3 space-y-2">
+            <div className="text-[11px] font-medium text-ink-300">Create a custom skill for this agent</div>
+            <div className="grid grid-cols-2 gap-2">
+              <Input value={customSkillName} onChange={(e) => setCustomSkillName(e.target.value)} placeholder="Skill name" className="h-8 text-xs" />
+              <Input value={customSkillInstructions} onChange={(e) => setCustomSkillInstructions(e.target.value)} placeholder="Instructions (optional)" className="h-8 text-xs" />
+            </div>
+            <p className="text-[10px] text-ink-500">The skill will be saved to Skill Factory and assigned when this teammate is created.</p>
+          </div>
         </div>
 
         <div>
@@ -346,6 +407,26 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
               <Plus size={12} /> Add
             </Button>
           </div>
+        </div>
+
+        <div className="rounded-xl border border-[var(--line-strong)] bg-[var(--chip-bg)] p-3 space-y-2.5">
+          <div className="text-xs font-semibold text-ink-200">Optional scheduled work</div>
+          <div className="grid grid-cols-[150px_1fr] gap-2">
+            <Input
+              value={workSchedule}
+              onChange={(e) => setWorkSchedule(e.target.value)}
+              placeholder="09:00 or @every 1h"
+              className="h-8 text-xs font-mono"
+            />
+            <Textarea
+              value={scheduledPrompt}
+              onChange={(e) => setScheduledPrompt(e.target.value)}
+              rows={2}
+              placeholder="What should this agent do on schedule?"
+              className="text-xs"
+            />
+          </div>
+          <p className="text-[10px] text-ink-500">Runs on the OpenCrew server’s local clock. Supports daily HH:MM or @every intervals such as @every 30m.</p>
         </div>
 
         <div className="flex justify-end gap-2 pt-2">

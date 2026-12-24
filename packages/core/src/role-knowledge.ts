@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import type { Skill, SkillFileAttachment } from "@opencrew/contracts";
@@ -9,6 +8,7 @@ import { DESIGN_APPROVED_KNOWLEDGE_HOSTS } from "./design-roles";
 import { ALL_APPROVED_KNOWLEDGE_HOSTS } from "./engineering-roles";
 import { SOCIAL_MARKETING_APPROVED_KNOWLEDGE_HOSTS } from "./social-marketing-roles";
 import { dataPaths } from "./paths";
+import { secureRoot } from "./secure-fs";
 import { id, now, slugify } from "./util";
 
 const execFileAsync = promisify(execFile);
@@ -246,11 +246,14 @@ export async function fetchAndAttachRoleKnowledge(input: {
     throw new Error(`No readable knowledge content returned from ${sourceUrl}`);
   }
 
-  const dir = join(dataPaths().root, "skill-files");
-  await mkdir(dir, { recursive: true });
+  const dataRoot = dataPaths().root;
+  const dir = join(dataRoot, "skill-files");
+  const dataFs = secureRoot(dataRoot);
+  await dataFs.mkdir("skill-files");
   const nameSlug = slugify(title).slice(0, 48) || "knowledge";
   const fileName = `knowledge-${nameSlug}.md`;
-  const storedName = `${input.skill.id}-${fileName}`;
+  const skillKey = input.skill.id.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 120) || "skill";
+  const storedName = `${skillKey}-${fileName}`;
   const storedPath = join(dir, storedName);
 
   const markdown = [
@@ -267,7 +270,7 @@ export async function fetchAndAttachRoleKnowledge(input: {
     trimmedBody,
   ].join("\n");
 
-  await writeFile(storedPath, markdown, "utf8");
+  await dataFs.writeFile(join("skill-files", storedName), markdown, { mode: 0o644 });
 
   const attachment: SkillFileAttachment = {
     id: id("sfile"),

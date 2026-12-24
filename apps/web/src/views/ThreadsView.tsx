@@ -25,7 +25,7 @@ export function ThreadsView() {
     const teamChannelIds = new Set(store.teams.map((t) => t.conversationId));
     return store.conversations
       .filter((c) => {
-        if (c.archived || c.teamId || teamChannelIds.has(c.id)) return false;
+        if (c.archived || c.kind === "channel" || c.teamId || teamChannelIds.has(c.id)) return false;
         const ag = store.agents.find((a) => a.id === c.agentIds[0]);
         if (c.kind === "dm" && isTeamOnlyAgent(ag)) return false;
         return true;

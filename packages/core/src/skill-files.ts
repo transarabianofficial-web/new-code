@@ -333,6 +333,7 @@ function parseTagList(raw: string | string[] | undefined, fallbackFormat: string
 const VALID_CATEGORIES = new Set<NonNullable<Skill["category"]>>([
   "engineering",
   "design",
+  "media",
   "research",
   "social",
   "automation",

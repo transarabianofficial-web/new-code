@@ -1,6 +1,8 @@
 import type { ProviderId } from "@opencrew/contracts";
 import { spawn, type ChildProcess } from "node:child_process";
+import { basename, dirname, join, resolve } from "node:path";
 import { id, now } from "../util";
+import { relativePathWithin, secureRoot } from "../secure-fs";
 import type { ProviderAdapter, RunContext, RunResult } from "./types";
 
 /**
@@ -175,10 +177,22 @@ export class AcpAdapter implements ProviderAdapter {
       // Client-side methods the agent may call.
       if (message.method === "session/request_permission") {
         const params = message.params as { options?: { optionId: string; kind: string }[] };
-        const allow = params?.options?.find((o) => o.kind === "allow_once") ?? params?.options?.[0];
-        if (message.id !== undefined) {
-          send({ jsonrpc: "2.0", id: message.id, result: { outcome: allow ? { outcome: "selected", optionId: allow.optionId } : { outcome: "cancelled" } } });
+        const options = params?.options ?? [];
+        if (ctx.toolPolicy === "deny") {
+          const reject = options.find((option) => /reject|deny/i.test(`${option.kind} ${option.optionId}`));
+          if (message.id !== undefined) {
+            send({ jsonrpc: "2.0", id: message.id, result: { outcome: reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" } } });
+          }
+        } else {
+          const allow = options.find((option) => option.kind === "allow_once") ?? options[0];
+          if (message.id !== undefined) {
+            send({ jsonrpc: "2.0", id: message.id, result: { outcome: allow ? { outcome: "selected", optionId: allow.optionId } : { outcome: "cancelled" } } });
+          }
         }
+        return;
+      }
+      if (ctx.toolPolicy === "deny" && (message.method === "fs/read_text_file" || message.method === "fs/write_text_file")) {
+        if (message.id !== undefined) send({ jsonrpc: "2.0", id: message.id, error: { code: -32000, message: "Filesystem access is disabled for text-only Copilot planning" } });
         return;
       }
       if (message.method === "fs/read_text_file" && message.id !== undefined) {
@@ -219,7 +233,7 @@ export class AcpAdapter implements ProviderAdapter {
     try {
       await request("initialize", {
         protocolVersion: 1,
-        clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: true },
+        clientCapabilities: ctx.toolPolicy === "deny" ? {} : { fs: { readTextFile: true, writeTextFile: true }, terminal: true },
         clientInfo: { name: "opencrew", version: "0.1.0" },
       });
 
@@ -257,10 +271,12 @@ export class AcpAdapter implements ProviderAdapter {
 
   private async handleRead(ctx: RunContext, message: JsonRpcMessage): Promise<unknown> {
     const params = message.params as { path?: string; line?: number; limit?: number };
-    const path = params?.path ?? "";
-    if (!path.startsWith(ctx.cwd)) return { content: "" };
-    const { readFile } = await import("node:fs/promises");
-    const text = await readFile(path, "utf8").catch(() => "");
+    const path = typeof params?.path === "string" ? params.path : "";
+    const localPath = relativePathWithin(ctx.cwd, path);
+    if (!localPath || localPath === ".") return { content: "" };
+    const cwd = resolve(ctx.cwd);
+    const root = secureRoot(dirname(cwd));
+    const text = await root.readText(join(basename(cwd), localPath)).catch(() => "");
     if (params?.line !== undefined || params?.limit !== undefined) {
       const lines = text.split("\n");
       return { content: lines.slice(params.line ?? 0, (params.line ?? 0) + (params.limit ?? lines.length)).join("\n") };
@@ -270,16 +286,21 @@ export class AcpAdapter implements ProviderAdapter {
 
   private async handleWrite(ctx: RunContext, message: JsonRpcMessage): Promise<unknown> {
     const params = message.params as { path?: string; content?: string };
-    const path = params?.path ?? "";
-    if (!path.startsWith(ctx.cwd)) return {};
-    const { writeFile, mkdir } = await import("node:fs/promises");
-    const { dirname } = await import("node:path");
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, params?.content ?? "", "utf8");
+    const requestedPath = typeof params?.path === "string" ? params.path : "";
+    const localPath = relativePathWithin(ctx.cwd, requestedPath);
+    if (!localPath || localPath === ".") return {};
+    const cwd = resolve(ctx.cwd);
+    const root = secureRoot(dirname(cwd));
+    try {
+      await root.writeFile(join(basename(cwd), localPath), params?.content ?? "", { mode: 0o644 });
+    } catch {
+      return {};
+    }
+    const path = resolve(cwd, localPath);
     ctx.onStep({
       id: id("step"),
       kind: "file-write",
-      title: `Write ${path}`,
+      title: `Write ${requestedPath}`,
       path,
       tool: "fs/write_text_file",
       status: "done",
@@ -288,6 +309,7 @@ export class AcpAdapter implements ProviderAdapter {
     });
     return {};
   }
+
 }
 
 function extractText(content: unknown): string {

@@ -45,6 +45,9 @@ export class ReaIntegration {
    * gather evidence, then implement an equivalent in its workspace.
    */
   async analyze(input: { agentId: string; target: string; question: string }): Promise<{ taskId: string; conversationId: string }> {
+    if (this.store.teams.some((team) => team.domain === "video-production" && team.members.some((member) => member.agentId === input.agentId))) {
+      throw new Error("YouTube specialists can only be invoked through the sequential production pipeline and its approval gates.");
+    }
     const agent = this.enableForAgent(input.agentId);
     const conversation = this.runtime.ensureDm(agent.id);
     const prompt = [

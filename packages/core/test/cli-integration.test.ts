@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { Agent } from "@opencrew/contracts";
+import type { Agent, ProviderAccount, ProviderId } from "@opencrew/contracts";
+import { BUILTIN_MODELS, defaultModelForProvider, modelsForProvider as catalogModels, PROVIDERS } from "@opencrew/contracts";
 import { CLI_INSTALL_SPECS, detectCli, findInstalledCli } from "../src/install";
 import { modelsForProvider } from "../src/accounts";
 import { adapterFor } from "../src/providers";
@@ -66,6 +67,46 @@ test("free and open-source models are integrated across CLI and runtime provider
 
   const claudeModels = await modelsForProvider("claude");
   assert.ok(claudeModels.some((m) => m.id.startsWith("ollama/") && m.openSource));
+});
+
+test("Groq, NVIDIA NIM, and Cloudflare Workers AI have token/account setup and live model discovery", async () => {
+  const expected = [
+    { provider: "groq" as const, apiKeyEnv: "GROQ_API_KEY", baseUrl: "https://api.groq.com/openai/v1" },
+    { provider: "nvidia" as const, apiKeyEnv: "NVIDIA_API_KEY", baseUrl: "https://integrate.api.nvidia.com/v1" },
+    { provider: "cloudflare" as const, apiKeyEnv: "CLOUDFLARE_API_TOKEN", baseUrl: "https://api.cloudflare.com/client/v4/accounts/cf-account-123/ai/v1" },
+  ];
+  const calls: { url: string; authorization: string | null }[] = [];
+  for (const [index, item] of expected.entries()) {
+    const descriptor = PROVIDERS.find((provider) => provider.id === item.provider);
+    assert.equal(descriptor?.transport, "openai-http");
+    assert.equal(descriptor?.apiKeyEnv, item.apiKeyEnv);
+    assert.equal(defaultModelForProvider(item.provider), catalogModels(item.provider)[0]?.id);
+    assert.ok(BUILTIN_MODELS.some((model) => model.provider === item.provider));
+
+    const account: ProviderAccount = {
+      id: `acct-${item.provider}`,
+      provider: item.provider,
+      label: item.provider,
+      kind: "api-key",
+      apiKey: `test-token-${item.provider}`,
+      ...(item.provider === "cloudflare" ? { accountId: "cf-account-123" } : {}),
+      priority: 0,
+      status: "connected",
+      createdAt: new Date(0).toISOString(),
+    };
+    const models = await modelsForProvider(item.provider, account, async (input, init) => {
+      calls.push({ url: String(input), authorization: new Headers(init?.headers).get("authorization") });
+      return new Response(JSON.stringify({ data: [{ id: `live-${item.provider}-${index}` }] }), { status: 200 });
+    });
+    assert.ok(models.some((model) => model.id === `live-${item.provider}-${index}`));
+  }
+
+  assert.deepEqual(calls, expected.map((item) => ({
+    url: `${item.baseUrl}/models`,
+    authorization: `Bearer test-token-${item.provider}`,
+  })));
+  assert.equal(PROVIDERS.find((provider) => provider.id === "cloudflare")?.accountIdRequired, true);
+  assert.equal(PROVIDERS.find((provider) => provider.id === "cloudflare")?.accountIdEnv, "CLOUDFLARE_ACCOUNT_ID");
 });
 
 test("buildOpenCodeConfig configures ollama and openrouter OSS providers when selected", () => {

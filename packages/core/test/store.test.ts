@@ -84,15 +84,17 @@ test("publicAccount masks api keys", async () => {
   await store.ready;
   const masked = store.publicAccount({
     id: "x",
-    provider: "gemini",
-    label: "Gemini",
+    provider: "cloudflare",
+    label: "Cloudflare",
     kind: "api-key",
-    apiKey: "AIzaSecret1234",
+    apiKey: "cf_secret_1234",
+    accountId: "cf-account-123",
     priority: 0,
     status: "connected",
     createdAt: new Date().toISOString(),
   });
   assert.equal(masked.apiKey, "••••1234");
+  assert.equal(masked.accountId, "cf-account-123");
 });
 
 test("conversation unread increments on agent messages", async () => {

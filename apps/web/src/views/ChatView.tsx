@@ -41,10 +41,11 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import type { Agent, AgentStep, Attachment, Message, ProviderId, Skill, WorkspaceFile } from "@opencrew/contracts";
+import type { Agent, AgentStep, Attachment, Message, ProviderId, Skill, SkillDraft, WorkspaceFile } from "@opencrew/contracts";
 import { PROVIDERS, defaultSpecializedTasksForRole, modelsForProvider } from "@opencrew/contracts";
 import { SubSectionIcon } from "../components/Bevel3DIcons";
 import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
+import { SkillDraftReviewModal } from "../components/SkillDraftReviewModal";
 import { AgentStage3D, Avatar, Badge, Button, EmptyState, IconButton, Input, Modal, Textarea, StatusDot } from "../components/ui";
 import { MotionFade, MotionPopover, VoiceOrbCanvas, triggerAnimePop } from "../components/MotionStudio";
 import { Markdown } from "../lib/markdown";
@@ -59,9 +60,87 @@ const SWITCHER_PROVIDERS: ProviderId[] = [
   "codex",
   "qwen",
   "openrouter",
+  "groq",
+  "nvidia",
+  "cloudflare",
   "ollama",
   "lmstudio",
 ];
+
+interface ChatUsageGuardrails {
+  contextCap: string;
+  autoRollover: boolean;
+}
+
+interface ChatRunRateGuardrails {
+  rpmCap: string;
+  rpdCap: string;
+}
+
+const DEFAULT_CHAT_USAGE_GUARDRAILS: ChatUsageGuardrails = {
+  contextCap: "",
+  autoRollover: true,
+};
+
+const DEFAULT_CHAT_RUN_RATE_GUARDRAILS: ChatRunRateGuardrails = {
+  rpmCap: "",
+  rpdCap: "",
+};
+
+function chatUsageGuardrailKey(provider?: ProviderId, model?: string): string {
+  return `opencrew.chat-usage-guardrails.v1:${provider ?? "none"}:${model ?? "default"}`;
+}
+
+function chatRunRateGuardrailKey(provider?: ProviderId): string {
+  return `opencrew.chat-run-rate-guardrails.v1:${provider ?? "none"}`;
+}
+
+function readChatUsageGuardrails(key: string): ChatUsageGuardrails {
+  if (typeof window === "undefined") return DEFAULT_CHAT_USAGE_GUARDRAILS;
+  try {
+    const stored = window.localStorage.getItem(key);
+    if (!stored) return DEFAULT_CHAT_USAGE_GUARDRAILS;
+    const parsed = JSON.parse(stored) as Partial<ChatUsageGuardrails>;
+    return {
+      contextCap: typeof parsed.contextCap === "string" ? parsed.contextCap : "",
+      autoRollover: typeof parsed.autoRollover === "boolean" ? parsed.autoRollover : true,
+    };
+  } catch {
+    return DEFAULT_CHAT_USAGE_GUARDRAILS;
+  }
+}
+
+function readChatRunRateGuardrails(key: string, legacyKey: string): ChatRunRateGuardrails {
+  if (typeof window === "undefined") return DEFAULT_CHAT_RUN_RATE_GUARDRAILS;
+  try {
+    const stored = window.localStorage.getItem(key);
+    if (stored) {
+      const parsed = JSON.parse(stored) as Partial<ChatRunRateGuardrails>;
+      return {
+        rpmCap: typeof parsed.rpmCap === "string" ? parsed.rpmCap : "",
+        rpdCap: typeof parsed.rpdCap === "string" ? parsed.rpdCap : "",
+      };
+    }
+  } catch {
+    // Fall back to the pre-split per-model setting below.
+  }
+  try {
+    const legacy = window.localStorage.getItem(legacyKey);
+    if (!legacy) return DEFAULT_CHAT_RUN_RATE_GUARDRAILS;
+    const parsed = JSON.parse(legacy) as Partial<ChatRunRateGuardrails>;
+    return {
+      rpmCap: typeof parsed.rpmCap === "string" ? parsed.rpmCap : "",
+      rpdCap: typeof parsed.rpdCap === "string" ? parsed.rpdCap : "",
+    };
+  } catch {
+    return DEFAULT_CHAT_RUN_RATE_GUARDRAILS;
+  }
+}
+
+function positiveLimit(value: string): number | undefined {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : undefined;
+}
 
 export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   const store = useStore();
@@ -88,6 +167,8 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   const [teachModalOpen, setTeachModalOpen] = useState(false);
   const [teachGoal, setTeachGoal] = useState("");
+  const [teachGenerating, setTeachGenerating] = useState(false);
+  const [skillDraft, setSkillDraft] = useState<SkillDraft | null>(null);
   const [sideQuestionActive, setSideQuestionActive] = useState(false);
 
   // Voice conversation modal
@@ -102,6 +183,22 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [listening, setListening] = useState(false);
+  const [usageOptimizerOpen, setUsageOptimizerOpen] = useState(false);
+  const [optimizerNow, setOptimizerNow] = useState(() => Date.now());
+  const usageGuardrailKey = chatUsageGuardrailKey(agent?.provider, agent?.model);
+  const runRateGuardrailKey = chatRunRateGuardrailKey(agent?.provider);
+  const [guardrailState, setGuardrailState] = useState(() => ({
+    key: usageGuardrailKey,
+    value: readChatUsageGuardrails(usageGuardrailKey),
+  }));
+  const [runRateGuardrailState, setRunRateGuardrailState] = useState(() => ({
+    key: runRateGuardrailKey,
+    value: readChatRunRateGuardrails(runRateGuardrailKey, usageGuardrailKey),
+  }));
+  const guardrails = guardrailState.key === usageGuardrailKey ? guardrailState.value : readChatUsageGuardrails(usageGuardrailKey);
+  const runRateGuardrails = runRateGuardrailState.key === runRateGuardrailKey
+    ? runRateGuardrailState.value
+    : readChatRunRateGuardrails(runRateGuardrailKey, usageGuardrailKey);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -113,6 +210,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
 
   const isWorking = agent?.status === "working" || agent?.status === "queued";
   const tasks = store.tasks.filter((t) => t.agentId === agent?.id && (t.status === "queued" || t.status === "running"));
+  const canAutoRollover = Boolean(conversation?.kind === "dm" && agent && !agent.teamOnly);
 
   useEffect(() => {
     if (agent?.provider) setBrowseProvider(agent.provider);
@@ -155,6 +253,114 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
     const q = searchQuery.toLowerCase();
     return messages.filter((m) => m.text.toLowerCase().includes(q));
   }, [messages, searchOpen, searchQuery]);
+
+  const updateGuardrails = (patch: Partial<ChatUsageGuardrails>) => {
+    setGuardrailState((current) => {
+      const value = current.key === usageGuardrailKey ? current.value : readChatUsageGuardrails(usageGuardrailKey);
+      return { key: usageGuardrailKey, value: { ...value, ...patch } };
+    });
+  };
+
+  const updateRunRateGuardrails = (patch: Partial<ChatRunRateGuardrails>) => {
+    setRunRateGuardrailState((current) => {
+      const value = current.key === runRateGuardrailKey
+        ? current.value
+        : readChatRunRateGuardrails(runRateGuardrailKey, usageGuardrailKey);
+      return { key: runRateGuardrailKey, value: { ...value, ...patch } };
+    });
+  };
+
+  const chatUsage = useMemo(() => {
+    const measured = messages.filter((message) => message.role === "agent" && Boolean(message.usage));
+    const latest = [...measured].reverse().find((message) =>
+      message.authorId === agent?.id &&
+      message.usage?.provider === agent?.provider &&
+      message.usage?.model === agent?.model,
+    );
+    return {
+      turns: measured.length,
+      inputTokens: measured.reduce((sum, message) => sum + (message.usage?.inputTokens ?? 0), 0),
+      outputTokens: measured.reduce((sum, message) => sum + (message.usage?.outputTokens ?? 0), 0),
+      cachedTokens: measured.reduce((sum, message) => sum + (message.usage?.cachedTokens ?? 0), 0),
+      latest: latest?.usage,
+    };
+  }, [messages, agent?.id, agent?.provider, agent?.model]);
+
+  const providerUsage = useMemo(() => {
+    const provider = agent?.provider;
+    if (!provider) return { minute: 0, today: 0 };
+    const todayUtc = new Date(optimizerNow).toISOString().slice(0, 10);
+    const runs = store.messages.filter((message) =>
+      message.role === "agent" &&
+      Boolean(message.runId || message.usage) &&
+      (message.requestProvider ?? message.usage?.provider) === provider,
+    );
+    return {
+      minute: runs.filter((message) => {
+        const at = Date.parse(message.createdAt);
+        return Number.isFinite(at) && at > optimizerNow - 60_000 && at <= optimizerNow;
+      }).length,
+      today: runs.filter((message) => Number.isFinite(Date.parse(message.createdAt)) && new Date(message.createdAt).toISOString().slice(0, 10) === todayUtc).length,
+    };
+  }, [store.messages, agent?.provider, optimizerNow]);
+
+  const modelContextWindow = agent
+    ? modelsForProvider(agent.provider).find((model) => model.id === agent.model)?.contextWindow
+    : undefined;
+  const contextLimit = positiveLimit(guardrails.contextCap) ?? modelContextWindow;
+  const contextLimitSource = positiveLimit(guardrails.contextCap) ? "your local soft cap" : modelContextWindow ? "model catalog metadata" : "not available";
+  const latestInputTokens = chatUsage.latest?.inputTokens;
+  const nextPromptEstimate = Math.ceil(text.length / 4);
+  const projectedInputTokens = latestInputTokens === undefined ? undefined : latestInputTokens + nextPromptEstimate;
+  const contextPercent = contextLimit && latestInputTokens !== undefined
+    ? Math.min(100, (latestInputTokens / contextLimit) * 100)
+    : undefined;
+  const contextRolloverRequired = Boolean(
+    canAutoRollover && guardrails.autoRollover && contextLimit && latestInputTokens !== undefined &&
+    Math.max(latestInputTokens, projectedInputTokens ?? latestInputTokens) >= contextLimit * 0.85,
+  );
+  const rpmCap = positiveLimit(runRateGuardrails.rpmCap);
+  const rpdCap = positiveLimit(runRateGuardrails.rpdCap);
+  const rpmCapReached = Boolean(rpmCap && providerUsage.minute >= rpmCap);
+  const rpdCapReached = Boolean(rpdCap && providerUsage.today >= rpdCap);
+
+  useEffect(() => {
+    if (guardrailState.key !== usageGuardrailKey) {
+      setGuardrailState({ key: usageGuardrailKey, value: readChatUsageGuardrails(usageGuardrailKey) });
+    }
+  }, [usageGuardrailKey, guardrailState.key]);
+
+  useEffect(() => {
+    if (guardrailState.key !== usageGuardrailKey || typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(usageGuardrailKey, JSON.stringify(guardrailState.value));
+    } catch {
+      // Context guardrails remain active for this view even when browser storage is unavailable.
+    }
+  }, [usageGuardrailKey, guardrailState]);
+
+  useEffect(() => {
+    if (runRateGuardrailState.key !== runRateGuardrailKey) {
+      setRunRateGuardrailState({
+        key: runRateGuardrailKey,
+        value: readChatRunRateGuardrails(runRateGuardrailKey, usageGuardrailKey),
+      });
+    }
+  }, [runRateGuardrailKey, usageGuardrailKey, runRateGuardrailState.key]);
+
+  useEffect(() => {
+    if (runRateGuardrailState.key !== runRateGuardrailKey || typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(runRateGuardrailKey, JSON.stringify(runRateGuardrailState.value));
+    } catch {
+      // Run-rate guardrails remain active for this view even when browser storage is unavailable.
+    }
+  }, [runRateGuardrailKey, runRateGuardrailState]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setOptimizerNow(Date.now()), 5_000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (searchTrigger && searchTrigger > 0) setSearchOpen((v) => !v);
@@ -277,6 +483,32 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
     const raw = (overrideText ?? text).trim();
     if (!raw && attachments.length === 0) return;
     const value = sideQuestionActive && raw && !raw.startsWith("[Side question]") ? `[Side question] ${raw}` : raw;
+    if (rpmCapReached || rpdCapReached) {
+      setUsageOptimizerOpen(true);
+      store.pushToast(
+        "error",
+        rpmCapReached
+          ? "Your local OpenCrew runs-per-minute guardrail is reached. Wait for the rolling minute to clear or adjust your cap."
+          : "Your local OpenCrew runs-per-day guardrail is reached. Wait for the UTC day to reset or adjust your cap.",
+      );
+      return;
+    }
+
+    let targetConversationId = conversation.id;
+    let targetReplyTo = replyTo?.id;
+    const projectedSendTokens = latestInputTokens === undefined ? undefined : latestInputTokens + Math.ceil(raw.length / 4);
+    const shouldStartFreshForContext = Boolean(
+      canAutoRollover && guardrails.autoRollover && contextLimit && latestInputTokens !== undefined &&
+      Math.max(latestInputTokens, projectedSendTokens ?? latestInputTokens) >= contextLimit * 0.85,
+    );
+    if (canAutoRollover && shouldStartFreshForContext) {
+      const freshConversationId = await createNewThreadForAgent();
+      if (!freshConversationId) return;
+      targetConversationId = freshConversationId;
+      targetReplyTo = undefined;
+      store.pushToast("info", "Started a fresh chat before this send to stay under your context guardrail. The previous chat remains saved.");
+    }
+
     if (store.settings.actionSounds === "subtle") playTone("subtle");
     const sentAttachments = attachments;
     setText("");
@@ -286,9 +518,9 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
     await store
       .request({
         type: "message.send",
-        conversationId: conversation.id,
+        conversationId: targetConversationId,
         text: value || (sentAttachments.length > 0 ? `Attached: ${sentAttachments.map((a) => a.name).join(", ")}` : ""),
-        replyTo: replyTo?.id,
+        replyTo: targetReplyTo,
         attachments: sentAttachments,
       })
       .catch(() => undefined);
@@ -352,15 +584,20 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
     rec.start();
   };
 
-  const createNewThreadForAgent = async () => {
-    if (!agent) return;
-    const created = await store.request<{ id: string }>({
-      type: "conversation.create",
-      input: { kind: "dm", title: `${agent.name} · Chat`, agentIds: [agent.id] },
-    });
-    if (created?.id) {
+  const createNewThreadForAgent = async (): Promise<string | null> => {
+    if (!agent) return null;
+    try {
+      const created = await store.request<{ id: string }>({
+        type: "conversation.create",
+        input: { kind: "dm", title: `${agent.name} · Chat`, agentIds: [agent.id] },
+      });
+      if (!created?.id) return null;
       store.setActiveConversationId(created.id);
       store.setView({ kind: "chat", conversationId: created.id });
+      return created.id;
+    } catch (error) {
+      store.pushToast("error", error instanceof Error ? error.message : "Could not start a new chat.");
+      return null;
     }
   };
 
@@ -405,15 +642,21 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   const submitTeachTask = async () => {
     const clean = teachGoal.trim();
     if (!clean) return;
-    const generated = await store.request<Skill>({
-      type: "skill.generate",
-      goal: clean,
-      agentId: agent?.id,
-    });
-    setTeachGoal("");
-    setTeachModalOpen(false);
-    setPlusMenuOpen(false);
-    store.pushToast("success", `Taught skill "${generated.name}" to ${agent?.name ?? "crew"}!`);
+    setTeachGenerating(true);
+    try {
+      const draft = await store.request<SkillDraft>({
+        type: "skill.generate",
+        goal: clean,
+      });
+      setSkillDraft(draft);
+      setTeachModalOpen(false);
+      setPlusMenuOpen(false);
+      store.pushToast("info", "Skill draft ready — review it before saving or assigning.");
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Could not generate a skill draft");
+    } finally {
+      setTeachGenerating(false);
+    }
   };
 
   const toggleStar = async () => {
@@ -448,6 +691,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
         setSkillMenuOpen(false);
         setModelDropdownOpen(false);
         setThreadDropdownOpen(false);
+        setUsageOptimizerOpen(false);
       }}
     >
       {hasBackdrop && (
@@ -578,6 +822,133 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
               <Badge tone="yellow">
                 <Loader2 size={10} className="animate-spin" /> {tasks.length} queued
               </Badge>
+            )}
+
+            {agent && (
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label="Open token and rate usage optimizer"
+                  aria-expanded={usageOptimizerOpen}
+                  onClick={() => setUsageOptimizerOpen((open) => !open)}
+                  title="Measured token usage, local run-rate guardrails, and context rollover"
+                  className={cx(
+                    "h-7 px-2.5 rounded-full bevel-pill flex items-center gap-1.5 text-[11px] transition-colors",
+                    rpmCapReached || rpdCapReached ? "text-rose-300" : contextRolloverRequired ? "text-amber-300" : "text-ink-200",
+                  )}
+                >
+                  <Zap size={12} />
+                  <span className="hidden sm:inline">Usage</span>
+                  <span className="font-mono">{tokens(chatUsage.inputTokens + chatUsage.outputTokens)}</span>
+                </button>
+                {usageOptimizerOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="Chat usage optimizer"
+                    onClick={(event) => event.stopPropagation()}
+                    className="absolute right-0 top-9 z-50 w-[360px] max-w-[92vw] max-h-[75vh] overflow-y-auto rounded-2xl border border-[var(--line-strong)] glass-popover p-4 shadow-2xl space-y-4"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="h-8 w-8 rounded-xl bg-[var(--color-accent)]/15 border border-[var(--color-accent)]/30 flex items-center justify-center text-[var(--color-accent-soft)] shrink-0"><Zap size={15} /></div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-semibold text-ink-100">Chat usage optimizer</div>
+                        <div className="text-[10px] text-ink-400 truncate">{agent.provider} · {agent.model}</div>
+                      </div>
+                      <button type="button" aria-label="Close usage optimizer" onClick={() => setUsageOptimizerOpen(false)} className="h-6 w-6 rounded-lg text-ink-400 hover:text-ink-100 hover:bg-[var(--chip-hover)]">×</button>
+                    </div>
+
+                    <section className="rounded-xl border border-[var(--line-subtle)] bg-[var(--surface-1)]/60 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-300">This chat</div>
+                        <Badge tone={chatUsage.turns ? "green" : "neutral"}>{chatUsage.turns} measured {chatUsage.turns === 1 ? "turn" : "turns"}</Badge>
+                      </div>
+                      <div className="text-lg font-semibold text-ink-100">{tokens(chatUsage.inputTokens + chatUsage.outputTokens)} <span className="text-[10px] font-normal text-ink-400">input + output tokens</span></div>
+                      <div className="grid grid-cols-2 gap-2 text-[10px] text-ink-400">
+                        <div>Input <span className="text-ink-200 font-mono">{tokens(chatUsage.inputTokens)}</span></div>
+                        <div>Output <span className="text-ink-200 font-mono">{tokens(chatUsage.outputTokens)}</span></div>
+                        <div className="col-span-2">Cached input reported <span className="text-ink-200 font-mono">{tokens(chatUsage.cachedTokens)}</span></div>
+                      </div>
+                      <p className="text-[10px] leading-relaxed text-ink-500">Token totals are summed from provider-reported usage on saved assistant turns. Missing usage is not estimated into these totals.</p>
+                    </section>
+
+                    <section className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-300">Context protection</div>
+                        <Badge tone={contextPercent === undefined ? "neutral" : contextPercent >= 85 ? "red" : "blue"}>{contextPercent === undefined ? "unavailable" : `${contextPercent.toFixed(1)}%`}</Badge>
+                      </div>
+                      {latestInputTokens !== undefined ? (
+                        <>
+                          <div className="flex items-baseline justify-between gap-2 text-xs">
+                            <span className="text-ink-400">Latest input measured</span>
+                            <span className="font-mono text-ink-100">{tokens(latestInputTokens)}{contextLimit ? ` / ${tokens(contextLimit)}` : " tokens"}</span>
+                          </div>
+                          {contextLimit && (
+                            <div className="h-1.5 rounded-full bg-ink-800 overflow-hidden">
+                              <div className={cx("h-full rounded-full transition-all", contextPercent !== undefined && contextPercent >= 85 ? "bg-rose-400" : "bg-[var(--color-accent)]")} style={{ width: `${contextPercent ?? 0}%` }} />
+                            </div>
+                          )}
+                          {text.trim() && <div className="text-[10px] text-ink-500">Next prompt adds roughly {tokens(nextPromptEstimate)} tokens by a characters ÷ 4 estimate; this is not tokenizer output.</div>}
+                        </>
+                      ) : (
+                        <p className="text-[10px] text-ink-400">No provider-reported input tokens for this model in this chat yet.</p>
+                      )}
+                      <div>
+                        <label className="text-[10px] text-ink-300" htmlFor="chat-context-cap">Personal context soft cap (tokens)</label>
+                        <input
+                          id="chat-context-cap"
+                          type="number"
+                          min={1}
+                          step={1000}
+                          value={guardrails.contextCap}
+                          onChange={(event) => updateGuardrails({ contextCap: event.target.value })}
+                          placeholder={modelContextWindow ? `Model catalog: ${modelContextWindow}` : "Not supplied — set your own"}
+                          className="mt-1 w-full h-8 px-2.5 rounded-lg bg-ink-950/70 border border-[var(--line-strong)] text-xs text-ink-100 placeholder:text-ink-500"
+                        />
+                        <p className="text-[10px] text-ink-500 mt-1">{contextLimitSource === "not available" ? "No context window is supplied for this model. Add a personal cap to measure proximity and enable automatic rollover." : `Using ${contextLimitSource}. A local value overrides the catalog value.`}</p>
+                      </div>
+                      <label className="flex items-start gap-2 text-[10px] text-ink-300 cursor-pointer">
+                        <input type="checkbox" checked={guardrails.autoRollover} onChange={(event) => updateGuardrails({ autoRollover: event.target.checked })} className="mt-0.5 accent-[var(--color-accent)]" />
+                        <span>Automatically start a fresh chat before the next send reaches 85% of this context cap. The old chat stays saved.</span>
+                      </label>
+                      {contextRolloverRequired && <div className="rounded-lg border border-amber-500/35 bg-amber-950/25 px-2.5 py-2 text-[10px] text-amber-200">Next send will start in a fresh chat to stay below your context soft cap.</div>}
+                    </section>
+
+                    <section className="space-y-2.5 border-t border-[var(--line-subtle)] pt-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-300">Observed OpenCrew run rate</div>
+                        {(rpmCapReached || rpdCapReached) && <Badge tone="red">local cap reached</Badge>}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="rounded-lg bg-[var(--surface-1)]/70 border border-[var(--line-subtle)] p-2">
+                          <div className="text-[10px] text-ink-500">Rolling minute</div>
+                          <div className="text-sm font-semibold text-ink-100">{providerUsage.minute}{rpmCap ? <span className="text-[10px] text-ink-400"> / {rpmCap}</span> : <span className="text-[10px] text-ink-500"> · limit unknown</span>}</div>
+                          {rpmCap && <div className="mt-1 h-1 rounded-full bg-ink-800"><div className={cx("h-full rounded-full", rpmCapReached ? "bg-rose-400" : "bg-sky-400")} style={{ width: `${Math.min(100, providerUsage.minute / rpmCap * 100)}%` }} /></div>}
+                        </div>
+                        <div className="rounded-lg bg-[var(--surface-1)]/70 border border-[var(--line-subtle)] p-2">
+                          <div className="text-[10px] text-ink-500">Today · UTC</div>
+                          <div className="text-sm font-semibold text-ink-100">{providerUsage.today}{rpdCap ? <span className="text-[10px] text-ink-400"> / {rpdCap}</span> : <span className="text-[10px] text-ink-500"> · limit unknown</span>}</div>
+                          {rpdCap && <div className="mt-1 h-1 rounded-full bg-ink-800"><div className={cx("h-full rounded-full", rpdCapReached ? "bg-rose-400" : "bg-sky-400")} style={{ width: `${Math.min(100, providerUsage.today / rpdCap * 100)}%` }} /></div>}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="text-[10px] text-ink-300">Your local RPM cap
+                          <input type="number" min={1} step={1} value={runRateGuardrails.rpmCap} onChange={(event) => updateRunRateGuardrails({ rpmCap: event.target.value })} placeholder="No cap set" className="mt-1 w-full h-8 px-2 rounded-lg bg-ink-950/70 border border-[var(--line-strong)] text-xs text-ink-100 placeholder:text-ink-500" />
+                        </label>
+                        <label className="text-[10px] text-ink-300">Your local RPD cap
+                          <input type="number" min={1} step={1} value={runRateGuardrails.rpdCap} onChange={(event) => updateRunRateGuardrails({ rpdCap: event.target.value })} placeholder="No cap set" className="mt-1 w-full h-8 px-2 rounded-lg bg-ink-950/70 border border-[var(--line-strong)] text-xs text-ink-100 placeholder:text-ink-500" />
+                        </label>
+                      </div>
+                      <p className="text-[10px] leading-relaxed text-ink-500">Counts agent runs recorded by OpenCrew for {agent.provider}, across its agents. Other apps, provider-internal calls, and activity outside OpenCrew are not included. Provider hard RPM/RPD quotas are unavailable through this connection{agent.provider === "opencode" ? "; OpenCode's CLI/model list does not expose them." : "."} Local caps pause new sends when reached; they are not provider limits.</p>
+                    </section>
+
+                    {canAutoRollover && (
+                      <div className="flex justify-end border-t border-[var(--line-subtle)] pt-3">
+                        <Button size="sm" variant="secondary" onClick={() => { setUsageOptimizerOpen(false); void createNewThreadForAgent(); }}><Plus size={12} /> Start a fresh chat now</Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
 
             {agent && (
@@ -906,6 +1277,12 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
         {/* Composer */}
         <div className="shrink-0 px-5 pb-4 pt-2 relative" onClick={(e) => e.stopPropagation()}>
           <div className="max-w-3xl mx-auto relative">
+            {contextRolloverRequired && agent && (
+              <div role="status" className="mb-2 flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-950/25 px-3 py-2 text-[11px] text-amber-200">
+                <AlertCircle size={13} className="shrink-0" />
+                <span>Context is near your soft cap. The next send will start a fresh chat; this conversation stays saved.</span>
+              </div>
+            )}
             {sideQuestionActive && (
               <div className="mb-2 inline-flex items-center gap-2 text-xs bg-[var(--badge-blue-bg)] border border-[var(--badge-blue-border)] text-[var(--badge-blue-fg)] rounded-full px-3 py-1">
                 <HelpCircle size={12} />
@@ -1263,7 +1640,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
       <Modal open={teachModalOpen} onClose={() => setTeachModalOpen(false)} title="Teach a task (Auto-Generate Skill)" width="max-w-md">
         <div className="space-y-4">
           <p className="text-xs text-ink-400 leading-relaxed">
-            Describe a workflow or repeatable task. OpenCrew will automatically compile it into a structured skill and attach it to{" "}
+            Describe a repeatable workflow. OpenCrew will prepare a draft; you will review the use case, inputs, method, and checks before saving it or assigning it to{" "}
             <span className="text-ink-100 font-medium">{agent?.name ?? "your crew"}</span>.
           </p>
           <Textarea
@@ -1275,8 +1652,8 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
           />
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setTeachModalOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={!teachGoal.trim()} onClick={() => void submitTeachTask()}>
-              <Wand2 size={13} /> Generate &amp; teach skill
+            <Button variant="primary" disabled={!teachGoal.trim() || teachGenerating} onClick={() => void submitTeachTask()}>
+              <Wand2 size={13} /> {teachGenerating ? "Generating…" : "Generate draft for review"}
             </Button>
           </div>
         </div>
@@ -1293,6 +1670,23 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
           onSendVoicePrompt={(spoken) => send(spoken)}
         />
       )}
+
+      <SkillDraftReviewModal
+        draft={skillDraft}
+        assignableAgents={agent ? [agent] : []}
+        initialAgentIds={agent ? [agent.id] : []}
+        onClose={() => setSkillDraft(null)}
+        onSaved={(saved, assignedAgentIds) => {
+          setSkillDraft(null);
+          setTeachGoal("");
+          store.pushToast(
+            "success",
+            assignedAgentIds.length > 0
+              ? `Saved reviewed skill "${saved.name}" and assigned it to ${agent?.name ?? "the selected teammate"}.`
+              : `Saved reviewed skill "${saved.name}" in Skill Factory.`,
+          );
+        }}
+      />
     </div>
   );
 }

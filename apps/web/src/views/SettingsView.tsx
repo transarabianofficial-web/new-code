@@ -9,10 +9,11 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { AppSettings, ProviderId } from "@opencrew/contracts";
+import type { AppSettings, ProviderId, SkillDraft } from "@opencrew/contracts";
 import { BUILTIN_MODELS, PROVIDERS } from "@opencrew/contracts";
 import { Badge, Button, Card, Input, SectionTitle, Select, Toggle } from "../components/ui";
 import { Section3DIcon, SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
+import { SkillDraftReviewModal } from "../components/SkillDraftReviewModal";
 import { useStore } from "../lib/store";
 import { cx } from "../lib/format";
 import {
@@ -412,14 +413,25 @@ function ProvidersTab() {
   const store = useStore();
   const [provider, setProvider] = useState<ProviderId>("opencode");
   const [key, setKey] = useState("");
+  const [accountId, setAccountId] = useState("");
   const [label, setLabel] = useState("");
   const info = PROVIDERS.find((p) => p.id === provider);
+  const requiresApiKey = info?.authKind === "api-key";
+  const missingRequiredFields = (requiresApiKey && !key.trim()) || (info?.accountIdRequired === true && !accountId.trim());
   const accounts = store.accounts.filter((a) => a.provider === provider);
   const status = store.server?.providers.find((p) => p.provider === provider);
 
   const save = async () => {
-    await store.request({ type: "account.upsert", account: { provider, label: label || info?.name, kind: "api-key", apiKey: key || undefined } });
+    if (missingRequiredFields) return;
+    await store.request({ type: "account.upsert", account: {
+      provider,
+      label: label || info?.name,
+      kind: requiresApiKey ? "api-key" : "none",
+      apiKey: key.trim() || undefined,
+      accountId: accountId.trim() || undefined,
+    } });
     setKey("");
+    setAccountId("");
     setLabel("");
   };
 
@@ -437,7 +449,12 @@ function ProvidersTab() {
 
       <Card className="p-4">
         <div className="flex items-center gap-3">
-          <Select value={provider} onChange={(e) => setProvider(e.target.value as ProviderId)} className="w-56">
+          <Select value={provider} onChange={(e) => {
+            setProvider(e.target.value as ProviderId);
+            setKey("");
+            setAccountId("");
+            setLabel("");
+          }} className="w-56">
             {PROVIDERS.map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
@@ -449,10 +466,27 @@ function ProvidersTab() {
         </div>
         {info && <p className="text-xs text-ink-400 mt-2">{info.installHint}{info.apiKeyEnv ? ` · env ${info.apiKeyEnv}` : ""}</p>}
 
-        <div className="grid grid-cols-[1fr_1fr_auto] gap-2 mt-4">
+        <div className={cx(
+          "grid grid-cols-1 gap-2 mt-4",
+          info?.accountIdRequired ? "sm:grid-cols-[1fr_1fr_1fr_auto]" : "sm:grid-cols-[1fr_1fr_auto]",
+        )}>
           <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Account label" />
-          <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder={info?.apiKeyEnv ? `${info.apiKeyEnv} value` : "API key (optional)"} type="password" />
-          <Button variant="primary" onClick={() => void save()}>Add</Button>
+          <Input
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            placeholder={info?.apiKeyEnv ? `${info.apiKeyEnv} token` : "API key (optional)"}
+            type="password"
+            autoComplete="new-password"
+          />
+          {info?.accountIdRequired && (
+            <Input
+              value={accountId}
+              onChange={(e) => setAccountId(e.target.value)}
+              placeholder={info.accountIdLabel ?? "Account ID"}
+              autoComplete="off"
+            />
+          )}
+          <Button variant="primary" onClick={() => void save()} disabled={missingRequiredFields}>Add</Button>
         </div>
 
         <div className="mt-4 space-y-1.5">
@@ -460,7 +494,11 @@ function ProvidersTab() {
             <div key={account.id} className="flex items-center gap-3 rounded-lg border border-ink-800 bg-ink-900 px-3 py-2">
               <div className="min-w-0 flex-1">
                 <div className="text-sm">{account.label}</div>
-                <div className="text-[11px] text-ink-500">{account.apiKey ? `key ${account.apiKey}` : account.kind} {account.email ? `· ${account.email}` : ""}</div>
+                <div className="text-[11px] text-ink-500">
+                  {account.apiKey ? `key ${account.apiKey}` : account.kind}
+                  {account.accountId ? ` · account ID ${account.accountId}` : ""}
+                  {account.email ? ` · ${account.email}` : ""}
+                </div>
               </div>
               <Badge tone={account.status === "connected" ? "green" : account.status === "limited" ? "yellow" : account.status === "needs-login" ? "red" : "neutral"}>
                 {account.status}
@@ -588,7 +626,7 @@ function FreeModelsDirectory() {
           className="w-44 h-8 text-xs"
         >
           <option value="all">All CLIs &amp; runtimes</option>
-          {(["opencode", "openrouter", "ollama", "gemini", "claude", "codex", "qwen", "lmstudio"] as ProviderId[]).map((pid) => (
+          {(["opencode", "openrouter", "ollama", "groq", "nvidia", "cloudflare", "gemini", "claude", "codex", "qwen", "lmstudio"] as ProviderId[]).map((pid) => (
             <option key={pid} value={pid}>
               {PROVIDERS.find((p) => p.id === pid)?.name ?? pid}
             </option>
@@ -623,14 +661,16 @@ function SkillsAndMcpTab() {
   const [manualDesc, setManualDesc] = useState("");
   const [manualInstructions, setManualInstructions] = useState("");
   const [busy, setBusy] = useState(false);
+  const [skillDraft, setSkillDraft] = useState<SkillDraft | null>(null);
 
   const generateSkill = async () => {
     if (!goal.trim()) return;
     setBusy(true);
     try {
-      const created = await store.request<{ name: string }>({ type: "skill.generate", goal: goal.trim() });
-      setGoal("");
-      store.pushToast("success", `Auto-generated skill "${created.name}"`);
+      const draft = await store.request<SkillDraft>({ type: "skill.generate", goal: goal.trim() });
+      setSkillDraft(draft);
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Could not generate a skill draft");
     } finally {
       setBusy(false);
     }
@@ -701,7 +741,7 @@ function SkillsAndMcpTab() {
       </Card>
 
       <Card className="p-4 space-y-3">
-        <SectionTitle icon="sparkles">Auto-Generate Skill</SectionTitle>
+        <SectionTitle icon="sparkles">Generate Skill Draft for Review</SectionTitle>
         <div className="flex gap-2">
           <Input
             value={goal}
@@ -710,7 +750,7 @@ function SkillsAndMcpTab() {
             className="flex-1"
           />
           <Button size="sm" variant="primary" disabled={!goal.trim() || busy} onClick={() => void generateSkill()}>
-            Auto-generate
+            Generate draft
           </Button>
         </div>
       </Card>
@@ -753,6 +793,22 @@ function SkillsAndMcpTab() {
           </div>
         ))}
       </Card>
+
+      <SkillDraftReviewModal
+        draft={skillDraft}
+        assignableAgents={store.agents}
+        onClose={() => setSkillDraft(null)}
+        onSaved={(saved, assignedAgentIds) => {
+          setSkillDraft(null);
+          setGoal("");
+          store.pushToast(
+            "success",
+            assignedAgentIds.length > 0
+              ? `Saved reviewed skill "${saved.name}" and assigned it to ${assignedAgentIds.length} teammate(s).`
+              : `Saved reviewed skill "${saved.name}" in Skill Factory.`,
+          );
+        }}
+      />
     </div>
   );
 }

@@ -1,12 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Agent, AgentTask, Message, RunResult } from "@opencrew/contracts";
 import {
   ACCOUNTING_APPROVED_KNOWLEDGE_HOSTS,
   ACCOUNTING_ROLE_DEFINITIONS,
+  AI_FILM_PRODUCTION_SKILLS,
+  AI_FILM_SKILL_IDS,
+  CREATIVE_PRODUCTION_SKILLS,
+  CREATIVE_PRODUCTION_SKILL_IDS,
   AgentRuntime,
   ALL_APPROVED_KNOWLEDGE_HOSTS,
   DATA_APPROVED_KNOWLEDGE_HOSTS,
@@ -14,11 +18,21 @@ import {
   DESIGN_APPROVED_KNOWLEDGE_HOSTS,
   DESIGN_ROLE_DEFINITIONS,
   ENGINEERING_ROLE_DEFINITIONS,
+  FREEBUFF_LEAN_CONTEXT_SKILL_ID,
   filterOnlineCatalog,
+  HIGGSFIELD_REFERENCE_FILES,
+  HIGGSFIELD_REFERENCE_SKILL_IDS,
+  HIGGSFIELD_REFERENCE_SKILLS,
+  HIGGSFIELD_SOURCE_PACK_FILES,
+  ONLINE_SKILL_CATALOG,
+  OPEN_SOURCE_PRODUCT_SKILLS,
+  OPEN_SOURCE_SKILL_IDS,
   importSkillsFromUrl,
   parseQualityVerdict,
   SOCIAL_MARKETING_APPROVED_KNOWLEDGE_HOSTS,
   SOCIAL_MARKETING_ROLE_DEFINITIONS,
+  SOCIAL_VIDEO_HANDOFF_SKILL_ID,
+  VIDEO_PRODUCTION_ROLE_DEFINITIONS,
   Store,
   TeamOrchestrator,
 } from "../src/index.js";
@@ -50,7 +64,7 @@ test("parseQualityVerdict extracts PASS, NEEDS_FIX, SCORE, ISSUES, and FIXES", (
   assert.ok(crashed.score <= 35);
 });
 
-test("TeamOrchestrator provisions 5 prebuilt domain teams, all specialized role SKILL.md files, MCP presets, and team workspace context", async () => {
+test("TeamOrchestrator provisions 6 prebuilt domain teams, all specialized role SKILL.md files, MCP presets, and team workspace context", async () => {
   const dir = mkdtempSync(join(tmpdir(), "opencrew-teams-seed-"));
   const prevDataDir = process.env.OPENCREW_DATA_DIR;
   process.env.OPENCREW_DATA_DIR = dir;
@@ -65,14 +79,139 @@ test("TeamOrchestrator provisions 5 prebuilt domain teams, all specialized role 
     const teams = new TeamOrchestrator(store, runtime);
     const provisioned = await teams.ensurePrebuiltTeams();
 
-    assert.equal(provisioned.length, 5);
+    assert.equal(provisioned.length, 6);
+    const suppliedRepositories = [
+      "Nutlope/hallmark",
+      "pbakaus/impeccable",
+      "tt-a1i/archify",
+      "ai-job-search-dev/ai-job-search",
+      "wonderwhy-er/DesktopCommanderMCP",
+      "iOfficeAI/OfficeCLI",
+      "stablyai/orca",
+      "TencentCloud/CubeSandbox",
+      "cheaper-inference/OmniRoute",
+      "bradautomates/claude-video",
+      "heygen-com/hyperframes",
+      "remotion-dev/remotion",
+      "firecrawl/firecrawl",
+      "teamchong/pxpipe",
+      "baidu/Unlimited-OCR",
+      "JuliusBrussee/caveman",
+      "browser-use/browser-use",
+      "Graphify-Labs/graphify",
+      "block/buzz",
+      "TencentCloud/TencentDB-Agent-Memory",
+      "virgiliojr94/book-to-skill",
+      "different-ai/openwork",
+      "CodebuffAI/freebuff",
+    ];
+    for (const repo of suppliedRepositories) {
+      const reference = ONLINE_SKILL_CATALOG.find((resource) => resource.sourceUrl.toLowerCase() === `https://github.com/${repo}`.toLowerCase());
+      assert.equal(reference?.kind, "github-reference", `${repo} is catalogued as a reference, not an installable repository`);
+    }
+    assert.equal(new Set(ONLINE_SKILL_CATALOG.map((resource) => resource.id)).size, ONLINE_SKILL_CATALOG.length, "online catalog resource IDs are unique");
+    assert.ok(filterOnlineCatalog("video", "media").length >= 5, "the Video & Media category filters relevant references and tools");
+    for (const skill of AI_FILM_PRODUCTION_SKILLS) {
+      const seeded = store.skill(skill.id);
+      assert.ok(seeded, `${skill.id} is seeded`);
+      assert.ok(seeded!.files?.some((file) => file.name === "SKILL.md" && existsSync(file.path)), `${skill.id} has an attached SKILL.md`);
+    }
+    for (const skill of CREATIVE_PRODUCTION_SKILLS) {
+      const seeded = store.skill(skill.id);
+      assert.ok(seeded, `${skill.id} is registered in Skill Factory`);
+      assert.ok(seeded!.files?.some((file) => file.name === "SKILL.md" && existsSync(file.path)), `${skill.id} has a provisioned SKILL.md`);
+    }
+    for (const skill of OPEN_SOURCE_PRODUCT_SKILLS) {
+      const seeded = store.skill(skill.id);
+      assert.ok(seeded, `${skill.id} is registered in Skill Factory`);
+      const file = seeded!.files?.find((attachment) => attachment.name === "SKILL.md");
+      assert.ok(file && existsSync(file.path), `${skill.id} has a materialized, OpenCrew-authored SKILL.md`);
+      assert.ok(readFileSync(file!.path, "utf8").includes(skill.instructions), `${skill.id} SKILL.md contains its instructions`);
+    }
+    for (const template of HIGGSFIELD_REFERENCE_SKILLS) {
+      const seeded = store.skill(template.id);
+      assert.ok(seeded, `${template.id} is seeded`);
+      const attachments = HIGGSFIELD_REFERENCE_FILES.filter((file) => file.skillId === template.id);
+      const expectedAttachmentCount = template.id === HIGGSFIELD_REFERENCE_SKILL_IDS.masterCinema
+        ? 2 + HIGGSFIELD_SOURCE_PACK_FILES.length
+        : 1;
+      assert.equal(attachments.length, expectedAttachmentCount, `${template.id} has its bundled reference documents`);
+      for (const attachment of attachments) {
+        const savedFile = seeded!.files?.find((file) => file.id === attachment.id);
+        assert.ok(savedFile && existsSync(savedFile.path), `${attachment.name} is materialized in the managed skill store`);
+      }
+    }
+    const scriptProducer = store.agent("agent_ytp_script_production")!;
+    for (const skillId of [CREATIVE_PRODUCTION_SKILL_IDS.videoEditing, CREATIVE_PRODUCTION_SKILL_IDS.motionGraphics, CREATIVE_PRODUCTION_SKILL_IDS.diagramInfographic]) {
+      assert.ok(scriptProducer.skills.includes(skillId), `YouTube Script & Production receives ${skillId}`);
+    }
+    const packagingDesigner = store.agent("agent_gd_packaging")!;
+    assert.ok(packagingDesigner.skills.includes(CREATIVE_PRODUCTION_SKILL_IDS.graphicArtDirection));
+    const sourceResearcher = store.agent("agent_ytp_research_agent")!;
+    assert.ok(sourceResearcher.skills.includes("skill_ai_knowledge_to_skill"));
+    assert.ok(store.skill(FREEBUFF_LEAN_CONTEXT_SKILL_ID), "the Freebuff-inspired skill is seeded in the managed catalog");
+    for (const agent of store.agents) {
+      assert.ok(agent.skills.includes(FREEBUFF_LEAN_CONTEXT_SKILL_ID), `${agent.name} receives the shared lean-context skill`);
+    }
+    const devrelGuide = store.agent("agent_se_devrel")!;
+    assert.ok(devrelGuide.skills.includes("skill_ai_knowledge_to_skill"));
+    assert.ok(devrelGuide.skills.includes("skill_ai_provider_efficiency"));
+    assert.ok(devrelGuide.skills.includes("skill_github_repo_research"));
+    assert.ok(devrelGuide.skills.includes("skill_public_api_discovery"));
+    assert.ok(devrelGuide.skills.includes(FREEBUFF_LEAN_CONTEXT_SKILL_ID));
+    assert.ok(devrelGuide.skills.includes(OPEN_SOURCE_SKILL_IDS.productResearch));
+    assert.ok(devrelGuide.skills.includes(OPEN_SOURCE_SKILL_IDS.saasWorkflowArchitecture));
+    const dataLead = store.agent("agent_da_lead")!;
+    assert.ok(dataLead.skills.includes(OPEN_SOURCE_SKILL_IDS.workbookEngineering));
+    assert.ok(dataLead.skills.includes(OPEN_SOURCE_SKILL_IDS.excelAgentAutomation));
+    assert.ok(dataLead.skills.includes(OPEN_SOURCE_SKILL_IDS.spreadsheetProductDesign));
+    assert.ok(store.agent("agent_acc_fpa")?.skills.includes(OPEN_SOURCE_SKILL_IDS.workbookEngineering));
+    assert.ok(store.agent("agent_gd_product")?.skills.includes(OPEN_SOURCE_SKILL_IDS.spreadsheetProductDesign));
+    assert.ok(store.agent("agent_smm_whatsapp")?.skills.includes(OPEN_SOURCE_SKILL_IDS.saasWorkflowArchitecture));
+    assert.ok(store.agent("agent_da_applied")?.skills.includes("skill_public_api_discovery"));
+    assert.ok(store.agent("agent_da_applied")?.skills.includes(FREEBUFF_LEAN_CONTEXT_SKILL_ID));
+    for (const skillId of Object.values(HIGGSFIELD_REFERENCE_SKILL_IDS)) {
+      assert.ok(scriptProducer.skills.includes(skillId), `YouTube Script & Production receives ${skillId}`);
+    }
+    assert.ok(sourceResearcher.skills.includes(HIGGSFIELD_REFERENCE_SKILL_IDS.masterCinema));
+    const scriptWorkspace = runtime.workspaceFor(scriptProducer);
+    for (const file of HIGGSFIELD_REFERENCE_FILES) {
+      const folder = file.skillId === HIGGSFIELD_REFERENCE_SKILL_IDS.masterCinema
+        ? "higgsfield-studio-cinema-source-notes"
+        : file.skillId === HIGGSFIELD_REFERENCE_SKILL_IDS.promptWriting
+          ? "higgsfield-prompt-writing-uploaded-reference"
+          : "luxury-eyewear-commercial-asset-prompt-library";
+      const workspaceCopy = join(scriptWorkspace, "skill-files", folder, file.name);
+      assert.ok(existsSync(workspaceCopy), `${file.name} is copied into the Script & Production workspace`);
+      assert.equal(
+        readFileSync(workspaceCopy, "utf8"),
+        readFileSync(file.sourceUrl, "utf8"),
+        `${file.name} matches the bundled source byte-for-byte as UTF-8 text`,
+      );
+    }
+    for (const skillId of Object.values(AI_FILM_SKILL_IDS)) {
+      assert.ok(scriptProducer.skills.includes(skillId), `YouTube Script & Production receives ${skillId}`);
+    }
+    const ugcProducer = store.agent("agent_smm_ugc")!;
+    for (const skillId of Object.values(AI_FILM_SKILL_IDS)) {
+      assert.ok(ugcProducer.skills.includes(skillId), `Social UGC & Creator Lead receives ${skillId}`);
+    }
+    for (const skillId of Object.values(HIGGSFIELD_REFERENCE_SKILL_IDS)) {
+      assert.ok(ugcProducer.skills.includes(skillId), `Social UGC & Creator Lead receives ${skillId}`);
+    }
+    const socialChannelLead = store.agent("agent_smm_strategist")!;
+    for (const skillId of Object.values(HIGGSFIELD_REFERENCE_SKILL_IDS)) {
+      assert.ok(socialChannelLead.skills.includes(skillId), `Social Channel Lead receives ${skillId}`);
+    }
+    assert.ok(socialChannelLead.skills.includes(AI_FILM_SKILL_IDS.projectAudit));
+    assert.ok(socialChannelLead.skills.includes(AI_FILM_SKILL_IDS.shotDesign));
     assert.deepEqual(
       provisioned.map((t) => t.domain).sort(),
-      ["accounting", "data-analysis", "graphic-design", "social-media-marketing", "software-engineering"],
+      ["accounting", "data-analysis", "graphic-design", "social-media-marketing", "software-engineering", "video-production"],
     );
     assert.deepEqual(
       provisioned.map((t) => t.category).sort(),
-      ["Accounting & Finance", "Data Analysis", "Graphic Design & Brand", "Social Media Marketing & Managing", "Software Engineering"],
+      ["Accounting & Finance", "Data Analysis", "Graphic Design & Brand", "Social Media Marketing & Managing", "Software Engineering", "YouTube Video Production"],
     );
 
     const seTeam = store.team("team_software_eng")!;
@@ -86,9 +225,78 @@ test("TeamOrchestrator provisions 5 prebuilt domain teams, all specialized role 
     const smmTeam = store.team("team_social_media_marketing")!;
     assert.equal(smmTeam.members.length, 9);
     assert.equal(smmTeam.name, "Social Media Marketing & Social Media Managing");
-    assert.equal(store.agents.length, 55);
+    const unassignedDataAgent = store.agent("agent_da_lead")!;
+    const unassignedDataSkills = [...unassignedDataAgent.skills];
+    const skillIdsBeforeReference = new Set(store.skills.map((skill) => skill.id));
+    const passiveReferenceResult = await teams.installResource({
+      teamId: daTeam.id,
+      resourceId: "res_ref_ai_job_search",
+      agentIds: [unassignedDataAgent.id],
+    });
+    assert.equal(passiveReferenceResult.installedSkills.length, 0, "a GitHub reference with no mapped skill does not import or install repository code");
+    assert.deepEqual(store.agent(unassignedDataAgent.id)?.skills, unassignedDataSkills, "a passive reference does not assign any skill");
+    assert.deepEqual(new Set(store.skills.map((skill) => skill.id)), skillIdsBeforeReference, "a passive reference does not add an imported skill");
+    assert.ok(store.team(daTeam.id)?.resources.some((resource) => resource.id === "res_ref_ai_job_search"));
 
-    // Every single one of the 14 engineering, 8 data, 13 accounting, 11 design, and 9 social media marketing role definitions has its own agent, SKILL.md on disk, and role workspace copy
+    const uxWriter = store.agent("agent_gd_uxwriter")!;
+    assert.ok(!uxWriter.skills.includes(CREATIVE_PRODUCTION_SKILL_IDS.graphicArtDirection));
+    const nativeReferenceResult = await teams.installResource({
+      teamId: gdTeam.id,
+      resourceId: "res_ref_hallmark",
+      agentIds: [uxWriter.id],
+    });
+    assert.equal(nativeReferenceResult.installedSkills[0]?.id, CREATIVE_PRODUCTION_SKILL_IDS.graphicArtDirection);
+    assert.ok(store.agent(uxWriter.id)?.skills.includes(CREATIVE_PRODUCTION_SKILL_IDS.graphicArtDirection), "a curated reference can explicitly equip its OpenCrew-authored skill");
+
+    const ugcMember = smmTeam.members.find((member) => member.agentId === "agent_smm_ugc")!;
+    for (const skillId of Object.values(AI_FILM_SKILL_IDS)) {
+      assert.ok(ugcMember.focusSkillIds.includes(skillId), `UGC member focus skills include ${skillId}`);
+    }
+    for (const skillId of Object.values(HIGGSFIELD_REFERENCE_SKILL_IDS)) {
+      assert.ok(ugcMember.focusSkillIds.includes(skillId), `UGC member focus skills include ${skillId}`);
+    }
+    const sharedVideoSkill = store.skill(SOCIAL_VIDEO_HANDOFF_SKILL_ID);
+    assert.ok(sharedVideoSkill, "the shared video handoff skill is seeded in the app skill catalog");
+    assert.match(sharedVideoSkill!.instructions, /customer_publish_approved === true/);
+    assert.match(sharedVideoSkill!.instructions, /utmUrl/i);
+    assert.match(sharedVideoSkill!.instructions, /Analytics & Attribution QA/i);
+    assert.ok(smmTeam.members.every((member) => member.focusSkillIds.includes(SOCIAL_VIDEO_HANDOFF_SKILL_ID)));
+    for (const def of SOCIAL_MARKETING_ROLE_DEFINITIONS) {
+      const agent = store.agent(def.agentId)!;
+      assert.ok(agent.skills.includes(SOCIAL_VIDEO_HANDOFF_SKILL_ID), `${def.agentName} receives the shared video handoff skill`);
+      assert.match(agent.instructions, /INTEGRATED VIDEO SKILL/);
+      assert.match(agent.instructions, /customer_publish_approved === true/);
+      assert.match(store.skill(def.skillId)!.instructions, /Your role-specific video handoff/);
+      assert.match(store.skill(def.skillId)!.instructions, /Role-specific deliverables:/);
+    }
+    const youtubeTeam = store.team("team_youtube_video_production")!;
+    assert.equal(youtubeTeam.name, "YouTube Video Production Team");
+    assert.equal(youtubeTeam.members.length, 6);
+    const scriptProducerMember = youtubeTeam.members.find((member) => member.agentId === "agent_ytp_script_production")!;
+    for (const skillId of Object.values(AI_FILM_SKILL_IDS)) {
+      assert.ok(scriptProducerMember.focusSkillIds.includes(skillId), `YouTube member focus skills include ${skillId}`);
+    }
+    for (const skillId of Object.values(HIGGSFIELD_REFERENCE_SKILL_IDS)) {
+      assert.ok(scriptProducerMember.focusSkillIds.includes(skillId), `YouTube member focus skills include ${skillId}`);
+    }
+    const researcherMember = youtubeTeam.members.find((member) => member.agentId === "agent_ytp_research_agent")!;
+    assert.ok(researcherMember.focusSkillIds.includes(HIGGSFIELD_REFERENCE_SKILL_IDS.masterCinema));
+    assert.deepEqual(youtubeTeam.members.map((member) => member.agentId), VIDEO_PRODUCTION_ROLE_DEFINITIONS.map((def) => def.agentId));
+    assert.deepEqual(
+      VIDEO_PRODUCTION_ROLE_DEFINITIONS.map((def) => store.agent(def.agentId)?.avatar),
+      VIDEO_PRODUCTION_ROLE_DEFINITIONS.map((def) => def.avatar),
+    );
+    assert.ok(VIDEO_PRODUCTION_ROLE_DEFINITIONS.every((def) => def.avatar.startsWith("/avatars/") && def.avatar.endsWith(".png")));
+    assert.ok(youtubeTeam.channelBrief);
+    assert.equal(youtubeTeam.channelBrief?.niche, "");
+    assert.equal(store.agents.length, 61);
+    assert.deepEqual(
+      VIDEO_PRODUCTION_ROLE_DEFINITIONS.filter((def) => store.agent(def.agentId)?.mcpServers.includes("mcp_browser")).map((def) => def.agentId),
+      ["agent_ytp_research_agent"],
+    );
+    assert.ok(VIDEO_PRODUCTION_ROLE_DEFINITIONS.every((def) => store.agent(def.agentId)?.temperature === def.temperature));
+
+    // Every built-in role has its own agent, SKILL.md on disk, and role workspace copy.
     for (const def of [...ENGINEERING_ROLE_DEFINITIONS, ...DATA_ROLE_DEFINITIONS, ...ACCOUNTING_ROLE_DEFINITIONS, ...DESIGN_ROLE_DEFINITIONS, ...SOCIAL_MARKETING_ROLE_DEFINITIONS]) {
       const ag = store.agent(def.agentId);
       assert.ok(ag, `Agent ${def.agentId} exists`);
@@ -100,6 +308,107 @@ test("TeamOrchestrator provisions 5 prebuilt domain teams, all specialized role 
       const roleCopy = join(runtime.workspaceFor(ag!), "skill-files", def.roleSlug, "SKILL.md");
       assert.ok(existsSync(roleCopy), `${def.roleSlug} workspace copy exists at skill-files/${def.roleSlug}/SKILL.md`);
     }
+
+    for (const def of VIDEO_PRODUCTION_ROLE_DEFINITIONS) {
+      const agent = store.agent(def.agentId);
+      const skill = store.skill(def.skillId);
+      assert.ok(agent, `Video production agent ${def.agentId} exists`);
+      assert.ok(skill, `Video production skill ${def.skillId} exists`);
+      assert.equal(skill!.roleSlug, def.roleSlug);
+      assert.match(skill!.instructions, /human|approval|handoff/i);
+      assert.ok(skill!.files?.some((file) => file.name === "SKILL.md" && existsSync(file.path)), `${def.roleSlug} SKILL.md exists`);
+      const roleCopy = join(runtime.workspaceFor(agent!), "skill-files", def.roleSlug, "SKILL.md");
+      assert.ok(existsSync(roleCopy), `${def.roleSlug} workspace copy exists`);
+      if (def.agentId === "agent_ytp_research_agent") assert.ok(agent!.mcpServers.includes("mcp_browser"));
+      else assert.ok(!agent!.mcpServers.includes("mcp_browser"), `${def.roleSlug} must not have browser/search access`);
+    }
+    const customInstructions = "Keep this WhatsApp role customization during a video-skill sync.";
+    const whatsappAgent = store.agent("agent_smm_whatsapp")!;
+    whatsappAgent.instructions = customInstructions;
+    store.upsertAgent(whatsappAgent);
+    const socialTeamBeforeSkillSync = store.team("team_social_media_marketing")!;
+    const socialLeadBeforeSkillSync = socialTeamBeforeSkillSync.members.find((member) => member.agentId === "agent_smm_strategist")!;
+    socialLeadBeforeSkillSync.focusSkillIds = socialLeadBeforeSkillSync.focusSkillIds.filter((skillId) => skillId !== AI_FILM_SKILL_IDS.projectAudit);
+    store.upsertTeam(socialTeamBeforeSkillSync);
+    await teams.ensurePrebuiltTeams();
+    assert.equal(store.agent("agent_smm_whatsapp")?.instructions, customInstructions, "a member's skill sync does not reset unrelated custom instructions");
+    assert.ok(
+      store.team("team_social_media_marketing")!.members.find((member) => member.agentId === "agent_smm_strategist")!.focusSkillIds.includes(AI_FILM_SKILL_IDS.projectAudit),
+      "the member's missing AI-film skill is merged",
+    );
+
+    const provisionedAgain = await teams.ensurePrebuiltTeams();
+    assert.equal(provisionedAgain.length, 6);
+    assert.equal(store.agents.length, 61, "re-sync is idempotent");
+
+    const legacySnapshot = structuredClone(store.snapshotBase());
+    const legacyVideoTeam = legacySnapshot.teams.find((team) => team.id === "team_youtube_video_production");
+    assert.ok(legacyVideoTeam);
+    legacyVideoTeam!.name = "YouTube Video Production";
+    const legacyVideoConversation = legacySnapshot.conversations.find((conversation) => conversation.id === legacyVideoTeam!.conversationId);
+    assert.ok(legacyVideoConversation);
+    legacyVideoConversation!.title = "YouTube Video Production";
+    const legacyVideoAvatars = ["💡", "🖼️", "🧭", "🔎", "✍️", "📈"] as const;
+    VIDEO_PRODUCTION_ROLE_DEFINITIONS.forEach((def, index) => {
+      const agent = legacySnapshot.agents.find((row) => row.id === def.agentId);
+      assert.ok(agent);
+      agent!.avatar = legacyVideoAvatars[index]!;
+    });
+    const repoResearchAndApiSkills = {
+      agent_se_devrel: ["skill_github_repo_research", "skill_public_api_discovery", FREEBUFF_LEAN_CONTEXT_SKILL_ID],
+      agent_da_applied: ["skill_public_api_discovery", FREEBUFF_LEAN_CONTEXT_SKILL_ID],
+    };
+    for (const [agentId, skillIds] of Object.entries(repoResearchAndApiSkills)) {
+      const agent = legacySnapshot.agents.find((row) => row.id === agentId);
+      assert.ok(agent);
+      agent!.skills = agent!.skills.filter((skillId) => !skillIds.includes(skillId));
+      for (const team of legacySnapshot.teams) {
+        const member = team.members.find((row) => row.agentId === agentId);
+        if (member) member.focusSkillIds = member.focusSkillIds.filter((skillId) => !skillIds.includes(skillId));
+      }
+    }
+    const legacyDbPath = join(dir, "legacy-catalog-13.json");
+    writeFileSync(
+      legacyDbPath,
+      JSON.stringify(
+        {
+          ...legacySnapshot,
+          meta: {
+            version: 1,
+            createdAt: new Date().toISOString(),
+            catalogRevision: 13,
+            teamsProvisioned: true,
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    const migratedStore = new Store(legacyDbPath);
+    await migratedStore.ready;
+    assert.equal(migratedStore.teamsProvisioned, false, "catalog revision 14 triggers a built-in team refresh");
+    migratedStore.updateSettings({ workspacesRoot: join(dir, "migrated-ws") });
+    const migratedRuntime = new AgentRuntime(migratedStore);
+    const migratedTeams = new TeamOrchestrator(migratedStore, migratedRuntime);
+    await migratedTeams.ensurePrebuiltTeams({ refreshVideoDefaults: true });
+    for (const [agentId, skillIds] of Object.entries(repoResearchAndApiSkills)) {
+      assert.ok(skillIds.every((skillId) => migratedStore.agent(agentId)?.skills.includes(skillId)), `${agentId} receives catalog-revision-25 skills`);
+      const member = migratedStore.teams.flatMap((team) => team.members).find((row) => row.agentId === agentId);
+      assert.ok(member && skillIds.every((skillId) => member.focusSkillIds.includes(skillId)), `${agentId} focus skills include catalog-revision-25 skills`);
+    }
+    const migratedYoutubeTeam = migratedStore.team("team_youtube_video_production")!;
+    assert.equal(migratedYoutubeTeam.name, "YouTube Video Production Team");
+    assert.equal(migratedStore.conversation(migratedYoutubeTeam.conversationId)?.title, "YouTube Video Production Team");
+    assert.deepEqual(
+      VIDEO_PRODUCTION_ROLE_DEFINITIONS.map((def) => migratedStore.agent(def.agentId)?.avatar),
+      VIDEO_PRODUCTION_ROLE_DEFINITIONS.map((def) => def.avatar),
+    );
+    assert.equal(migratedStore.teamsProvisioned, true);
+    const customizedAvatarAgent = migratedStore.agent("agent_ytp_idea_strategist")!;
+    customizedAvatarAgent.avatar = "/avatars/cipher.png";
+    migratedStore.upsertAgent(customizedAvatarAgent);
+    await migratedTeams.ensurePrebuiltTeams();
+    assert.equal(migratedStore.agent(customizedAvatarAgent.id)?.avatar, "/avatars/cipher.png", "normal team sync preserves user-customized avatars");
 
     for (const smmHost of [
       "developers.google.com",
@@ -384,6 +693,8 @@ test("filterOnlineCatalog, live GitHub SKILL.md importer & on-demand role knowle
     const skill = imported.skills[0]!;
     assert.match(skill.name.toLowerCase(), /test-driven-development/);
     assert.ok(skill.files?.[0]?.path && existsSync(skill.files[0].path));
+    assert.equal(skill.files?.[0]?.sourceUrl, "https://github.com/obra/superpowers/blob/main/skills/test-driven-development/SKILL.md");
+    assert.ok(skill.files?.[0]?.retrievedAt, "online imports retain their retrieval timestamp");
     assert.ok(skill.tags?.includes("online-import"));
 
     // Live role knowledge retrieval from approved GitHub raw cheat sheet + workspace sync

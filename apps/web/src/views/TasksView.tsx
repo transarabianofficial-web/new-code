@@ -51,6 +51,9 @@ export function TasksView() {
             <div className="divide-y divide-ink-800">
               {tasks.map((task) => {
                 const agent = store.agents.find((a) => a.id === task.agentId);
+                const resultMessage = task.resultMessageId
+                  ? store.messages.find((message) => message.id === task.resultMessageId)
+                  : undefined;
                 return (
                   <div key={task.id} className="px-4 py-3 flex items-center gap-3 hover:bg-ink-800/40 transition-colors">
                     <StatusDot status={task.status} />
@@ -66,6 +69,9 @@ export function TasksView() {
                         {task.continuations > 0 && <><span>·</span><span>{task.continuations} continuations</span></>}
                         {task.error && <span className="text-red-400 truncate">· {task.error}</span>}
                       </div>
+                      {resultMessage?.text && (
+                        <p className="mt-1 text-[11px] leading-relaxed text-ink-300 line-clamp-2">{resultMessage.text}</p>
+                      )}
                     </div>
                     <Badge tone={task.status === "done" ? "green" : task.status === "failed" ? "red" : task.status === "running" ? "yellow" : "neutral"}>
                       {task.status}

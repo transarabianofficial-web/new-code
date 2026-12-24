@@ -1,6 +1,8 @@
 import type { Skill, McpServer } from "@opencrew/contracts";
 import { defaultSpecializedTasksForRole } from "@opencrew/contracts";
 import { id, slugify } from "./util";
+import { GITHUB_REPO_SKILLS } from "./github-repo-skills";
+import { OPEN_SOURCE_PRODUCT_SKILLS } from "./open-source-ecosystem-skills";
 
 export { defaultSpecializedTasksForRole };
 
@@ -23,6 +25,7 @@ Tools:
 - browser_evaluate(tabId, expression) runs JavaScript in the page.
 - browser_network(tabId) and browser_console(tabId) expose requests and console output.
 - browser_list_tabs / browser_close_tab manage tabs.
+- openmeteo_forecast(latitude, longitude, forecastDays?) fetches a read-only forecast from Open-Meteo. The free/open-access service is non-commercial only; its limits are fewer than 10,000 API calls/day, 5,000/hour, and 600/minute per IP and application. Requests with many variables can count as multiple calls. Open-Meteo's privacy notice says troubleshooting logs may include geographic coordinates and are deleted after 90 days. Confirm before sending a precise/private location; never infer coordinates from profile context. The public service has no uptime guarantee, the client does not retry, and results include docs, terms, pricing and CC BY 4.0 attribution links.
 
 Rules:
 - Always read the page after navigation; do not guess selectors.
@@ -37,6 +40,8 @@ Rules:
  */
 export const BUILTIN_SKILLS: Skill[] = [
   BROWSER_SKILL,
+  ...GITHUB_REPO_SKILLS,
+  ...OPEN_SOURCE_PRODUCT_SKILLS,
   {
     id: "skill_rea_reverse_engineer",
     name: "Reverse Engineer Anything (REA)",
@@ -109,12 +114,14 @@ Never paste secrets into a REA report. Redact tokens and personal data.`,
     targets: ["agents", "claude", "gemini"],
     builtin: true,
     category: "design",
-    tags: ["ui", "react", "css", "a11y", "responsive"],
-    instructions: `Build the UI in the workspace.
-- Match the existing design tokens and component library.
-- Responsive from 360px to 1440px.
-- Keyboard accessible, visible focus, semantic HTML.
-- Verify with a screenshot or a build before reporting done.`,
+    tags: ["ui", "react", "css", "a11y", "responsive", "anthropic-skills"],
+    instructions: `Act as the design lead as well as the implementer. Ground the interface in its actual audience, subject matter, and primary job rather than defaulting to a generic template.
+
+Before coding, inspect the existing product, design tokens, components, and content. Choose a clear visual direction—palette, typography, density, hierarchy, and one distinctive interaction—that fits the brief. If a missing requirement would change the design substantially, ask; otherwise state your assumptions and proceed.
+
+Build with the repository's existing stack and components. Use meaningful content, responsive layouts, semantic HTML, keyboard-accessible controls, visible focus, and adequate contrast. Respect reduced-motion preferences and do not add dependencies without need.
+
+After implementation, critique the result against the brief: check responsive breakpoints, spacing, text hierarchy, focus states, contrast, overflow, and console errors. Use a screenshot or browser preview when available. Report the actual verification performed and any unverified visual details.`
   },
   {
     id: "skill_research",
@@ -149,27 +156,33 @@ Never paste secrets into a REA report. Redact tokens and personal data.`,
     targets: ["agents", "claude", "gemini"],
     builtin: true,
     category: "automation",
-    tags: ["mcp", "tools", "schema", "protocol"],
-    instructions: `Build an MCP server for the requested integration.
-- Expose tools with precise JSON schemas and clear descriptions.
-- Validate inputs at the boundary and return structured errors.
-- Include a README with install and client-config snippets.`,
+    tags: ["mcp", "tools", "schema", "protocol", "evaluation", "anthropic-skills"],
+    instructions: `Build or improve an MCP server for the requested integration, using the repository's current language and SDK.
+
+1. Clarify the target users, remote service, required operations, authentication model, and transport. Read the official MCP/SDK documentation for the APIs in use instead of guessing method names.
+2. Design a small set of task-oriented tools with precise names, descriptions, input schemas, and predictable structured outputs. Keep resources and prompts distinct from actions where appropriate.
+3. Validate every argument at the boundary; use least-privilege credentials, bounded timeouts/payloads, safe URL and path handling, and redacted logs. Never expose credentials in tool results or examples.
+4. Follow the project's existing package conventions and avoid adding dependencies unless they are needed and approved. Return actionable errors without leaking secrets or stack details.
+5. Test initialization, tool discovery, a representative success, invalid input, service failure, and cancellation or timeout behavior where supported. Add a concise README with setup, configuration, permissions, and limitations; report tests actually run.`
   },
   {
     id: "skill_higgsfield_social",
     name: "Higgsfield AI & Social Studio",
     description:
-      "Generate AI videos & images with Higgsfield MCP (Seedance 2.5, Kling 3.0, Veo 3.1, Soul V2, FLUX.2 Pro) and publish across YouTube, TikTok, Instagram, X, and all social media apps.",
+      "Plan AI-assisted image/video assets and safe social handoffs; use a Higgsfield or publishing integration only when its tools, permissions, and account are verified for the current run.",
     targets: ["agents", "claude", "gemini"],
     builtin: true,
     category: "social",
     tags: ["higgsfield", "video", "image", "social", "youtube", "tiktok", "instagram"],
-    instructions: `You have Higgsfield AI MCP (https://mcp.higgsfield.ai/mcp) and Composio Social Media apps (YouTube, YouTube Studio, TikTok, TikTok Studio, Instagram, Reels, X Twitter, LinkedIn, Threads, Bluesky, Facebook, Pinterest, Reddit, Snapchat, Twitch, Discord) attached via MCP.
+    instructions: `Use this skill for Higgsfield-oriented creative planning and social-video handoffs. This skill does not establish that Higgsfield, a command-line client, a model, credits, or any social account is installed, connected, or authorized.
 
-Workflow:
-1. GENERATE MEDIA: Use Higgsfield MCP tools (higgsfield_generate_image, higgsfield_generate_video, higgsfield_cinema_studio, higgsfield_soul_character, higgsfield_remove_background) or CLI (@higgsfield/cli) to create tailored 16:9 widescreen, 9:16 Reels/Shorts/TikTok vertical clips, thumbnails, and product assets.
-2. POLL & VERIFY: Poll job status via higgsfield_get_job and download/inspect outputs in the workspace.
-3. DISTRIBUTE ACROSS SOCIALS: Use Composio Hosted MCP (COMPOSIO_SEARCH_TOOLS + COMPOSIO_MULTI_EXECUTE_TOOL) to schedule, upload, caption, and analyze posts on YouTube, YouTube Shorts, TikTok, Instagram Reels, Facebook, X Twitter, LinkedIn, Threads, Pinterest, Reddit, and Twitch.`,
+1. CHECK CAPABILITY FIRST: Inspect the current run's actual tool inventory, connection status, exact input schemas, account permissions, and any user-provided limits. Do not assume tool names, model names, generation settings, credits, publishing access, or that a listed integration can execute. If a suitable authorized image/video tool is not present, provide a generation-ready prompt/storyboard and clearly state that no media was rendered.
+2. PLAN THE ASSET: Use the approved brief and the AI-film project, story, shot-design, continuity, generation, and audio skills when relevant. Specify the target platform, aspect ratio, duration, safe areas, visual references, prompt version, and approval status. If a currently verified Higgsfield tool exposes storyboard or multi-shot, camera/lens/movement, reusable character-ID, or reference-image controls, map the approved scene/shot list and continuity bible to those exact supported fields and record the returned settings. Do not assume these features exist or that a character reference guarantees identity consistency. Do not silently crop or materially change an approved master to make variants.
+3. GENERATE ONLY WHEN AUTHORIZED: Use only the verified tool and documented parameters actually exposed for this run. Get approval before spending paid credits or uploading private project files. Inspect returned media before describing it as complete; record source, prompt/version, tool-reported settings, and unresolved defects.
+4. PROTECT PEOPLE AND RIGHTS: Confirm permission for reference images, likenesses, voice, creator footage, logos, music, and other source assets. Do not clone an identifiable voice without explicit consent or imitate a named living artist's signature style. AI-generated assets are not automatically rights-cleared.
+5. KEEP DISTRIBUTION GATED: Prepare captions and ratio-matched social handoff packets using approved assets only. Scheduling or publishing is draft-only unless customer_publish_approved === true, the destination account and exact publishing capability are verified, and all separate platform/paid-media permissions are satisfied. A publishing approval is not campaign budget authorization.
+6. REPORT HONESTLY: Distinguish a prompt or plan from a generated file and from a published post. Return only actual workspace files and platform IDs, report missing access as a blocker, and preserve the existing social-video approval and rights checks.`,
+
   },
 ];
 
@@ -214,10 +227,11 @@ export const DEFAULT_MCP_SERVERS: McpServer[] = [DEFAULT_REA_MCP, DEFAULT_HIGGSF
 
 export function inferSkillCategory(text: string): NonNullable<Skill["category"]> {
   const lower = text.toLowerCase();
-  if (/higgsfield|youtube|tiktok|instagram|reels|social|twitter|linkedin|threads|bluesky|campaign|video/.test(lower)) return "social";
-  if (/canva|photoshop|figma|design|ui|frontend|css|layout|poster|thumbnail|brand/.test(lower)) return "design";
+  if (/video edit|video editor|post[- ]production|timeline edit|motion graphics|color grad|audio mix|remotion|hyperframes|ffmpeg|subtitle|caption workflow/.test(lower)) return "media";
+  if (/canva|photoshop|figma|graphic design|art direction|design system|visual design|ui|frontend|css|layout|poster|thumbnail|brand|infographic/.test(lower)) return "design";
   if (/reverse|rea|security|audit|vulnerability|exploit|pentest|binary|ghidra/.test(lower)) return "security";
   if (/research|brief|compare|sources|citation|competitor|market|scrape/.test(lower)) return "research";
+  if (/higgsfield|youtube|tiktok|instagram|reels|social|twitter|linkedin|threads|bluesky|campaign|video/.test(lower)) return "social";
   if (/browser|mcp|workflow|schedule|automate|webhook|slack|gmail|notion|sheets|drive/.test(lower)) return "automation";
   if (/code|test|pr|git|api|backend|build|debug|refactor|deploy|sql|typescript/.test(lower)) return "engineering";
   return "general";
@@ -230,6 +244,7 @@ export function inferSkillCategory(text: string): NonNullable<Skill["category"]>
 export function generateSkillFromGoal(goal: string, targetApps: string[] = []): Skill {
   const cleanGoal = goal.trim() || "Custom automated workflow";
   const lower = `${cleanGoal} ${targetApps.join(" ")}`.toLowerCase();
+  const category = inferSkillCategory(`${cleanGoal} ${targetApps.join(" ")}`);
 
   const detectedApps: string[] = [...targetApps];
   const keywords: [RegExp, string][] = [
@@ -264,19 +279,51 @@ export function generateSkillFromGoal(goal: string, targetApps: string[] = []): 
 
   const toolLines =
     detectedApps.length > 0
-      ? `Connected tools to prefer: ${detectedApps.join(", ")}.`
-      : "Use workspace tools, connected MCP servers, and Virtual Browser as needed.";
+      ? `Tools or services named/requested (availability and authorization are unverified): ${detectedApps.join(", ")}. Inspect the current run's tool inventory and permissions before relying on any of them.`
+      : "Inspect the current run's workspace tools, connected MCP servers, and permissions before choosing a tool; do not assume access.";
+
+  const specializedWorkflow =
+    category === "media"
+      ? [
+          "",
+          "Video/media-specific requirements:",
+          "- Identify source files, rights/consent, timecodes, duration, dimensions, frame rate, target platforms/aspect ratios, caption languages, audio/color targets, and approval owner. Mark unknown fields explicitly.",
+          "- Preserve source media; create a timecoded edit plan and a deliverable matrix before changing footage. Do not invent timestamps or describe unseen frames.",
+          "- If the authorized editor/renderer is unavailable, return a production-ready plan instead of claiming an edit or render. Verify actual output metadata and inspect representative frames/audio when rendering is available.",
+        ]
+      : category === "design"
+        ? [
+            "",
+            "Graphic/design-specific requirements:",
+            "- State the audience, job-to-be-done, visual thesis, required copy, brand tokens, asset rights, target dimensions, and editable source format before production.",
+            "- Review the work at intended and narrow sizes; check hierarchy, legibility, contrast, keyboard/focus and reduced-motion requirements where applicable, and preserved behavior for redesigns.",
+            "- Separate a prompt/spec/mockup from a rendered asset. Record source/export paths and unresolved rights or approval issues.",
+          ]
+        : [];
 
   const instructions = [
-    `Objective: ${cleanGoal}`,
+    "Use case:",
+    `- ${cleanGoal}`,
+    "",
+    "Inputs:",
+    "- The user's brief, relevant source files or assets, constraints, and expected output.",
+    "- The tools and permissions actually available for this run; ask before assuming external access.",
     "",
     toolLines,
+    ...specializedWorkflow,
     "",
-    "Execution checklist:",
-    "1. Inspect existing inputs, workspace files, or connected app state before modifying anything.",
-    "2. Confirm scope/output paths if destructive changes would overwrite original files (save refined copies separately by default).",
-    "3. Execute step-by-step via available MCP tools or CLI commands and log concise progress.",
-    "4. Verify outputs (file paths, renders, API status, or screenshots) and report a clear summary.",
+    "Method:",
+    "1. Inspect the available inputs and current state before making changes.",
+    "2. Confirm scope and output location; preserve originals and ask before destructive or external writes.",
+    "3. Follow a repeatable, step-by-step process using only verified tools and workspace commands.",
+    "4. Keep a concise record of important decisions, handoffs, source evidence, and assumptions that need confirmation.",
+    "",
+    "Checks:",
+    "- Verify the requested outputs exist and match the agreed scope (for example, file paths, renders, API status, or screenshots).",
+    "- Report gaps, failures, and any check that could not be completed; do not claim unverified results.",
+    "",
+    "Reusable boundaries:",
+    "- Keep this skill focused on a repeatable method. Do not bake in one-off names, IDs, customer details, dates, or project-specific facts.",
   ].join("\n");
 
   const tags = Array.from(
@@ -301,7 +348,7 @@ export function generateSkillFromGoal(goal: string, targetApps: string[] = []): 
     instructions,
     targets: ["agents", "claude", "gemini"],
     builtin: false,
-    category: inferSkillCategory(`${cleanGoal} ${detectedApps.join(" ")}`),
+    category,
     tags,
     autoGenerated: true,
     createdAt: stamp,

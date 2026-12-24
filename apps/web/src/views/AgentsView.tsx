@@ -17,11 +17,12 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import type { Agent, ProviderId, Skill } from "@opencrew/contracts";
+import type { Agent, ProviderId, Skill, SkillDraft } from "@opencrew/contracts";
 import { PROVIDERS, defaultModelForProvider, defaultSpecializedTasksForRole, modelsForProvider } from "@opencrew/contracts";
 import { AgentStage3D, Avatar, AvatarPicker, Badge, Button, Card, EmptyState, Input, Modal, Select, StatusDot, Textarea, Toggle } from "../components/ui";
 import { Section3DIcon, SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
 import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
+import { SkillDraftReviewModal } from "../components/SkillDraftReviewModal";
 import { useGsapStagger } from "../components/MotionStudio";
 import { useAgentTasks, useStandaloneAgents, useStore } from "../lib/store";
 import { cx, timeAgo } from "../lib/format";
@@ -145,6 +146,10 @@ function AgentDetail({ agent }: { agent: Agent }) {
   const [nameInput, setNameInput] = useState(agent.name);
   const [instructions, setInstructions] = useState(agent.instructions);
   const [role, setRole] = useState(agent.role);
+  const [agentColor, setAgentColor] = useState(agent.color);
+  const [agentAvatar, setAgentAvatar] = useState(agent.avatar);
+  const [workScheduleText, setWorkScheduleText] = useState(agent.workSchedule?.schedule ?? "");
+  const [scheduledPrompt, setScheduledPrompt] = useState(agent.workSchedule?.prompt ?? "");
   const [liveModels, setLiveModels] = useState<{ id: string; name: string; free?: boolean; openSource?: boolean }[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -155,13 +160,14 @@ function AgentDetail({ agent }: { agent: Agent }) {
   const [skillInstructions, setSkillInstructions] = useState("");
   const [autoGoal, setAutoGoal] = useState("");
   const [generatingSkill, setGeneratingSkill] = useState(false);
+  const [skillDraft, setSkillDraft] = useState<SkillDraft | null>(null);
 
   // Persistent Memory state
   const [memoryTopic, setMemoryTopic] = useState("");
   const [memorySummary, setMemorySummary] = useState("");
   const [newTaskInput, setNewTaskInput] = useState("");
 
-  const dirty = instructions !== agent.instructions || role !== agent.role;
+  const dirty = instructions !== agent.instructions || role !== agent.role || agentColor !== agent.color || agentAvatar !== agent.avatar;
 
   const specializedTasks = useMemo(
     () =>
@@ -184,7 +190,11 @@ function AgentDetail({ agent }: { agent: Agent }) {
     setEditingName(false);
     setInstructions(agent.instructions);
     setRole(agent.role);
-  }, [agent.id, agent.name, agent.instructions, agent.role]);
+    setAgentColor(agent.color);
+    setAgentAvatar(agent.avatar);
+    setWorkScheduleText(agent.workSchedule?.schedule ?? "");
+    setScheduledPrompt(agent.workSchedule?.prompt ?? "");
+  }, [agent.id, agent.name, agent.instructions, agent.role, agent.color, agent.avatar, agent.workSchedule?.schedule, agent.workSchedule?.prompt]);
 
   const { request } = store;
   useEffect(() => {
@@ -238,9 +248,52 @@ function AgentDetail({ agent }: { agent: Agent }) {
 
   const save = async () => {
     setSaving(true);
-    await store.request({ type: "agent.update", id: agent.id, patch: { instructions, role } }).catch(() => undefined);
-    setSaving(false);
-    store.pushToast("success", "Saved agent instructions.");
+    try {
+      await store.request({ type: "agent.update", id: agent.id, patch: { instructions, role, color: agentColor, avatar: agentAvatar } });
+      store.pushToast("success", "Saved agent profile and appearance.");
+    } catch (error) {
+      store.pushToast("error", error instanceof Error ? error.message : "Could not save the agent profile.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const loadCustomAvatar = (file?: File) => {
+    if (!file) return;
+    const supportedTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+    if (!supportedTypes.has(file.type)) {
+      store.pushToast("error", "Choose a PNG, JPEG, WebP, or GIF image for the avatar.");
+      return;
+    }
+    if (file.size > 1_000_000) {
+      store.pushToast("error", "Custom avatars must be 1 MB or smaller.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => store.pushToast("error", "Could not read that avatar image.");
+    reader.onload = () => {
+      if (typeof reader.result === "string") setAgentAvatar(reader.result);
+      else store.pushToast("error", "Could not read that avatar image.");
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const saveWorkSchedule = async () => {
+    const schedule = workScheduleText.trim();
+    if (schedule && (!/^(?:(?:[01]?\d|2[0-3]):[0-5]\d|@every\s+[1-9]\d*[mh])$/i.test(schedule) || !scheduledPrompt.trim())) {
+      store.pushToast("error", "Scheduled work needs a valid HH:MM or @every interval and a task prompt.");
+      return;
+    }
+    try {
+      await store.request({
+        type: "agent.update",
+        id: agent.id,
+        patch: { workSchedule: schedule ? { schedule, prompt: scheduledPrompt.trim() } : null },
+      });
+      store.pushToast("success", schedule ? "Scheduled work saved." : "Scheduled work cleared.");
+    } catch (error) {
+      store.pushToast("error", error instanceof Error ? error.message : "Could not save scheduled work.");
+    }
   };
 
   const toggleSkillOnAgent = async (skillId: string) => {
@@ -275,13 +328,14 @@ function AgentDetail({ agent }: { agent: Agent }) {
     if (!autoGoal.trim()) return;
     setGeneratingSkill(true);
     try {
-      const created = await store.request<Skill>({
+      const draft = await store.request<SkillDraft>({
         type: "skill.generate",
         goal: autoGoal.trim(),
-        agentId: agent.id,
       });
-      setAutoGoal("");
-      store.pushToast("success", `Auto-generated & attached "${created.name}"`);
+      setSkillDraft(draft);
+      store.pushToast("info", "Skill draft ready — review it before saving or assigning.");
+    } catch (err) {
+      store.pushToast("error", err instanceof Error ? err.message : "Could not generate a skill draft");
     } finally {
       setGeneratingSkill(false);
     }
@@ -341,7 +395,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
     <div className="max-w-3xl mx-auto p-8 space-y-6">
       {/* Header + 3D Stage + Inline Rename */}
       <div data-agent-track="1" className="flex items-center gap-6">
-        <AgentStage3D value={agent.avatar} size={138} color={agent.color} status={agent.status} />
+        <AgentStage3D value={agentAvatar} size={138} color={agentColor} status={agent.status} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             {editingName ? (
@@ -597,14 +651,37 @@ function AgentDetail({ agent }: { agent: Agent }) {
         <div>
           <label className="text-xs font-medium text-ink-300 flex items-center gap-2 mb-2">
             <SubSectionIcon name="agent" size="xs" />
-            <span>Cute 3D Agent Icon</span>
+            <span>Avatar body &amp; face</span>
           </label>
-          <AvatarPicker
-            value={agent.avatar}
-            onChange={(nextAvatar) =>
-              void store.request({ type: "agent.update", id: agent.id, patch: { avatar: nextAvatar } })
-            }
-          />
+          <p className="text-[11px] text-ink-400 -mt-1 mb-2">Choose a character style; the 3D preview updates now and Save agent profile persists it.</p>
+          <AvatarPicker value={agentAvatar} onChange={setAgentAvatar} />
+          <label className="mt-2 block rounded-xl bg-[var(--chip-bg)] border border-[var(--line-subtle)] px-3 py-2 text-xs text-ink-200">
+            <span className="block font-medium">Upload a custom face/body avatar</span>
+            <span className="block text-[10px] text-ink-500 mt-0.5">PNG, JPEG, WebP, or GIF · up to 1 MB · saved locally with this agent</span>
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              aria-label="Upload custom agent avatar"
+              onChange={(event) => {
+                loadCustomAvatar(event.target.files?.[0]);
+                event.currentTarget.value = "";
+              }}
+              className="mt-2 block w-full text-[11px] text-ink-400 file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--color-accent)]/20 file:px-3 file:py-1.5 file:text-[11px] file:font-medium file:text-ink-100 hover:file:bg-[var(--color-accent)]/30"
+            />
+          </label>
+          <div className="mt-2 flex items-center justify-between gap-3 rounded-xl bg-[var(--chip-bg)] border border-[var(--line-subtle)] px-3 py-2">
+            <div>
+              <div className="text-xs font-medium text-ink-200">Agent color</div>
+              <div className="text-[11px] text-ink-400">Customize the avatar glow and agent identity.</div>
+            </div>
+            <input
+              aria-label="Agent color"
+              type="color"
+              value={agentColor}
+              onChange={(e) => setAgentColor(e.target.value)}
+              className="h-9 w-12 rounded-lg border border-[var(--line-strong)] bg-transparent p-1 cursor-pointer"
+            />
+          </div>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
@@ -676,8 +753,40 @@ function AgentDetail({ agent }: { agent: Agent }) {
         </div>
         <div className="flex justify-end">
           <Button variant="primary" size="sm" disabled={!dirty || saving} onClick={() => void save()}>
-            {saving ? "Saving…" : "Save instructions"}
+            {saving ? "Saving…" : "Save agent profile"}
           </Button>
+        </div>
+      </Card>
+
+      <Card className="p-5 space-y-3">
+        <div className="flex items-center gap-2">
+          <SubSectionIcon name="schedule" size="xs" active />
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-300">Scheduled work</h3>
+            <p className="text-[11px] text-ink-400 mt-0.5">Recurring tasks are dispatched to this agent by the local server scheduler.</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-[190px_1fr] gap-2">
+          <Input
+            value={workScheduleText}
+            onChange={(e) => setWorkScheduleText(e.target.value)}
+            placeholder="09:00 or @every 1h"
+            className="h-9 text-xs font-mono"
+          />
+          <Textarea
+            value={scheduledPrompt}
+            onChange={(e) => setScheduledPrompt(e.target.value)}
+            rows={3}
+            placeholder="Describe the recurring work for this agent."
+            className="text-xs"
+          />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[10px] text-ink-500">HH:MM runs daily; @every supports minutes or hours. Uses the server’s local clock.</span>
+          <div className="flex gap-2">
+            {agent.workSchedule && <Button size="sm" variant="ghost" onClick={() => { setWorkScheduleText(""); setScheduledPrompt(""); void store.request({ type: "agent.update", id: agent.id, patch: { workSchedule: null } }).then(() => store.pushToast("success", "Scheduled work cleared.")).catch(() => store.pushToast("error", "Could not clear scheduled work.")); }}>Clear</Button>}
+            <Button size="sm" variant="secondary" onClick={() => void saveWorkSchedule()}>Save schedule</Button>
+          </div>
         </div>
       </Card>
 
@@ -690,7 +799,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
               <span>Skill Factory Library ({agent.skills.length} active on {agent.name})</span>
             </h3>
             <p className="text-xs text-ink-400 mt-0.5">
-              Toggle skills from Skill Factory, add a new manual skill, or auto-generate one from any goal.
+              Toggle skills from Skill Factory, add a manual skill, or generate a draft to review before saving.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -719,7 +828,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
             className="flex-1 h-8 text-xs"
           />
           <Button type="submit" size="sm" variant="primary" disabled={!autoGoal.trim() || generatingSkill}>
-            {generatingSkill ? "Generating…" : "Auto-generate"}
+            {generatingSkill ? "Generating…" : "Generate draft"}
           </Button>
         </form>
 
@@ -756,7 +865,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
               <span>Persistent Memory Across Conversations ({memories.length})</span>
             </h3>
             <p className="text-xs text-ink-400 mt-0.5">
-              Automatically remembered from past chats (including single-turn topics before auto-cleanup) and injected into new conversations.
+              Successful repeatable tasks are learned as agent-specific playbooks and reused only for high-confidence matching requests. Review or delete them here.
             </p>
           </div>
         </div>
@@ -791,6 +900,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="font-semibold text-ink-100">{mem.topic}</span>
+                  {mem.kind === "task-recipe" && <Badge tone="purple">Auto-learned task</Badge>}
                   <span className="text-[10px] text-ink-500">{timeAgo(mem.updatedAt)}</span>
                 </div>
                 <p className="text-ink-300 mt-0.5 leading-relaxed">{mem.summary}</p>
@@ -872,6 +982,23 @@ function AgentDetail({ agent }: { agent: Agent }) {
           </div>
         </div>
       </Modal>
+
+      <SkillDraftReviewModal
+        draft={skillDraft}
+        assignableAgents={[agent]}
+        initialAgentIds={[agent.id]}
+        onClose={() => setSkillDraft(null)}
+        onSaved={(saved, assignedAgentIds) => {
+          setSkillDraft(null);
+          setAutoGoal("");
+          store.pushToast(
+            "success",
+            assignedAgentIds.includes(agent.id)
+              ? `Saved reviewed skill "${saved.name}" and assigned it to ${agent.name}.`
+              : `Saved reviewed skill "${saved.name}" in Skill Factory.`,
+          );
+        }}
+      />
     </div>
   );
 }

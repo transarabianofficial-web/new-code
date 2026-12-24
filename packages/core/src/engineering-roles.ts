@@ -1284,7 +1284,7 @@ export const ENGINEERING_ROLE_DEFINITIONS: EngineeringRoleDefinition[] = [
       "Output: Verified Quickstart guides, API docs, sample repositories, and developer tutorials.",
       "Handoff: Share DX friction feedback with Backend/Frontend Engineers and final verified docs with TPM & Solutions Engineer.",
     ],
-    extraSkillIds: ["skill_research", "skill_se_git_connectors"],
+    extraSkillIds: ["skill_research", "skill_se_git_connectors", "skill_ai_knowledge_to_skill", "skill_github_repo_research", "skill_public_api_discovery"],
     mcpServers: ["mcp_browser", "mcp_github", "mcp_gitlab"],
     connectors: ["github", "gitlab", "notion"],
     roadmapSlugs: ["devrel", "technical-writer"],

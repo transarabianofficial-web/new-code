@@ -10,9 +10,11 @@ export class OpenAiHttpAdapter implements ProviderAdapter {
     readonly id: ProviderId,
     private readonly baseUrl: string,
     private readonly apiKey?: string,
+    private readonly configurationError?: string,
   ) {}
 
   async detect(): Promise<{ installed: boolean; version?: string; detail?: string }> {
+    if (this.configurationError) return { installed: false, detail: this.configurationError };
     try {
       const response = await fetch(`${this.baseUrl.replace(/\/$/, "")}/models`, {
         headers: this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {},
@@ -26,6 +28,7 @@ export class OpenAiHttpAdapter implements ProviderAdapter {
   }
 
   async run(ctx: RunContext): Promise<RunResult> {
+    if (this.configurationError) throw new Error(this.configurationError);
     const url = `${this.baseUrl.replace(/\/$/, "")}/chat/completions`;
     const started = Date.now();
     let text = "";
@@ -49,6 +52,7 @@ export class OpenAiHttpAdapter implements ProviderAdapter {
       },
       body: JSON.stringify({
         model: ctx.agent.model,
+        ...(ctx.agent.temperature !== undefined ? { temperature: ctx.agent.temperature } : {}),
         stream: true,
         messages: [
           ...(ctx.agent.instructions ? [{ role: "system", content: ctx.agent.instructions }] : []),
@@ -108,9 +112,14 @@ export class OpenAiHttpAdapter implements ProviderAdapter {
   }
 }
 
-export async function listOpenAiModels(baseUrl: string, apiKey?: string): Promise<{ id: string; name: string }[]> {
+export async function listOpenAiModels(
+  baseUrl: string,
+  apiKey?: string,
+  fetcher: typeof fetch = fetch,
+): Promise<{ id: string; name: string }[]> {
+  if (!baseUrl.trim()) return [];
   try {
-    const response = await fetch(`${baseUrl.replace(/\/$/, "")}/models`, {
+    const response = await fetcher(`${baseUrl.replace(/\/$/, "")}/models`, {
       headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
       signal: AbortSignal.timeout(5_000),
     });

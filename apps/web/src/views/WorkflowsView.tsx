@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, Clock, GitBranch, Play, Plus, ShieldCheck, Trash2, X, Zap } from "lucide-react";
-import type { Workflow, WorkflowStep } from "@opencrew/contracts";
-import { Badge, Button, Card, Input, Modal, SectionHeader, Textarea, Toggle } from "../components/ui";
+import { ArrowRight, Check, ChevronDown, ChevronUp, Clock, GitBranch, GripVertical, Play, Plus, ShieldCheck, Trash2, X, Zap } from "lucide-react";
+import type { Workflow, WorkflowStep, WorkflowTemplate } from "@opencrew/contracts";
+import { WORKFLOW_TEMPLATES } from "@opencrew/contracts";
+import { Badge, Button, Card, Input, Modal, Textarea, Toggle } from "../components/ui";
 import { Section3DIcon, SubSectionIcon, type SubIconId } from "../components/Bevel3DIcons";
 import { useStandaloneAgents, useStore } from "../lib/store";
 import { cx, timeAgo } from "../lib/format";
@@ -17,76 +18,22 @@ function workflowSubIcon(wf?: { name?: string; schedule?: string } | null): SubI
   return "workflows";
 }
 
-interface WorkflowTemplateCard {
-  id: "morning-brief" | "answer-issues" | "weekly-report" | "price-watch" | "post-with-picture" | "blank";
-  name: string;
-  description: string;
-  icon: string;
-  schedule?: string;
-  steps: { kind: WorkflowStep["kind"]; title: string; prompt?: string; condition?: string }[];
+function instantiateTemplateNodes(template: WorkflowTemplate, agentId?: string): WorkflowStep[] {
+  const steps: WorkflowStep[] = template.steps.map((step) => ({
+    id: `wfstep_${Math.random().toString(36).slice(2, 9)}`,
+    ...step,
+    agentId: step.kind === "agent" ? agentId : undefined,
+    next: null,
+  }));
+  for (let index = 0; index < steps.length - 1; index += 1) {
+    steps[index]!.next = steps[index + 1]!.id;
+  }
+  return steps;
 }
-
-const TEMPLATE_CARDS: WorkflowTemplateCard[] = [
-  {
-    id: "morning-brief",
-    name: "Morning brief",
-    description: "Every morning at 08:00, get 5 lines of news on your topics.",
-    icon: "☀️",
-    schedule: "08:00",
-    steps: [
-      { kind: "agent", title: "Gather news on your topics", prompt: "Fetch top 5 news items on the configured topics using search or browser." },
-      { kind: "agent", title: "Write 5-line morning brief", prompt: "Summarize into 5 crisp bullet lines in morning-brief.md." },
-    ],
-  },
-  {
-    id: "answer-issues",
-    name: "Answer new issues",
-    description: "When someone opens a GitHub issue, reply to it and add a label.",
-    icon: "🐛",
-    steps: [
-      { kind: "agent", title: "Triage & reproduce issue", prompt: "Inspect the new issue, reproduce in the workspace, and find root cause." },
-      { kind: "agent", title: "Draft reply & label", prompt: "Draft the maintainer reply and pick an appropriate triage label." },
-      { kind: "approval", title: "Post reply and add label?" },
-    ],
-  },
-  {
-    id: "weekly-report",
-    name: "Weekly report",
-    description: "Every Friday at 16:00, sum up the week. You approve it before it is sent.",
-    icon: "📊",
-    schedule: "16:00",
-    steps: [
-      { kind: "agent", title: "Summarize last week's work", prompt: "Summarize git commits, completed tasks, and usage stats for the week." },
-      { kind: "approval", title: "Approve weekly report?" },
-      { kind: "agent", title: "Send the weekly report", prompt: "Publish the approved weekly report." },
-    ],
-  },
-  {
-    id: "price-watch",
-    name: "Price watch",
-    description: "Every morning at 09:00, check a product price. Get a notification when it is below your limit.",
-    icon: "🏷️",
-    schedule: "09:00",
-    steps: [
-      { kind: "agent", title: "Check product page price", prompt: "Open the tracked product URL in Virtual Browser and extract the current price." },
-      { kind: "condition", title: "Price below target limit?", condition: "below|drop|\\$" },
-      { kind: "agent", title: "Notify user", prompt: "Alert the user with the updated price and product link." },
-    ],
-  },
-  {
-    id: "post-with-picture",
-    name: "Post with a picture",
-    description: "Write one idea. Get a short post and a square picture for it.",
-    icon: "🖼️",
-    steps: [
-      { kind: "agent", title: "Write short post", prompt: "Draft a crisp social post from the prompt idea." },
-      { kind: "agent", title: "Generate square picture", prompt: "Create a clean square SVG/PNG illustration for the post in the workspace." },
-    ],
-  },
-];
 
 export function WorkflowsView() {
   const store = useStore();
+  const standaloneAgents = useStandaloneAgents();
   const wfView = store.view.kind === "workflows" ? store.view : null;
   const [openTabs, setOpenTabs] = useState<string[]>([]);
   const [activeId, setActiveId] = useState<string | null>(wfView?.workflowId ?? null);
@@ -94,6 +41,7 @@ export function WorkflowsView() {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [editing, setEditing] = useState<Workflow | null>(null);
   const [creating, setCreating] = useState(false);
+  const [templateDraft, setTemplateDraft] = useState<WorkflowTemplate | null>(null);
 
   useEffect(() => {
     if (store.view.kind === "workflows") {
@@ -126,31 +74,10 @@ export function WorkflowsView() {
     });
   };
 
-  const createFromTemplate = async (tpl: WorkflowTemplateCard) => {
-    const steps: WorkflowStep[] = tpl.steps.map((s) => ({
-      id: `wfstep_${Math.random().toString(36).slice(2, 9)}`,
-      kind: s.kind,
-      title: s.title,
-      prompt: s.prompt,
-      condition: s.condition,
-      agentId: s.kind === "agent" ? store.agents[0]?.id : undefined,
-      next: null,
-    }));
-    for (let i = 0; i < steps.length - 1; i += 1) {
-      steps[i]!.next = steps[i + 1]!.id;
-    }
-    const created = await store.request<Workflow>({
-      type: "workflow.create",
-      input: {
-        name: tpl.name,
-        description: tpl.description,
-        icon: tpl.icon,
-        schedule: tpl.schedule,
-        steps,
-        enabled: true,
-      },
-    });
-    if (created?.id) openWorkflow(created.id);
+  const createFromTemplate = (template: WorkflowTemplate) => {
+    setEditing(null);
+    setTemplateDraft(template);
+    setCreating(true);
   };
 
   return (
@@ -231,7 +158,7 @@ export function WorkflowsView() {
         })}
 
         <button
-          onClick={() => setCreating(true)}
+          onClick={() => { setTemplateDraft(null); setCreating(true); }}
           className="h-7 w-7 rounded-lg flex items-center justify-center text-ink-400 hover:text-ink-100 hover:bg-ink-800"
           title="New blank workflow"
         >
@@ -310,7 +237,7 @@ export function WorkflowsView() {
                     <p className="text-xs text-ink-400">Workflows running automatically on daily times or recurring intervals.</p>
                   </div>
                 </div>
-                <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
+                <Button variant="primary" size="sm" onClick={() => { setTemplateDraft(null); setCreating(true); }}>
                   <Plus size={14} /> Add scheduled workflow
                 </Button>
               </div>
@@ -344,7 +271,7 @@ export function WorkflowsView() {
                 ))}
                 {scheduledWorkflows.length === 0 && (
                   <Card className="col-span-full p-8 text-center text-xs text-ink-400">
-                    No scheduled workflows yet. Pick a scheduled template like Morning brief or Weekly report!
+                    No scheduled workflows yet. Start from a daily stand-up or feedback digest, then review and enable its schedule.
                   </Card>
                 )}
               </div>
@@ -423,30 +350,42 @@ export function WorkflowsView() {
 
               {/* Page 2 "Start from a template" gallery */}
               <section className="space-y-4">
-                <h2 className="text-center text-lg font-medium text-ink-200 flex items-center justify-center gap-2.5">
-                  <SubSectionIcon name="templates" size="sm" active />
-                  <span>Start from a template</span>
-                </h2>
+                <div className="text-center space-y-1">
+                  <h2 className="text-lg font-medium text-ink-200 flex items-center justify-center gap-2.5">
+                    <SubSectionIcon name="templates" size="sm" active />
+                    <span>Start from a template</span>
+                  </h2>
+                  <p className="text-[11px] text-ink-500">
+                    Editable, executable node flows inspired by n8n ·{" "}
+                    <a href="https://docs.n8n.io/" target="_blank" rel="noreferrer" className="text-[var(--color-accent-soft)] hover:underline">Docs</a> ·{" "}
+                    <a href="https://github.com/n8n-io/n8n" target="_blank" rel="noreferrer" className="text-[var(--color-accent-soft)] hover:underline">GitHub</a> ·{" "}
+                    <a href="https://n8n.io" target="_blank" rel="noreferrer" className="text-[var(--color-accent-soft)] hover:underline">n8n</a>
+                  </p>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 max-w-4xl mx-auto">
-                  {TEMPLATE_CARDS.map((tpl) => (
+                  {WORKFLOW_TEMPLATES.map((tpl) => (
                     <button
                       key={tpl.id}
                       onClick={() => void createFromTemplate(tpl)}
                       className="text-left rounded-2xl border border-ink-800 bg-ink-900/90 hover:border-ink-600 transition-all overflow-hidden group shadow-sm"
                     >
-                      <div className="h-28 bg-ink-950/80 dotted-canvas border-b border-ink-800/70 flex items-center justify-center px-4">
-                        <TemplateNodePreview id={tpl.id} />
+                      <div className="h-28 bg-ink-950/80 dotted-canvas border-b border-ink-800/70 flex items-center justify-center px-3">
+                        <TemplateNodePreview steps={tpl.steps} />
                       </div>
                       <div className="p-4">
-                        <div className="text-sm font-semibold text-ink-100 group-hover:text-white">{tpl.name}</div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-lg" aria-hidden="true">{tpl.icon}</span>
+                          <div className="text-sm font-semibold text-ink-100 group-hover:text-white">{tpl.name}</div>
+                        </div>
                         <p className="text-xs text-ink-400 mt-1 leading-relaxed">{tpl.description}</p>
+                        <p className="text-[10px] text-ink-500 mt-2">{tpl.steps.length} executable nodes · customize before running{tpl.schedule ? ` · paused schedule ${tpl.schedule}` : ""}</p>
                       </div>
                     </button>
                   ))}
 
                   {/* Blank canvas card matching Page 2 */}
                   <button
-                    onClick={() => setCreating(true)}
+                    onClick={() => { setTemplateDraft(null); setCreating(true); }}
                     className="rounded-2xl border border-dashed border-ink-700 bg-ink-900/40 hover:bg-ink-900/80 hover:border-ink-500 transition-all flex flex-col items-center justify-center min-h-[210px] gap-2.5 text-ink-400 hover:text-ink-100"
                   >
                     <Plus size={22} />
@@ -462,77 +401,40 @@ export function WorkflowsView() {
       <WorkflowEditor
         open={creating || Boolean(editing)}
         workflow={editing}
+        template={creating ? templateDraft : null}
         onClose={() => {
           setCreating(false);
           setEditing(null);
+          setTemplateDraft(null);
         }}
       />
     </div>
   );
 }
 
-function TemplateNodePreview({ id }: { id: WorkflowTemplateCard["id"] }) {
-  if (id === "morning-brief") {
-    return (
-      <svg viewBox="0 0 220 60" className="w-full max-w-[200px] h-14">
-        <line x1="56" y1="30" x2="88" y2="30" stroke="#4b5563" strokeWidth="1.5" />
-        <line x1="132" y1="30" x2="164" y2="30" stroke="#4b5563" strokeWidth="1.5" />
-        <rect x="24" y="19" width="32" height="22" rx="6" fill="#431407" stroke="#f97316" strokeWidth="1.2" />
-        <circle cx="40" cy="30" r="4" fill="#fb923c" />
-        <rect x="88" y="19" width="44" height="22" rx="6" fill="#052e16" stroke="#22c55e" strokeWidth="1.2" />
-        <circle cx="110" cy="30" r="4" fill="#4ade80" />
-        <rect x="164" y="19" width="32" height="22" rx="6" fill="#172554" stroke="#3b82f6" strokeWidth="1.2" />
-        <circle cx="180" cy="30" r="4" fill="#60a5fa" />
-      </svg>
-    );
-  }
-  if (id === "answer-issues") {
-    return (
-      <svg viewBox="0 0 220 60" className="w-full max-w-[200px] h-14">
-        <line x1="54" y1="30" x2="86" y2="30" stroke="#4b5563" strokeWidth="1.5" />
-        <path d="M126 30 C140 30, 144 16, 160 16" fill="none" stroke="#4b5563" strokeWidth="1.5" />
-        <path d="M126 30 C140 30, 144 44, 160 44" fill="none" stroke="#4b5563" strokeWidth="1.5" />
-        <rect x="22" y="19" width="32" height="22" rx="6" fill="#431407" stroke="#f97316" strokeWidth="1.2" />
-        <rect x="86" y="19" width="40" height="22" rx="6" fill="#052e16" stroke="#22c55e" strokeWidth="1.2" />
-        <rect x="160" y="7" width="34" height="18" rx="5" fill="#172554" stroke="#3b82f6" strokeWidth="1.2" />
-        <rect x="160" y="35" width="34" height="18" rx="5" fill="#172554" stroke="#3b82f6" strokeWidth="1.2" />
-      </svg>
-    );
-  }
-  if (id === "weekly-report") {
-    return (
-      <svg viewBox="0 0 230 60" className="w-full max-w-[210px] h-14">
-        <line x1="46" y1="30" x2="66" y2="30" stroke="#4b5563" strokeWidth="1.5" />
-        <line x1="98" y1="30" x2="118" y2="30" stroke="#4b5563" strokeWidth="1.5" />
-        <line x1="150" y1="30" x2="170" y2="30" stroke="#4b5563" strokeWidth="1.5" />
-        <rect x="16" y="19" width="30" height="22" rx="6" fill="#431407" stroke="#f97316" strokeWidth="1.2" />
-        <rect x="66" y="19" width="32" height="22" rx="6" fill="#052e16" stroke="#22c55e" strokeWidth="1.2" />
-        <rect x="118" y="19" width="32" height="22" rx="6" fill="#4c0519" stroke="#f43f5e" strokeWidth="1.2" />
-        <rect x="170" y="19" width="32" height="22" rx="6" fill="#172554" stroke="#3b82f6" strokeWidth="1.2" />
-      </svg>
-    );
-  }
-  if (id === "price-watch") {
-    return (
-      <svg viewBox="0 0 230 60" className="w-full max-w-[210px] h-14">
-        <line x1="46" y1="30" x2="66" y2="30" stroke="#4b5563" strokeWidth="1.5" />
-        <line x1="98" y1="30" x2="118" y2="30" stroke="#4b5563" strokeWidth="1.5" />
-        <line x1="150" y1="30" x2="170" y2="30" stroke="#4b5563" strokeWidth="1.5" />
-        <rect x="16" y="19" width="30" height="22" rx="6" fill="#431407" stroke="#f97316" strokeWidth="1.2" />
-        <rect x="66" y="19" width="32" height="22" rx="6" fill="#052e16" stroke="#22c55e" strokeWidth="1.2" />
-        <rect x="118" y="19" width="32" height="22" rx="6" fill="#3b0764" stroke="#a855f7" strokeWidth="1.2" />
-        <rect x="170" y="19" width="32" height="22" rx="6" fill="#172554" stroke="#3b82f6" strokeWidth="1.2" />
-      </svg>
-    );
-  }
+function TemplateNodePreview({ steps }: { steps: readonly WorkflowTemplate["steps"][number][] }) {
+  const tone: Record<WorkflowStep["kind"], string> = {
+    agent: "border-emerald-500/45 bg-emerald-950/40 text-emerald-200",
+    condition: "border-purple-500/45 bg-purple-950/40 text-purple-200",
+    approval: "border-rose-500/45 bg-rose-950/40 text-rose-200",
+    delay: "border-amber-500/45 bg-amber-950/40 text-amber-200",
+  };
   return (
-    <svg viewBox="0 0 220 60" className="w-full max-w-[200px] h-14">
-      <path d="M84 30 C102 30, 108 16, 126 16" fill="none" stroke="#4b5563" strokeWidth="1.5" />
-      <path d="M84 30 C102 30, 108 44, 126 44" fill="none" stroke="#4b5563" strokeWidth="1.5" />
-      <rect x="46" y="19" width="38" height="22" rx="6" fill="#172554" stroke="#3b82f6" strokeWidth="1.2" />
-      <rect x="126" y="7" width="44" height="18" rx="5" fill="#3b0764" stroke="#a855f7" strokeWidth="1.2" />
-      <rect x="126" y="35" width="44" height="18" rx="5" fill="#500724" stroke="#ec4899" strokeWidth="1.2" />
-    </svg>
+    <div className="flex items-center justify-center gap-1.5 w-full overflow-hidden">
+      <div className="shrink-0 rounded-lg border border-orange-500/45 bg-orange-950/35 px-2 py-2 text-[9px] font-semibold text-orange-200">
+        Trigger
+      </div>
+      {steps.slice(0, 4).map((step, index) => (
+        <div key={`${step.kind}-${index}`} className="flex items-center gap-1.5 min-w-0">
+          <ArrowRight size={12} className="shrink-0 text-ink-500" />
+          <div className={cx("w-[82px] min-w-0 rounded-lg border px-2 py-1.5", tone[step.kind])}>
+            <div className="text-[8px] uppercase tracking-wide opacity-75">{step.kind}</div>
+            <div className="truncate text-[9px] font-medium" title={step.title}>{step.title}</div>
+          </div>
+        </div>
+      ))}
+      {steps.length > 4 && <span className="text-[9px] text-ink-400 shrink-0">+{steps.length - 4}</span>}
+    </div>
   );
 }
 
@@ -560,6 +462,7 @@ function WorkflowCanvasView({
             <div className="flex items-center gap-2">
               <h2 className="text-base font-semibold text-ink-100">{workflow.name}</h2>
               {workflow.schedule && <Badge tone="blue"><Clock size={10} /> {workflow.schedule}</Badge>}
+              {workflow.schedule && <Badge tone={workflow.enabled ? "green" : "yellow"}>{workflow.enabled ? "Scheduled" : "Paused"}</Badge>}
             </div>
             <p className="text-xs text-ink-400 mt-0.5">{workflow.description}</p>
           </div>
@@ -635,110 +538,217 @@ function WorkflowCanvasView({
   );
 }
 
-function WorkflowEditor({ open, workflow, onClose }: { open: boolean; workflow: Workflow | null; onClose: () => void }) {
+
+function WorkflowEditor({ open, workflow, template, onClose }: { open: boolean; workflow: Workflow | null; template: WorkflowTemplate | null; onClose: () => void }) {
   const store = useStore();
   const standaloneAgents = useStandaloneAgents();
-  const [name, setName] = useState(workflow?.name ?? "");
-  const [description, setDescription] = useState(workflow?.description ?? "");
-  const [schedule, setSchedule] = useState(workflow?.schedule ?? "");
-  const [steps, setSteps] = useState<WorkflowStep[]>(workflow?.steps ?? []);
+  const [name, setName] = useState(workflow?.name ?? template?.name ?? "");
+  const [description, setDescription] = useState(workflow?.description ?? template?.description ?? "");
+  const [schedule, setSchedule] = useState(workflow?.schedule ?? template?.schedule ?? "");
+  const [enabled, setEnabled] = useState(workflow?.enabled ?? !template?.schedule);
+  const [steps, setSteps] = useState<WorkflowStep[]>(workflow?.steps ?? (template ? instantiateTemplateNodes(template, standaloneAgents[0]?.id) : []));
+  const [draggedStepId, setDraggedStepId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    setName(workflow?.name ?? "");
-    setDescription(workflow?.description ?? "");
-    setSchedule(workflow?.schedule ?? "");
-    setSteps(workflow?.steps ?? []);
-  }, [workflow, open]);
+    setName(workflow?.name ?? template?.name ?? "");
+    setDescription(workflow?.description ?? template?.description ?? "");
+    setSchedule(workflow?.schedule ?? template?.schedule ?? "");
+    setEnabled(workflow?.enabled ?? !template?.schedule);
+    setSteps(workflow?.steps ?? (template ? instantiateTemplateNodes(template, standaloneAgents[0]?.id) : []));
+    setDraggedStepId(null);
+  }, [workflow, template, open]);
+
+  const addStep = (kind: WorkflowStep["kind"]) => {
+    const defaults: Record<WorkflowStep["kind"], Pick<WorkflowStep, "title"> & Partial<WorkflowStep>> = {
+      agent: { title: "Agent task", agentId: standaloneAgents[0]?.id, prompt: "" },
+      condition: { title: "Check previous result", condition: "" },
+      approval: { title: "Human approval" },
+      delay: { title: "Wait before continuing", delayMinutes: 5 },
+    };
+    setSteps((current) => [...current, { id: `wfstep_${Math.random().toString(36).slice(2, 9)}`, kind, ...defaults[kind] }]);
+  };
+
+  const updateStep = (stepId: string, patch: Partial<WorkflowStep>) => {
+    setSteps((current) => current.map((step) => (step.id === stepId ? { ...step, ...patch } : step)));
+  };
+
+  const moveStep = (stepId: string, direction: -1 | 1) => {
+    setSteps((current) => {
+      const from = current.findIndex((step) => step.id === stepId);
+      const to = from + direction;
+      if (from < 0 || to < 0 || to >= current.length) return current;
+      const next = [...current];
+      const [step] = next.splice(from, 1);
+      if (step) next.splice(to, 0, step);
+      return next;
+    });
+  };
+
+  const moveStepBefore = (movingId: string, targetId: string) => {
+    if (movingId === targetId) return;
+    setSteps((current) => {
+      const from = current.findIndex((step) => step.id === movingId);
+      const to = current.findIndex((step) => step.id === targetId);
+      if (from < 0 || to < 0) return current;
+      const next = [...current];
+      const [moving] = next.splice(from, 1);
+      const insertAt = from < to ? to - 1 : to;
+      if (moving) next.splice(insertAt, 0, moving);
+      return next;
+    });
+  };
 
   const save = async () => {
-    if (!name.trim()) return;
-    const linked = steps.map((s, idx) => ({ ...s, next: steps[idx + 1]?.id ?? null }));
-    if (workflow) {
-      await store.request({ type: "workflow.update", id: workflow.id, patch: { name, description, schedule: schedule || undefined, steps: linked } });
-    } else {
-      await store.request({ type: "workflow.create", input: { name, description, schedule: schedule || undefined, steps: linked, icon: "⚡" } });
+    if (!name.trim() || saving) return;
+    const cleanSchedule = schedule.trim();
+    if (cleanSchedule && !/^(?:(?:[01]?\d|2[0-3]):[0-5]\d|@every\s+[1-9]\d*[mh])$/i.test(cleanSchedule)) {
+      store.pushToast("error", "Use HH:MM for a daily trigger or @every with a positive minute/hour interval.");
+      return;
     }
-    onClose();
+    setSaving(true);
+    const linked = steps.map((step, index) => ({ ...step, next: steps[index + 1]?.id ?? null }));
+    try {
+      if (workflow) {
+        await store.request({ type: "workflow.update", id: workflow.id, patch: { name: name.trim(), description, schedule: cleanSchedule || null, steps: linked, enabled } });
+      } else {
+        await store.request({ type: "workflow.create", input: { name: name.trim(), description, schedule: cleanSchedule || undefined, steps: linked, icon: template?.icon ?? "⚡", enabled } });
+      }
+      onClose();
+    } catch (error) {
+      store.pushToast("error", error instanceof Error ? error.message : "Could not save the workflow.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const nodeStyle: Record<WorkflowStep["kind"], string> = {
+    agent: "border-emerald-500/40 bg-emerald-950/20",
+    condition: "border-purple-500/45 bg-purple-950/25",
+    approval: "border-rose-500/45 bg-rose-950/25",
+    delay: "border-amber-500/45 bg-amber-950/20",
   };
 
   return (
-    <Modal open={open} onClose={onClose} title={workflow ? "Edit workflow" : "New workflow"} width="max-w-2xl">
+    <Modal open={open} onClose={onClose} title={workflow ? "Workflow node editor" : template ? `Customize · ${template.name}` : "New workflow canvas"} width="max-w-6xl">
       <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
-            <label className="text-xs font-medium text-ink-300">Name</label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Weekly report" className="mt-1.5" />
+            <label className="text-xs font-medium text-ink-300">Workflow name</label>
+            <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="Daily project digest" className="mt-1.5" />
           </div>
           <div>
-            <label className="text-xs font-medium text-ink-300">Schedule (optional)</label>
-            <Input value={schedule} onChange={(e) => setSchedule(e.target.value)} placeholder="@every 1h or 09:00" className="mt-1.5" />
+            <label className="text-xs font-medium text-ink-300">Schedule trigger (optional)</label>
+            <Input value={schedule} onChange={(event) => setSchedule(event.target.value)} placeholder="Manual, 09:00, or @every 1h" className="mt-1.5 font-mono" />
           </div>
+          <div className="md:col-span-2">
+            <label className="text-xs font-medium text-ink-300">Description</label>
+            <Input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="What this workflow coordinates" className="mt-1.5" />
+          </div>
+          {schedule.trim() && (
+            <div className="md:col-span-2 rounded-xl border border-[var(--line-subtle)] bg-[var(--surface-1)]/50 px-3">
+              <Toggle
+                label={enabled ? "Scheduled runs enabled" : "Scheduled runs paused"}
+                description="Review the agent prompts and schedule before enabling recurring work. Manual Run stays available while paused."
+                checked={enabled}
+                onChange={setEnabled}
+              />
+            </div>
+          )}
         </div>
-        <div>
-          <label className="text-xs font-medium text-ink-300">Description</label>
-          <Input value={description} onChange={(e) => setDescription(e.target.value)} className="mt-1.5" />
-        </div>
-        <div>
-          <div className="flex items-center justify-between mb-2">
-            <label className="text-xs font-medium text-ink-300">Steps</label>
-            <div className="flex gap-1.5">
-              <Button size="sm" variant="soft" onClick={() => setSteps((prev) => [...prev, { id: `s_${Math.random().toString(36).slice(2, 9)}`, kind: "agent", title: "Agent step", agentId: store.agents[0]?.id, prompt: "" }])}>
-                <Plus size={12} /> Agent
-              </Button>
-              <Button size="sm" variant="soft" onClick={() => setSteps((prev) => [...prev, { id: `s_${Math.random().toString(36).slice(2, 9)}`, kind: "condition", title: "Condition", condition: "" }])}>
-                Condition
-              </Button>
-              <Button size="sm" variant="soft" onClick={() => setSteps((prev) => [...prev, { id: `s_${Math.random().toString(36).slice(2, 9)}`, kind: "approval", title: "Approval" }])}>
-                <ShieldCheck size={12} /> Approval
-              </Button>
+
+        <section className="space-y-2.5">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-200">Workflow canvas · {steps.length} nodes</h3>
+              <p className="text-[11px] text-ink-400 mt-0.5">Drag nodes to reorder, or use the arrows. Connections execute in order; a condition that does not match ends the run.</p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <Button size="sm" variant="soft" onClick={() => addStep("agent")}><Plus size={12} /> Agent</Button>
+              <Button size="sm" variant="soft" onClick={() => addStep("condition")}>Condition</Button>
+              <Button size="sm" variant="soft" onClick={() => addStep("approval")}><ShieldCheck size={12} /> Approval</Button>
+              <Button size="sm" variant="soft" onClick={() => addStep("delay")}>Delay</Button>
             </div>
           </div>
-          <div className="space-y-2 max-h-72 overflow-y-auto">
-            {steps.map((step, index) => (
-              <div key={step.id} className="rounded-lg border border-ink-800 bg-ink-900 p-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-ink-500 w-5">{index + 1}.</span>
-                  <Input value={step.title} onChange={(e) => setSteps((prev) => prev.map((s) => (s.id === step.id ? { ...s, title: e.target.value } : s)))} className="h-8 text-xs" />
-                  <Badge tone={step.kind === "approval" ? "purple" : "neutral"}>{step.kind}</Badge>
-                  <Button size="icon" variant="ghost" onClick={() => setSteps((prev) => prev.filter((s) => s.id !== step.id))}><Trash2 size={13} /></Button>
-                </div>
-                {step.kind === "agent" && (
-                  <div className="mt-2 grid grid-cols-[160px_1fr] gap-2">
-                    <select
-                      value={step.agentId ?? ""}
-                      onChange={(e) => setSteps((prev) => prev.map((s) => (s.id === step.id ? { ...s, agentId: e.target.value } : s)))}
-                      className="h-8 px-2 rounded-lg bg-ink-850 border border-ink-700 text-xs"
-                    >
-                      <option value="">Any agent</option>
-                      {standaloneAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
-                    </select>
-                    <Textarea
-                      value={step.prompt ?? ""}
-                      onChange={(e) => setSteps((prev) => prev.map((s) => (s.id === step.id ? { ...s, prompt: e.target.value } : s)))}
-                      rows={2}
-                      placeholder="What should the agent do?"
-                      className="text-xs"
-                    />
-                  </div>
-                )}
-                {step.kind === "condition" && (
-                  <div className="mt-2">
-                    <Input
-                      value={step.condition ?? ""}
-                      onChange={(e) => setSteps((prev) => prev.map((s) => (s.id === step.id ? { ...s, condition: e.target.value } : s)))}
-                      placeholder="Regex to match previous step output"
-                      className="h-8 text-xs font-mono"
-                    />
-                  </div>
-                )}
+
+          <div className="dotted-canvas rounded-2xl border border-[var(--line-strong)] p-4 overflow-x-auto">
+            <div className="flex items-center gap-2 min-w-max min-h-[280px]">
+              <div className="w-[220px] shrink-0 rounded-xl border border-orange-500/45 bg-orange-950/25 p-3.5 space-y-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-orange-300">Trigger</div>
+                <div className="text-sm font-semibold text-ink-100">{schedule.trim() ? `Schedule · ${schedule.trim()}` : "Manual start"}</div>
+                <div className="text-[10px] text-ink-400">Starts this OpenCrew workflow.</div>
               </div>
-            ))}
-            {steps.length === 0 && <p className="text-xs text-ink-500 py-3 text-center">Add steps to build the process.</p>}
+              {steps.map((step, index) => {
+                const update = (patch: Partial<WorkflowStep>) => updateStep(step.id, patch);
+                return (
+                  <div key={step.id} className="flex items-center gap-2">
+                    <ArrowRight size={17} className="text-ink-500 shrink-0" />
+                    <article
+                      draggable
+                      onDragStart={(event) => {
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("text/plain", step.id);
+                        setDraggedStepId(step.id);
+                      }}
+                      onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        const movingId = draggedStepId ?? event.dataTransfer.getData("text/plain");
+                        if (movingId) moveStepBefore(movingId, step.id);
+                        setDraggedStepId(null);
+                      }}
+                      onDragEnd={() => setDraggedStepId(null)}
+                      className={cx(
+                        "w-[286px] shrink-0 rounded-xl border p-3 space-y-2.5 shadow-lg cursor-grab active:cursor-grabbing transition-opacity",
+                        nodeStyle[step.kind],
+                        draggedStepId === step.id && "opacity-40",
+                      )}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <GripVertical size={14} className="text-ink-500 shrink-0" />
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-300 flex-1">{step.kind} · {index + 1}</span>
+                        <button type="button" aria-label="Move node earlier" title="Move earlier" disabled={index === 0} onClick={() => moveStep(step.id, -1)} className="p-1 rounded text-ink-400 hover:text-ink-100 disabled:opacity-30"><ChevronUp size={13} /></button>
+                        <button type="button" aria-label="Move node later" title="Move later" disabled={index === steps.length - 1} onClick={() => moveStep(step.id, 1)} className="p-1 rounded text-ink-400 hover:text-ink-100 disabled:opacity-30"><ChevronDown size={13} /></button>
+                        <button type="button" aria-label="Remove node" title="Remove node" onClick={() => setSteps((current) => current.filter((item) => item.id !== step.id))} className="p-1 rounded text-ink-500 hover:text-rose-300"><X size={13} /></button>
+                      </div>
+                      <Input value={step.title} onChange={(event) => update({ title: event.target.value })} placeholder="Node title" className="h-8 text-xs bg-ink-950/60" />
+                      {step.kind === "agent" && (
+                        <div className="space-y-2">
+                          <select
+                            value={step.agentId ?? ""}
+                            onChange={(event) => update({ agentId: event.target.value || undefined })}
+                            className="w-full h-8 px-2 rounded-lg bg-ink-950/70 border border-[var(--line-strong)] text-xs text-ink-100"
+                          >
+                            <option value="">Any configured agent</option>
+                            {standaloneAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+                          </select>
+                          <Textarea value={step.prompt ?? ""} onChange={(event) => update({ prompt: event.target.value })} rows={4} placeholder="What should this agent do?" className="text-xs bg-ink-950/60" />
+                        </div>
+                      )}
+                      {step.kind === "condition" && (
+                        <div className="space-y-1.5">
+                          <Input value={step.condition ?? ""} onChange={(event) => update({ condition: event.target.value })} placeholder="Regex for previous output" className="h-8 text-xs font-mono bg-ink-950/60" />
+                          <p className="text-[10px] text-purple-200/80">If true, continue to the next node. If false, finish.</p>
+                        </div>
+                      )}
+                      {step.kind === "approval" && <p className="text-[10px] text-rose-200/80">Pauses this run until a human approves or rejects it.</p>}
+                      {step.kind === "delay" && (
+                        <label className="block text-[10px] text-amber-200/80">Wait minutes
+                          <Input type="number" min={0} max={1440} value={step.delayMinutes ?? 1} onChange={(event) => update({ delayMinutes: Math.max(0, Math.min(1440, Number(event.target.value) || 0)) })} className="mt-1 h-8 text-xs bg-ink-950/60" />
+                        </label>
+                      )}
+                    </article>
+                  </div>
+                );
+              })}
+              {steps.length === 0 && <div className="w-[260px] text-center text-xs text-ink-500">Add a node to start building your flow.</div>}
+            </div>
           </div>
-        </div>
+        </section>
+
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={() => void save()} disabled={!name.trim()}>Save workflow</Button>
+          <Button variant="primary" onClick={() => void save()} disabled={!name.trim() || saving}>{saving ? "Saving…" : template && !workflow ? "Create workflow" : "Save workflow"}</Button>
         </div>
       </div>
     </Modal>

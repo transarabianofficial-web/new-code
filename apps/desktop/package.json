@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "description": "OpenCrew desktop shell: Electron WebContentsView browser host + local server",
-  "main": "./src/main.ts",
+  "main": "./src/bootstrap.mjs",
   "scripts": {
-    "start": "node --import tsx src/main.ts",
+    "start": "electron .",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { RefreshCw, Loader2 } from "lucide-react";
-import type { UsageReport } from "@opencrew/contracts";
+import { Activity, Cpu, Loader2, MemoryStick, RefreshCw } from "lucide-react";
+import type { SystemResources, UsageReport } from "@opencrew/contracts";
 import { SubSectionIcon } from "../components/Bevel3DIcons";
 import { Avatar, Card, SectionHeader, Select } from "../components/ui";
-import { cx, formatCost, formatTokens } from "../lib/format";
+import { cx, formatBytes, formatCost, formatTokens } from "../lib/format";
 import { useStore } from "../lib/store";
 
 const PROVIDER_COLORS: Record<string, string> = {
@@ -31,6 +31,8 @@ export function UsageView() {
   const [showDailyTable, setShowDailyTable] = useState(false);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [report, setReport] = useState<UsageReport | null>(null);
+  const [resources, setResources] = useState<SystemResources | null>(null);
+  const [resourceError, setResourceError] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async () => {
@@ -48,6 +50,27 @@ export function UsageView() {
       setLoading(false);
     }
   }, [store, days, agentId]);
+
+  const loadResources = useCallback(async () => {
+    if (!store.connected) return;
+    try {
+      const next = await store.request<SystemResources>({ type: "system.resources" });
+      setResources(next);
+      setResourceError(false);
+    } catch {
+      setResourceError(true);
+    }
+  }, [store.request, store.connected]);
+
+  useEffect(() => {
+    if (!store.connected) {
+      setResources(null);
+      return;
+    }
+    void loadResources();
+    const timer = setInterval(() => void loadResources(), 10_000);
+    return () => clearInterval(timer);
+  }, [store.connected, loadResources]);
 
   useEffect(() => {
     if (store.connected) void load();
@@ -129,6 +152,42 @@ export function UsageView() {
             </>
           }
         />
+
+        <Card className="p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-semibold text-ink-100 flex items-center gap-2"><Activity size={15} className="text-[var(--color-accent-soft)]" /> System resources</div>
+              <div className="text-[11px] text-ink-400 mt-0.5">OpenCrew server host · system-wide utilization</div>
+            </div>
+            <div className="text-[10px] text-ink-500">
+              {resources ? `Sampled ${new Date(resources.sampledAt).toLocaleTimeString()}` : store.connected ? (resourceError ? "Metrics unavailable" : "Sampling…") : "Server disconnected"}
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <ResourceTile
+              label="CPU"
+              icon={<Cpu size={15} />}
+              value={resources ? `${resources.cpuUsagePct}%` : "—"}
+              detail="Average across host CPU cores"
+              percentage={resources?.cpuUsagePct ?? null}
+            />
+            <ResourceTile
+              label="GPU"
+              icon={<Activity size={15} />}
+              value={resources?.gpu.available && resources.gpu.usagePct !== null ? `${resources.gpu.usagePct}%` : "N/A"}
+              detail={resources?.gpu.available ? resources.gpu.name ?? "GPU" : "No GPU utilization metric from this host's OS/driver"}
+              percentage={resources?.gpu.available ? resources.gpu.usagePct : null}
+            />
+            <ResourceTile
+              label="RAM"
+              icon={<MemoryStick size={15} />}
+              value={resources ? `${resources.memoryUsagePct}%` : "—"}
+              detail={resources ? `${formatBytes(resources.memoryUsedBytes)} / ${formatBytes(resources.memoryTotalBytes)}` : "Host memory in use"}
+              percentage={resources?.memoryUsagePct ?? null}
+            />
+          </div>
+          <p className="text-[10px] text-ink-500">CPU-only operation is fully supported. GPU utilization is shown only when the OS/driver exposes a real reading; when several GPUs report metrics, their readings are averaged. Whether agent tasks use GPU acceleration depends on the selected runtime/provider. Metrics are system-wide, not per-process.</p>
+        </Card>
 
         {!report ? (
           <div className="py-20 text-center text-xs text-ink-400">
@@ -344,6 +403,34 @@ export function UsageView() {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+function ResourceTile({
+  label,
+  icon,
+  value,
+  detail,
+  percentage,
+}: {
+  label: string;
+  icon: React.ReactNode;
+  value: string;
+  detail: string;
+  percentage: number | null;
+}) {
+  const pct = percentage === null ? null : Math.max(0, Math.min(100, percentage));
+  return (
+    <div className="rounded-xl border border-[var(--line-subtle)] bg-[var(--chip-bg)]/70 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-ink-400">{icon}{label}</div>
+        <div className="text-lg font-semibold font-mono text-ink-100">{value}</div>
+      </div>
+      <div className="h-1.5 rounded-full bg-ink-800 overflow-hidden">
+        {pct !== null && <div className="h-full rounded-full bg-[var(--color-accent)] transition-[width] duration-500" style={{ width: `${pct}%` }} />}
+      </div>
+      <div className="text-[10px] text-ink-500 truncate" title={detail}>{detail}</div>
     </div>
   );
 }

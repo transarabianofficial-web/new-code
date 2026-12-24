@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { basename, dirname } from "node:path";
 import { dataPaths } from "../paths";
+import { secureRoot } from "../secure-fs";
 
 /**
  * Local shared secret for the browser HTTP API. The MCP bridge runs in a child process
@@ -9,9 +10,11 @@ import { dataPaths } from "../paths";
 export async function browserToken(dataDir?: string): Promise<string> {
   if (process.env.OPENCREW_BROWSER_TOKEN) return process.env.OPENCREW_BROWSER_TOKEN;
   const file = dataPaths(dataDir).secretsFile;
+  const secretsFs = secureRoot(dirname(file));
+  const filename = basename(file);
   let secrets: Record<string, string> = {};
   try {
-    secrets = JSON.parse(await readFile(file, "utf8")) as Record<string, string>;
+    secrets = JSON.parse(await secretsFs.readText(filename)) as Record<string, string>;
   } catch {
     secrets = {};
   }
@@ -20,6 +23,6 @@ export async function browserToken(dataDir?: string): Promise<string> {
   }
   const token = randomBytes(24).toString("base64url");
   secrets.browserToken = token;
-  await writeFile(file, `${JSON.stringify(secrets, null, 2)}\n`, { encoding: "utf8", mode: 0o600 }).catch(() => undefined);
+  await secretsFs.writeFile(filename, `${JSON.stringify(secrets, null, 2)}\n`, { mode: 0o600 }).catch(() => undefined);
   return token;
 }

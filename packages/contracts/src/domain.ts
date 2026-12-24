@@ -27,8 +27,14 @@ export interface Agent {
    */
   providerMode?: "any" | "pinned";
   reasoningEffort?: ReasoningEffort;
+  /** Sampling temperature for providers that expose it (0–2); unsupported adapters may ignore it. */
+  temperature?: number;
   /** Specialized tasks & workflows this teammate handles. */
   specializedTasks?: string[];
+  /** Optional recurring work dispatched by the local scheduler (HH:MM daily or @every Nm/h). */
+  workSchedule?: { schedule: string; prompt: string };
+  /** Most recent scheduled-work dispatch time, persisted to prevent duplicate runs. */
+  lastScheduledWorkAt?: string;
   /** System/developer instructions for this teammate. */
   instructions: string;
   /** Absolute path of the workspace this agent owns. */
@@ -119,6 +125,11 @@ export interface Message {
   stopReason?: string;
   /** Id of the agent run that produced this message. */
   runId?: Id;
+  /** Agent task that produced this message, used to scope fresh-context continuations. */
+  taskId?: Id;
+  /** Provider/model selected when this run started, retained even if the agent is switched later. */
+  requestProvider?: ProviderId;
+  requestModel?: string;
 }
 
 export interface TurnUsage {
@@ -168,6 +179,16 @@ export interface AgentMemoryEntry {
   agentId: Id;
   topic: string;
   summary: string;
+  /** Automatically learned from a fully successful repeatable task; stored separately from Skill Factory skills. */
+  kind?: "task-recipe";
+  /** SHA-256 of the normalized task request and attachment manifest; never stores the raw task text. */
+  taskFingerprint?: string;
+  /** One-way token digests for conservative near-match lookup; never stores clear task words. */
+  taskSignature?: string[];
+  /** Normalized attachment kind/MIME multiset used to avoid matching incompatible inputs. */
+  taskAttachmentProfile?: string[];
+  /** The successful task run that produced this playbook. */
+  sourceTaskId?: Id;
   sourceConversationId?: Id;
   pinned?: boolean;
   createdAt: string;
@@ -230,6 +251,8 @@ export interface AgentTask {
   finishedAt?: string;
   /** Links the task to the message that kicked it off. */
   messageId?: Id;
+  /** Start without prior chat history or a conversation-level provider session (scheduled work). */
+  freshContext?: boolean;
   resultMessageId?: Id;
   error?: string;
   /** Number of automatic continuations used (OpenCrew caps at 30). */
@@ -259,7 +282,7 @@ export interface Workflow {
   description: string;
   icon: string;
   steps: WorkflowStep[];
-  /** cron expression for routines; empty = manual only. */
+  /** Optional recurring trigger: daily HH:MM or @every Nm/h; empty = manual only. */
   schedule?: string;
   enabled: boolean;
   lastRunAt?: string;
@@ -285,6 +308,20 @@ export interface WorkflowLogEntry {
   at: string;
 }
 
+/** Resource values reported by the OpenCrew server host. Unavailable GPU metrics are null. */
+export interface SystemResources {
+  sampledAt: string;
+  cpuUsagePct: number;
+  memoryUsagePct: number;
+  memoryUsedBytes: number;
+  memoryTotalBytes: number;
+  gpu: {
+    available: boolean;
+    usagePct: number | null;
+    name?: string;
+  };
+}
+
 export interface Member {
   readonly id: Id;
   name: string;
@@ -306,6 +343,10 @@ export interface SkillFileAttachment {
   size: number;
   url: string;
   path: string;
+  /** Original public source URL when this attachment was fetched online. */
+  sourceUrl?: string;
+  /** Retrieval timestamp for immutable provenance; later re-fetches should create a new dated record. */
+  retrievedAt?: string;
   addedAt: string;
 }
 
@@ -331,7 +372,7 @@ export interface Skill {
   targets: ("agents" | "claude" | "gemini")[];
   builtin: boolean;
   /** Optional Skill Factory organization metadata. */
-  category?: "engineering" | "design" | "research" | "social" | "automation" | "security" | "general";
+  category?: "engineering" | "design" | "media" | "research" | "social" | "automation" | "security" | "general";
   tags?: string[];
   /** Specialized engineering / team role slug (e.g. "system-architect", "frontend-engineer"). */
   roleSlug?: string;
@@ -342,6 +383,8 @@ export interface Skill {
   sourceFormat?: string;
   /** Attached/source skill files stored in Skill Factory (.md, .txt, .pdf, etc.). */
   files?: SkillFileAttachment[];
+  /** Small text-only learning provenance; raw video, audio, screen frames, and recordings are not retained. */
+  learning?: import("./skills").SkillLearningProvenance;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -366,6 +409,8 @@ export interface ProviderAccount {
   /** "oauth" uses the CLI's own login; "api-key" stores a key. */
   kind: "oauth" | "api-key" | "none";
   apiKey?: string;
+  /** Non-secret provider tenant/account identifier (for example Cloudflare account ID). */
+  accountId?: string;
   email?: string;
   plan?: string;
   /** Higher = used first when pool strategy is "fill-first". */
@@ -394,6 +439,8 @@ export interface AppSettings {
   loadRemoteContent: boolean;
   blurEffects: boolean;
   theme: "system" | "light" | "dark";
+  /** Coordinated app-wide surface, text, icon, and accent palette. */
+  colorPalette: "violet" | "rose-gold" | "emerald" | "crimson-rose";
   /** Appearance customization for OpenCrew Settings > Appearance. */
   logoColor: string;
   chatColor: string;
@@ -471,6 +518,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   loadRemoteContent: false,
   blurEffects: true,
   theme: "dark",
+  colorPalette: "violet",
   logoColor: "#c4b5fd",
   chatColor: "#db2777",
   bubbleStyle: "solid",
@@ -513,7 +561,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoDownloadUpdates: true,
   autoInstallUpdates: false,
   allowMemberUpdates: true,
-  pinnedNavItems: ["teams", "workflows", "threads", "skills", "usage", "library", "browser"],
+  pinnedNavItems: ["teams", "task-rooms", "workflows", "threads", "skills", "usage", "library", "browser", "copilot"],
   accountPoolStrategy: "fill-first",
   maxAccountCount: 100,
   autoContinue: true,
@@ -745,7 +793,61 @@ export type TeamDomain =
   | "accounting"
   | "graphic-design"
   | "social-media-marketing"
+  | "video-production"
   | "custom";
+
+/** Shared, persistent channel context for the YouTube production pipeline. */
+export interface YouTubeChannelBrief {
+  channel_name: string;
+  niche: string;
+  target_audience: {
+    demographics: string;
+    pain_points: string;
+    knowledge_level: string;
+    language: string;
+    tone_and_style: string;
+    video_format: string;
+  };
+  constraints: {
+    budget: string;
+    time_per_video: string;
+    equipment: string;
+    team_size: string;
+  };
+  benchmarks: {
+    avg_views: string;
+    avg_ctr: string;
+    avg_avd: string;
+    top_performing_videos: string[];
+    past_learnings: string[];
+  };
+}
+
+export const DEFAULT_YOUTUBE_CHANNEL_BRIEF: YouTubeChannelBrief = {
+  channel_name: "",
+  niche: "",
+  target_audience: {
+    demographics: "",
+    pain_points: "",
+    knowledge_level: "",
+    language: "",
+    tone_and_style: "",
+    video_format: "",
+  },
+  constraints: {
+    budget: "",
+    time_per_video: "",
+    equipment: "",
+    team_size: "",
+  },
+  benchmarks: {
+    avg_views: "",
+    avg_ctr: "",
+    avg_avd: "",
+    top_performing_videos: [],
+    past_learnings: [],
+  },
+};
 
 export interface TeamCategoryInfo {
   id: TeamDomain;
@@ -780,6 +882,11 @@ export const TEAM_CATEGORIES: TeamCategoryInfo[] = [
     description: "Organic social channels, Meta/TikTok Paid Ads, WhatsApp funnels, Technical SEO, AEO/GEO, Agentic Discovery, UGC & GA4 attribution.",
   },
   {
+    id: "video-production",
+    label: "YouTube Video Production",
+    description: "A sequential six-stage YouTube pipeline for ideation, packaging, retention, fact-checking, scripting, and post-publish performance learning, with human approval gates.",
+  },
+  {
     id: "custom",
     label: "Custom Teams",
     description: "User-defined specialist crews with iterative quality loops.",
@@ -796,6 +903,8 @@ export type TeamRunPhase =
   | "validate"
   | "recheck"
   | "quality-gate"
+  | "video-stage"
+  | "approval"
   | "completed"
   | "failed"
   | "cancelled";
@@ -812,11 +921,11 @@ export interface TeamAiPrinciples {
 export interface TeamOnlineResource {
   readonly id: Id;
   title: string;
-  kind: "skill-repo" | "mcp-server" | "connector" | "gitlab-tool" | "github-tool";
+  kind: "skill-repo" | "github-reference" | "public-api" | "mcp-server" | "connector" | "gitlab-tool" | "github-tool";
   sourceUrl: string;
   license?: string;
   description: string;
-  category: "engineering" | "data" | "accounting" | "design" | "social" | "ai-principles";
+  category: "engineering" | "data" | "accounting" | "design" | "media" | "social" | "ai-principles";
   mcpId?: string;
   composioSlug?: string;
   skillId?: string;
@@ -846,6 +955,8 @@ export interface AgentTeam {
   conversationId: Id;
   members: TeamMember[];
   principles: TeamAiPrinciples;
+  /** Optional persistent shared context for domain-specific team workflows. */
+  channelBrief?: YouTubeChannelBrief;
   resources: TeamOnlineResource[];
   qualityChecklist: string[];
   createdAt: string;
@@ -865,6 +976,11 @@ export interface TeamRunEntry {
   verdict?: "pass" | "needs-fix" | "warn";
   score?: number;
   issues?: string[];
+  /** Stage identity for the sequential YouTube production pipeline. */
+  stageId?: string;
+  stageTitle?: string;
+  approvalStatus?: "pending" | "approved" | "revision-requested";
+  humanFeedback?: string;
   at: string;
 }
 
@@ -873,10 +989,19 @@ export interface TeamRun {
   teamId: Id;
   conversationId: Id;
   goal: string;
-  status: "running" | "passed" | "needs-attention" | "failed" | "cancelled";
+  status: "running" | "waiting-approval" | "passed" | "needs-attention" | "failed" | "cancelled";
   currentRound: number;
   maxRounds: number;
   currentPhase: TeamRunPhase;
+  /** Current YouTube pipeline stage; stageOutputs stores handoffs and revisions keyed as stage_1... */
+  currentStageId?: string;
+  /** Persisted latest handoff packets keyed by stage_1 through stage_6. */
+  stageOutputs?: Record<string, string>;
+  /** Human approval notes, idea selection, and packaging lock for each approved stage. */
+  stageApprovals?: Record<string, string>;
+  awaitingPerformanceData?: boolean;
+  performanceData?: string;
+  learningUpdates?: string[];
   qualityScore?: number;
   lessonsLearned: string[];
   entries: TeamRunEntry[];

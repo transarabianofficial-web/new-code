@@ -15,10 +15,10 @@ export interface DataPaths {
 let cached: DataPaths | null = null;
 
 export function dataPaths(overrideRoot?: string): DataPaths {
-  if (cached && !overrideRoot) return cached;
   const root = resolve(
     overrideRoot ?? process.env.OPENCREW_DATA_DIR ?? join(homedir(), ".opencrew"),
   );
+  if (cached && cached.root === root && !overrideRoot) return cached;
   const paths: DataPaths = {
     root,
     dbFile: join(root, "opencrew.json"),

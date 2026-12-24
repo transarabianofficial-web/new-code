@@ -1,8 +1,8 @@
-import { readdir, stat } from "node:fs/promises";
-import { extname, join, relative } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import type { LibraryCategory, LibraryFile, LibraryListing } from "@opencrew/contracts";
 import type { AgentRuntime } from "./runtime";
 import type { Store } from "./store";
+import { secureRoot } from "./secure-fs";
 
 const SYSTEM_INSTRUCTION_FILES = new Set(["AGENTS.md", "CLAUDE.md", "GEMINI.md"]);
 
@@ -52,35 +52,44 @@ export async function listLibraryFiles(
 
   for (const agent of store.agents) {
     const root = runtime.workspaceFor(agent);
-    await walkWorkspace(root, root, 0, async (fullPath, name, size, mtime) => {
-      const rel = relative(root, fullPath);
-      if (!rel || name === agent.instructionFile || (rel === name && SYSTEM_INSTRUCTION_FILES.has(name))) return;
-      if (rel === "skill-files" || rel.startsWith("skill-files/") || rel.startsWith("skill-files\\")) return;
-      const ext = extname(name).toLowerCase();
-      const category = classifyExtension(ext);
-      const parts = rel.split("/");
-      const folder = parts.length > 1 ? parts.slice(0, -1).join("/") : "";
-      const key = `${agent.id}:${rel}`;
-      if (seenKeys.has(key)) return;
-      seenKeys.add(key);
-      files.push({
-        id: `lib_${Buffer.from(key).toString("base64url").slice(0, 20)}`,
-        name,
-        path: rel,
-        agentId: agent.id,
-        agentName: agent.name,
-        agentAvatar: agent.avatar,
-        agentColor: agent.color,
-        category,
-        ext: ext.replace(/^\./, "").toUpperCase() || "FILE",
-        mime: MIME_BY_EXT[ext] ?? "application/octet-stream",
-        size,
-        modifiedAt: mtime.toISOString(),
-        folder,
-        source: "workspace",
-        previewUrl: `/api/files?agentId=${encodeURIComponent(agent.id)}&path=${encodeURIComponent(rel)}`,
+    const workspaceName = basename(root);
+    if (!workspaceName || workspaceName === "." || workspaceName === "..") continue;
+    try {
+      const workspaceFs = secureRoot(dirname(root));
+      const metadata = await workspaceFs.stat(workspaceName);
+      if ((metadata.mode & 0o170000) !== 0o040000) continue;
+      await walkWorkspace(workspaceFs, workspaceName, async (rel, name, size, mtime) => {
+        if (!rel || name === agent.instructionFile || (rel === name && SYSTEM_INSTRUCTION_FILES.has(name))) return;
+        // Skill Factory attachments are managed provenance assets, not generated files in the general Library.
+        if (rel === "skill-files" || rel.startsWith("skill-files/") || rel.startsWith("skill-files\\")) return;
+        const ext = extname(name).toLowerCase();
+        const category = classifyExtension(ext);
+        const parts = rel.split("/");
+        const folder = parts.length > 1 ? parts.slice(0, -1).join("/") : "";
+        const key = `${agent.id}:${rel}`;
+        if (seenKeys.has(key)) return;
+        seenKeys.add(key);
+        files.push({
+          id: `lib_${Buffer.from(key).toString("base64url").slice(0, 20)}`,
+          name,
+          path: rel,
+          agentId: agent.id,
+          agentName: agent.name,
+          agentAvatar: agent.avatar,
+          agentColor: agent.color,
+          category,
+          ext: ext.replace(/^\./, "").toUpperCase() || "FILE",
+          mime: MIME_BY_EXT[ext] ?? "application/octet-stream",
+          size,
+          modifiedAt: mtime.toISOString(),
+          folder,
+          source: "workspace",
+          previewUrl: `/api/files?agentId=${encodeURIComponent(agent.id)}&path=${encodeURIComponent(rel)}`,
+        });
       });
-    });
+    } catch {
+      continue;
+    }
   }
 
   for (const msg of store.messages) {
@@ -161,21 +170,21 @@ export async function listLibraryFiles(
 }
 
 async function walkWorkspace(
-  root: string,
-  dir: string,
-  depth: number,
-  onFile: (fullPath: string, name: string, size: number, mtime: Date) => Promise<void>,
+  workspaceFs: ReturnType<typeof secureRoot>,
+  workspaceName: string,
+  onFile: (relativePath: string, name: string, size: number, mtime: Date) => Promise<void>,
 ): Promise<void> {
-  if (depth > 4) return;
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const entries = await workspaceFs.walkDirectory(workspaceName, {
+    maxDepth: 4,
+    skip: (entry) => entry.name === "node_modules" || entry.name === ".git" || entry.name.startsWith("."),
+  }).catch(() => []);
   for (const entry of entries) {
-    if (entry.name === "node_modules" || entry.name === ".git" || entry.name.startsWith(".")) continue;
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      await walkWorkspace(root, full, depth + 1, onFile);
-    } else if (entry.isFile()) {
-      const info = await stat(full).catch(() => null);
-      if (info) await onFile(full, entry.name, info.size, info.mtime);
-    }
+    if (entry.isDirectory) continue;
+    await onFile(
+      entry.path,
+      entry.name,
+      entry.size,
+      new Date(Number(entry.mtimeNs) / 1_000_000),
+    );
   }
 }

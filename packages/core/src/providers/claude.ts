@@ -29,6 +29,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   async run(ctx: RunContext): Promise<RunResult> {
     const runAttempt = async (resumeId?: string): Promise<RunResult> => {
       const args = ["-p", "--output-format", "stream-json", "--verbose"];
+      if (ctx.toolPolicy === "deny") args.push("--tools", "");
       let model = ctx.agent.model;
       const extraEnv: Record<string, string> = {};
       if (model.startsWith("ollama/")) {

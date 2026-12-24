@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { secureRoot } from "./secure-fs";
 
 export function id(prefix = ""): string {
   const raw = randomUUID().replace(/-/g, "").slice(0, 16);
@@ -66,15 +67,24 @@ export function extractJsonObject(text: string): unknown | null {
 }
 
 export async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-  await rename(tmp, path);
+  const parent = dirname(path);
+  await mkdir(parent, { recursive: true });
+  const root = secureRoot(parent);
+  const filename = basename(path);
+  const temporary = `${filename}.${process.pid}.${randomBytes(16).toString("hex")}.tmp`;
+  await root.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { exclusive: true, mode: 0o600 });
+  try {
+    await root.rename(temporary, filename);
+  } catch (error) {
+    await root.unlink(temporary).catch(() => undefined);
+    throw error;
+  }
 }
 
 export async function readJsonFile<T>(path: string, fallback: T): Promise<T> {
   try {
-    const text = await readFile(path, "utf8");
+    const root = secureRoot(dirname(path));
+    const text = await root.readText(basename(path));
     return JSON.parse(text) as T;
   } catch {
     return fallback;

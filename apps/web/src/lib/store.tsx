@@ -241,6 +241,7 @@ function reducer(state: State, action: Action): State {
 export type View =
   | { kind: "chat"; conversationId?: string }
   | { kind: "teams"; teamId?: string }
+  | { kind: "rooms"; conversationId?: string }
   | { kind: "workflows"; workflowId?: string; tab?: "canvas" | "schedule" }
   | { kind: "threads" }
   | { kind: "skills" }
@@ -251,6 +252,7 @@ export type View =
   | { kind: "composio" }
   | { kind: "rea" }
   | { kind: "browser" }
+  | { kind: "copilot" }
   | { kind: "settings"; scope?: "user" | "server"; tab?: string };
 
 interface StoreApi extends State {
@@ -420,7 +422,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           pending.current.delete(requestId);
           reject(new Error("Request timed out"));
         }
-      }, 180_000);
+      }, request.type === "skill.learn" ? 12 * 60_000 : 180_000);
     });
   }, []);
 

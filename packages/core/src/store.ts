@@ -26,10 +26,19 @@ import { dataPaths } from "./paths";
 import { readJsonFile, writeJsonAtomic, debounced, now, id, agentAvatar, isLegacyEmojiAvatar } from "./util";
 import { ACCOUNTING_ROLE_SKILLS } from "./accounting-roles";
 import { BUILTIN_SKILLS, defaultSpecializedTasksForRole } from "./catalog";
+import { ANTHROPIC_INSPIRED_SKILLS } from "./anthropic-skills";
+import { CLAUDE_COOKBOOK_SKILLS } from "./claude-cookbook-skills";
+import { ANTHROPIC_AGENT_ECOSYSTEM_SKILLS } from "./anthropic-agent-ecosystem-skills";
+import { OPENAI_ECOSYSTEM_SKILLS } from "./openai-ecosystem-skills";
+import { AI_FILM_PRODUCTION_SKILLS } from "./ai-film-production-skills";
+import { CREATIVE_PRODUCTION_SKILLS } from "./creative-production-skills";
+import { HIGGSFIELD_REFERENCE_SKILLS } from "./higgsfield-reference-skills";
 import { DATA_ROLE_SKILLS } from "./data-roles";
 import { DESIGN_ROLE_SKILLS } from "./design-roles";
 import { ENGINEERING_ROLE_SKILLS } from "./engineering-roles";
 import { SOCIAL_MARKETING_ROLE_SKILLS } from "./social-marketing-roles";
+import { SOCIAL_VIDEO_HANDOFF_SKILL } from "./social-video-handoff";
+import { VIDEO_PRODUCTION_ROLE_SKILLS } from "./video-production-roles";
 import { TEAM_DOMAIN_SKILLS, TEAM_MCP_PRESETS, TEAM_PRINCIPLE_SKILLS } from "./team-catalog";
 import {
   BUILTIN_COMPOSIO_TOOLKITS,
@@ -261,7 +270,137 @@ export class Store {
       this.#db.meta.catalogRevision = 11;
       this.#touch();
     }
-    for (const builtin of [...BUILTIN_SKILLS, ...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS, ...DATA_ROLE_SKILLS, ...ACCOUNTING_ROLE_SKILLS, ...DESIGN_ROLE_SKILLS, ...SOCIAL_MARKETING_ROLE_SKILLS]) {
+    if (rev < 12) {
+      // Trigger the idempotent prebuilt-team merge to add the six-stage YouTube production team.
+      this.#db.meta.teamsProvisioned = false;
+      rev = 12;
+      this.#db.meta.catalogRevision = 12;
+      this.#touch();
+    }
+    if (rev < 13) {
+      // Add the shared, approval-gated video handoff skill to all nine Social Marketing agents.
+      this.#db.meta.teamsProvisioned = false;
+      rev = 13;
+      this.#db.meta.catalogRevision = 13;
+      this.#touch();
+    }
+    if (rev < 14) {
+      // Refresh the YouTube Video Production Team name and role-specific avatar art.
+      this.#db.meta.teamsProvisioned = false;
+      rev = 14;
+      this.#db.meta.catalogRevision = 14;
+      this.#touch();
+    }
+    if (rev < 15) {
+      // Refresh untouched default prompts with the OpenCrew-native design and MCP workflows.
+      const currentSkills = new Map(BUILTIN_SKILLS.map((skill) => [skill.id, skill]));
+      const previousPrompts: Record<string, string> = {
+        skill_frontend: `Build the UI in the workspace.\n- Match the existing design tokens and component library.\n- Responsive from 360px to 1440px.\n- Keyboard accessible, visible focus, semantic HTML.\n- Verify with a screenshot or a build before reporting done.`,
+        skill_mcp_builder: `Build an MCP server for the requested integration.\n- Expose tools with precise JSON schemas and clear descriptions.\n- Validate inputs at the boundary and return structured errors.\n- Include a README with install and client-config snippets.`,
+      };
+      for (const [skillId, previousPrompt] of Object.entries(previousPrompts)) {
+        const existing = this.#db.skills.find((skill) => skill.id === skillId);
+        const current = currentSkills.get(skillId);
+        // Do not overwrite a built-in prompt the user has already customized.
+        if (!existing?.builtin || existing.instructions !== previousPrompt || !current) continue;
+        existing.instructions = current.instructions;
+        existing.tags = [...new Set([...(existing.tags ?? []), ...(current.tags ?? []), "anthropic-skills"])];
+      }
+      rev = 15;
+      this.#db.meta.catalogRevision = 15;
+      this.#touch();
+    }
+    if (rev < 16) {
+      // Add the provider-neutral analysis and evaluation templates adapted from Cookbook workflows.
+      rev = 16;
+      this.#db.meta.catalogRevision = 16;
+      this.#touch();
+    }
+    if (rev < 17) {
+      // Add SDK, session-store, CI security, sandbox, and Claude Code plugin templates.
+      rev = 17;
+      this.#db.meta.catalogRevision = 17;
+      this.#touch();
+    }
+    if (rev < 18) {
+      // Add the OpenAI SDK, Codex, Codex Security, and mathematical verification templates.
+      rev = 18;
+      this.#db.meta.catalogRevision = 18;
+      this.#touch();
+    }
+    if (rev < 19) {
+      // Add AI-film workflow skills, sync the two video teams, and remove assumptions about external tool availability.
+      const legacyHiggsfieldInstructions = `You have Higgsfield AI MCP (https://mcp.higgsfield.ai/mcp) and Composio Social Media apps (YouTube, YouTube Studio, TikTok, TikTok Studio, Instagram, Reels, X Twitter, LinkedIn, Threads, Bluesky, Facebook, Pinterest, Reddit, Snapchat, Twitch, Discord) attached via MCP.
+
+Workflow:
+1. GENERATE MEDIA: Use Higgsfield MCP tools (higgsfield_generate_image, higgsfield_generate_video, higgsfield_cinema_studio, higgsfield_soul_character, higgsfield_remove_background) or CLI (@higgsfield/cli) to create tailored 16:9 widescreen, 9:16 Reels/Shorts/TikTok vertical clips, thumbnails, and product assets.
+2. POLL & VERIFY: Poll job status via higgsfield_get_job and download/inspect outputs in the workspace.
+3. DISTRIBUTE ACROSS SOCIALS: Use Composio Hosted MCP (COMPOSIO_SEARCH_TOOLS + COMPOSIO_MULTI_EXECUTE_TOOL) to schedule, upload, caption, and analyze posts on YouTube, YouTube Shorts, TikTok, Instagram Reels, Facebook, X Twitter, LinkedIn, Threads, Pinterest, Reddit, and Twitch.`;
+      const existingHiggsfieldSkill = this.#db.skills.find((skill) => skill.id === "skill_higgsfield_social");
+      const currentHiggsfieldSkill = BUILTIN_SKILLS.find((skill) => skill.id === "skill_higgsfield_social");
+      if (
+        existingHiggsfieldSkill?.builtin &&
+        existingHiggsfieldSkill.instructions === legacyHiggsfieldInstructions &&
+        currentHiggsfieldSkill
+      ) {
+        existingHiggsfieldSkill.instructions = currentHiggsfieldSkill.instructions;
+        existingHiggsfieldSkill.description = currentHiggsfieldSkill.description;
+      }
+      this.#db.meta.teamsProvisioned = false;
+      rev = 19;
+      this.#db.meta.catalogRevision = 19;
+      this.#touch();
+    }
+    if (rev < 20) {
+      // Add source-led research and film-format skills, then merge them into the YouTube and social-video roles.
+      this.#db.meta.teamsProvisioned = false;
+      rev = 20;
+      this.#db.meta.catalogRevision = 20;
+      this.#touch();
+    }
+    if (rev < 21) {
+      // Add per-video, segment, and asset SKILL.md pack generation to the two video teams.
+      this.#db.meta.teamsProvisioned = false;
+      rev = 21;
+      this.#db.meta.catalogRevision = 21;
+      this.#touch();
+    }
+    if (rev < 22) {
+      // Install the user-uploaded Higgsfield reference skills and merge them into video-focused roles.
+      this.#db.meta.teamsProvisioned = false;
+      rev = 22;
+      this.#db.meta.catalogRevision = 22;
+      this.#touch();
+    }
+    if (rev < 23) {
+      // Seed creative-production and team-principle skills, merge their role assignments, and add the reviewed repository-reference catalog.
+      this.#db.meta.teamsProvisioned = false;
+      rev = 23;
+      this.#db.meta.catalogRevision = 23;
+      this.#touch();
+    }
+    if (rev < 24) {
+      // Equip DevRel and Applied AI Scientist with source-aware repository/API research workflows.
+      this.#db.meta.teamsProvisioned = false;
+      rev = 24;
+      this.#db.meta.catalogRevision = 24;
+      this.#touch();
+    }
+    if (rev < 25) {
+      // Add the Apache-2.0-inspired lean-context skill to all prebuilt team agents.
+      this.#db.meta.teamsProvisioned = false;
+      rev = 25;
+      this.#db.meta.catalogRevision = 25;
+      this.#touch();
+    }
+    if (rev < 26) {
+      // Add OpenCrew-authored open-source product and Excel workflow skills and assign them to relevant prebuilt agents.
+      this.#db.meta.teamsProvisioned = false;
+      rev = 26;
+      this.#db.meta.catalogRevision = 26;
+      this.#touch();
+    }
+    for (const builtin of [...BUILTIN_SKILLS, ...ANTHROPIC_INSPIRED_SKILLS, ...CLAUDE_COOKBOOK_SKILLS, ...ANTHROPIC_AGENT_ECOSYSTEM_SKILLS, ...OPENAI_ECOSYSTEM_SKILLS, ...TEAM_PRINCIPLE_SKILLS, ...TEAM_DOMAIN_SKILLS, ...ENGINEERING_ROLE_SKILLS, ...DATA_ROLE_SKILLS, ...ACCOUNTING_ROLE_SKILLS, ...DESIGN_ROLE_SKILLS, ...SOCIAL_MARKETING_ROLE_SKILLS, SOCIAL_VIDEO_HANDOFF_SKILL, ...VIDEO_PRODUCTION_ROLE_SKILLS, ...AI_FILM_PRODUCTION_SKILLS, ...CREATIVE_PRODUCTION_SKILLS, ...HIGGSFIELD_REFERENCE_SKILLS]) {
       const existing = this.#db.skills.find((s) => s.id === builtin.id);
       if (!existing) {
         this.#db.skills.push(structuredClone(builtin));
@@ -289,7 +428,9 @@ export class Store {
                   ? "Graphic Design & Brand"
                   : team.domain === "social-media-marketing"
                     ? "Social Media Marketing & Managing"
-                    : "Custom Teams";
+                    : team.domain === "video-production"
+                      ? "YouTube Video Production"
+                      : "Custom Teams";
       }
     }
     for (const preset of TEAM_MCP_PRESETS) {

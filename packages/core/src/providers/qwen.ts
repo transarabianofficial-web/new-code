@@ -33,7 +33,8 @@ export class QwenAdapter implements ProviderAdapter {
 
   async run(ctx: RunContext): Promise<RunResult> {
     const args = ["--output-format", "stream-json"];
-    if (ctx.agent.autoApprove) args.push("--yolo");
+    if (ctx.toolPolicy === "deny") args.push("--approval-mode", "plan");
+    else if (ctx.agent.autoApprove) args.push("--yolo");
     if (ctx.agent.model && ctx.agent.model !== "default") args.push("--model", ctx.agent.model);
     if (ctx.sessionId) args.push("--resume", ctx.sessionId);
     args.push(...ctx.agent.extraArgs);

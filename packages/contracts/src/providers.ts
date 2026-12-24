@@ -1,7 +1,7 @@
 // Provider + model catalog.
 // Covers CLI coding agents (OpenCode, Gemini, Claude, Codex, Qwen, Grok),
-// local open-source runtimes (Ollama, LM Studio), free/open-source API hubs (OpenRouter),
-// custom OpenAI-compatible HTTP endpoints, and ACP agents.
+// local open-source runtimes (Ollama, LM Studio), API providers (Groq, NVIDIA NIM,
+// Cloudflare Workers AI, OpenRouter), custom OpenAI-compatible endpoints, and ACP agents.
 
 export const PROVIDER_IDS = [
   "opencode",
@@ -10,6 +10,9 @@ export const PROVIDER_IDS = [
   "codex",
   "qwen",
   "grok",
+  "groq",
+  "nvidia",
+  "cloudflare",
   "openrouter",
   "ollama",
   "lmstudio",
@@ -38,6 +41,10 @@ export interface ProviderDescriptor {
   readonly transport: ProviderTransport;
   /** Env var that holds the API key, when authKind is api-key. */
   readonly apiKeyEnv?: string;
+  /** Optional secondary identifier needed by an API provider (e.g. Cloudflare account ID). */
+  readonly accountIdEnv?: string;
+  readonly accountIdLabel?: string;
+  readonly accountIdRequired?: boolean;
   /** Extra env vars always set when spawning (e.g. NO_COLOR). */
   readonly env?: Readonly<Record<string, string>>;
   readonly docsUrl?: string;
@@ -107,6 +114,42 @@ export const PROVIDERS: readonly ProviderDescriptor[] = [
     authKind: "api-key",
     transport: "cli-text",
     apiKeyEnv: "GROK_API_KEY",
+  },
+  {
+    id: "groq",
+    name: "Groq",
+    cliName: "Groq API",
+    binary: "",
+    installHint: "Create a Groq API key. Uses Groq's OpenAI-compatible API.",
+    authKind: "api-key",
+    transport: "openai-http",
+    apiKeyEnv: "GROQ_API_KEY",
+    docsUrl: "https://console.groq.com/docs/quickstart",
+  },
+  {
+    id: "nvidia",
+    name: "NVIDIA NIM",
+    cliName: "NVIDIA API",
+    binary: "",
+    installHint: "Create an NVIDIA API key in the NVIDIA NIM catalog. Uses the OpenAI-compatible chat API.",
+    authKind: "api-key",
+    transport: "openai-http",
+    apiKeyEnv: "NVIDIA_API_KEY",
+    docsUrl: "https://build.nvidia.com/",
+  },
+  {
+    id: "cloudflare",
+    name: "Cloudflare Workers AI",
+    cliName: "Cloudflare Workers AI API",
+    binary: "",
+    installHint: "Requires a Cloudflare Workers AI API token and Account ID.",
+    authKind: "api-key",
+    transport: "openai-http",
+    apiKeyEnv: "CLOUDFLARE_API_TOKEN",
+    accountIdEnv: "CLOUDFLARE_ACCOUNT_ID",
+    accountIdLabel: "Cloudflare Account ID",
+    accountIdRequired: true,
+    docsUrl: "https://developers.cloudflare.com/workers-ai/",
   },
   {
     id: "openrouter",
@@ -463,6 +506,20 @@ export const GROK_MODELS: readonly ModelOption[] = [
   { provider: "grok", id: "grok-code-fast-1", name: "Grok Code Fast" },
 ] as const;
 
+export const GROQ_MODELS: readonly ModelOption[] = [
+  { provider: "groq", id: "llama-3.3-70b-versatile", name: "Llama 3.3 70B Versatile (Groq)", openSource: true },
+  { provider: "groq", id: "llama-3.1-8b-instant", name: "Llama 3.1 8B Instant (Groq)", openSource: true },
+];
+
+export const NVIDIA_MODELS: readonly ModelOption[] = [
+  { provider: "nvidia", id: "meta/llama-3.3-70b-instruct", name: "Llama 3.3 70B Instruct (NVIDIA NIM)", openSource: true },
+  { provider: "nvidia", id: "nvidia/llama-3.1-nemotron-70b-instruct", name: "Llama 3.1 Nemotron 70B (NVIDIA NIM)", openSource: true },
+];
+
+export const CLOUDFLARE_MODELS: readonly ModelOption[] = [
+  { provider: "cloudflare", id: "@cf/meta/llama-3.1-8b-instruct", name: "Llama 3.1 8B Instruct (Workers AI)", openSource: true },
+];
+
 export const OPENROUTER_FREE_MODELS: readonly ModelOption[] = [
   { provider: "openrouter", id: "z-ai/glm-4.5-air:free", name: "GLM 4.5 Air (:free)", description: "Free open-weight Z.AI GLM-4.5 Air on OpenRouter free tier.", free: true, openSource: true, contextWindow: 131_072 },
   { provider: "openrouter", id: "z-ai/glm-4.7-flash:free", name: "GLM 4.7 Flash (:free)", description: "Free fast Z.AI GLM-4.7 Flash on OpenRouter free tier.", free: true, openSource: true, contextWindow: 131_072 },
@@ -506,6 +563,9 @@ export const BUILTIN_MODELS: readonly ModelOption[] = [
   ...CODEX_MODELS,
   ...QWEN_MODELS,
   ...GROK_MODELS,
+  ...GROQ_MODELS,
+  ...NVIDIA_MODELS,
+  ...CLOUDFLARE_MODELS,
   ...OPENROUTER_FREE_MODELS,
   ...OLLAMA_MODELS,
   ...LMSTUDIO_MODELS,
@@ -534,6 +594,12 @@ export function defaultModelForProvider(id: ProviderId): string {
       return "qwen3-coder-plus";
     case "grok":
       return "grok-code-fast-1";
+    case "groq":
+      return "llama-3.3-70b-versatile";
+    case "nvidia":
+      return "meta/llama-3.3-70b-instruct";
+    case "cloudflare":
+      return "@cf/meta/llama-3.1-8b-instruct";
     case "openrouter":
       return "deepseek/deepseek-r1:free";
     case "ollama":

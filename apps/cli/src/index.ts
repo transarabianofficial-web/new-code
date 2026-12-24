@@ -47,8 +47,8 @@ async function main(): Promise<void> {
   if (command === "serve") {
     const portArg = rest.find((a) => a.startsWith("--port="));
     const port = portArg ? Number(portArg.split("=")[1]) : Number(rest[rest.indexOf("--port") + 1] ?? 0) || undefined;
-    const server = await startServer({ port, host: "0.0.0.0" });
-    console.log(`${c.green}OpenCrew server listening on http://0.0.0.0:${server.port}${c.reset}`);
+    const server = await startServer({ port, host: "127.0.0.1" });
+    console.log(`${c.green}OpenCrew server listening on http://127.0.0.1:${server.port}${c.reset}`);
     console.log(`${c.gray}Web UI at http://127.0.0.1:${server.port} (build apps/web first)${c.reset}`);
     return;
   }

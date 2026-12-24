@@ -178,7 +178,7 @@ export function Section3DIcon({
         : size === "md"
           ? "h-11 w-11"
           : "h-13 w-13";
-  const glow = GLOWS[name].glow;
+  const glow = active ? "var(--color-accent)" : GLOWS[name].glow;
 
   return (
     <span

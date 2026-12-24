@@ -1,10 +1,10 @@
-import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { ModelOption, ProviderId } from "@opencrew/contracts";
 import { OPENCODE_FREE_MODELS, isFreeOpencodeModelName } from "@opencrew/contracts";
 import { dataPaths } from "../paths";
+import { secureRoot } from "../secure-fs";
 import { safeJsonParse } from "../util";
 import { spawnLines } from "./spawn";
 import {
@@ -67,11 +67,21 @@ export class OpenCodeAdapter implements ProviderAdapter {
       binary = provisioned?.binPath ?? null;
     }
 
-    const configDir = join(dataPaths().root, "provider-config", "opencode");
-    await mkdir(configDir, { recursive: true });
+    // Copilot planners run in a throwaway workspace with tools denied. Keep that
+    // config beside the temporary workspace instead of overwriting the shared config
+    // used by regular OpenCrew turns (which may include the user's MCP servers).
+    const configDir = ctx.toolPolicy === "deny"
+      ? resolve(ctx.cwd)
+      : join(dataPaths().root, "provider-config", "opencode");
     const configObj = buildOpenCodeConfig(ctx, ctx.mcpServers);
     const configPath = join(configDir, "opencode.json");
-    await writeFile(configPath, JSON.stringify(configObj, null, 2), "utf8");
+    const configFs = ctx.toolPolicy === "deny"
+      ? secureRoot(dirname(configDir))
+      : secureRoot(dataPaths().root);
+    const configLocalPath = ctx.toolPolicy === "deny"
+      ? join(basename(configDir), "opencode.json")
+      : join("provider-config", "opencode", "opencode.json");
+    await configFs.writeFile(configLocalPath, JSON.stringify(configObj, null, 2), { mode: 0o600 });
 
     const env = {
       ...ctx.env,
@@ -85,6 +95,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     };
 
     const forceCli =
+      ctx.toolPolicy === "deny" ||
       process.env.OPENCREW_OPENCODE_TRANSPORT === "cli" ||
       ctx.agent.extraArgs.length > 0 ||
       Boolean(ctx.agent.reasoningEffort);
@@ -276,6 +287,7 @@ export function buildOpenCodeConfig(
     model: ctx.agent.model,
     autoupdate: false,
     instructions: [ctx.instructionFile],
+    ...(ctx.toolPolicy === "deny" ? { permission: { "*": "deny" } } : {}),
   };
 
   // Wire local & free open-source providers directly into opencode.json so OpenCode CLI
@@ -530,7 +542,9 @@ export function openCodeAuthPath(): string {
 
 export async function openCodeLoggedIn(): Promise<boolean> {
   try {
-    const text = await readFile(openCodeAuthPath(), "utf8");
+    const authPath = openCodeAuthPath();
+    const authFs = secureRoot(dirname(authPath));
+    const text = await authFs.readText(basename(authPath));
     const parsed = safeJsonParse<Record<string, unknown>>(text);
     return Boolean(parsed && Object.keys(parsed).length > 0);
   } catch {

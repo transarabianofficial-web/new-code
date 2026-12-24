@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import http from "node:http";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { browserMcpConfig, resolveBrowserBridge } from "../src/browser/index";
 import { browserMcpServer, BUILTIN_SKILLS } from "../src/catalog";
-import { CdpBrowserRuntime, normalizeUrl } from "../src/browser/cdp";
+import { CdpBrowserRuntime, normalizeUrl, secureChromiumRecommendedArgs } from "../src/browser/cdp";
 import { resolveChromium, findSystemChromium } from "../src/browser/chromium";
 import { codexMcpArgs, attachedMcp, writeClaudeMcpConfig, writeGeminiSettings } from "../src/providers/mcp-config";
 import { buildOpenCodeConfig } from "../src/providers/opencode";
@@ -56,19 +57,45 @@ test("BUILTIN_SKILLS includes skill_browser and Store merges it into existing DB
   await rm(dir, { recursive: true, force: true });
 });
 
-test("normalizeUrl handles urls, hosts and search queries", () => {
+test("normalizeUrl allows web pages but rejects local and executable URL schemes", () => {
   assert.equal(normalizeUrl("https://example.com/a"), "https://example.com/a");
   assert.equal(normalizeUrl("example.com"), "https://example.com");
-  assert.equal(normalizeUrl("data:text/html,<h1>Hi</h1>"), "data:text/html,<h1>Hi</h1>");
+  assert.equal(normalizeUrl("about:blank"), "about:blank");
   assert.equal(normalizeUrl("opencrew release notes"), "https://www.google.com/search?q=opencrew%20release%20notes");
+  assert.throws(() => normalizeUrl("file:///etc/passwd"), /Only HTTP\(S\)/);
+  assert.throws(() => normalizeUrl("data:text/html,<h1>Hi</h1>"), /Only HTTP\(S\)/);
+  assert.throws(() => normalizeUrl("javascript:alert(1)"), /Only HTTP\(S\)/);
   assert.equal(normalizeUrl(""), "about:blank");
 });
 
-test("chromium resolver finds the npm-bundled browser on this machine", async () => {
+test("bundled Chromium recommendations cannot disable web security or sandboxing", () => {
+  const safe = secureChromiumRecommendedArgs([
+    "--disable-web-security",
+    "--allow-running-insecure-content",
+    "--disable-site-isolation-trials",
+    "--disable-features=IsolateOrigins,site-per-process",
+    "--enable-features=SharedArrayBuffer",
+    "--no-sandbox",
+    "--disable-setuid-sandbox",
+    "--remote-debugging-address=0.0.0.0",
+    "--remote-debugging-port=9222",
+    "--user-data-dir=/tmp/attacker-profile",
+    "--font-render-hinting=none",
+  ]);
+  assert.deepEqual(safe, ["--font-render-hinting=none"]);
+  assert.throws(() => secureChromiumRecommendedArgs([], true), /Refusing to launch Chromium as root/);
+});
+
+test("chromium resolver finds the npm-bundled browser and provisions its Linux runtime libraries", async () => {
   const resolved = await resolveChromium();
   assert.ok(resolved, "expected a Chromium executable (system or @sparticuz/chromium)");
   assert.ok(resolved.executable.length > 0);
   assert.ok(findSystemChromium() === null || typeof findSystemChromium() === "string");
+  if (process.platform === "linux" && resolved.executable === join(tmpdir(), "chromium")) {
+    const libDir = resolved.env.LD_LIBRARY_PATH?.split(":")[0];
+    assert.ok(libDir?.endsWith(join("al2023", "lib")), "expected the bundled AL2023 library directory in LD_LIBRARY_PATH");
+    assert.ok(existsSync(join(libDir!, "libnspr4.so")), "expected libnspr4.so to be extracted beside bundled Chromium");
+  }
 });
 
 test("codex mcp args produce config overrides with quoted env keys", () => {

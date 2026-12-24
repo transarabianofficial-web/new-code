@@ -1,4 +1,5 @@
 import type { ProviderId } from "./providers";
+import type { SkillLearnRequest } from "./skills";
 import type { BrowserStatus, BrowserTab, BrowserFrame, BrowserViewport } from "./browser";
 import type {
   ActivityEvent,
@@ -32,7 +33,7 @@ export type ClientRequest =
   | { type: "hello"; clientId?: string }
   | { type: "snapshot" }
   | { type: "agent.create"; input: Partial<Agent> & { name: string } }
-  | { type: "agent.update"; id: string; patch: Partial<Agent> }
+  | { type: "agent.update"; id: string; patch: Partial<Omit<Agent, "workSchedule">> & { workSchedule?: NonNullable<Agent["workSchedule"]> | null } }
   | { type: "agent.delete"; id: string }
   | { type: "agent.start"; id: string }
   | { type: "agent.stop"; id: string }
@@ -41,6 +42,7 @@ export type ClientRequest =
   | { type: "conversation.markRead"; id: string }
   | { type: "thread.create"; agentId: string; text: string }
   | { type: "usage.report"; days?: number; agentId?: string }
+  | { type: "system.resources" }
   | { type: "library.list"; category?: string; agentId?: string; query?: string }
   | { type: "library.folder"; agentId: string; name: string }
   | { type: "profile.update"; patch: Partial<Pick<UserProfile, "name" | "handle" | "avatar" | "licensePlan">> }
@@ -56,7 +58,7 @@ export type ClientRequest =
   | { type: "task.cancel"; id: string }
   | { type: "task.retry"; id: string }
   | { type: "workflow.create"; input: Partial<Workflow> & { name: string } }
-  | { type: "workflow.update"; id: string; patch: Partial<Workflow> }
+  | { type: "workflow.update"; id: string; patch: Partial<Omit<Workflow, "schedule">> & { schedule?: string | null } }
   | { type: "workflow.delete"; id: string }
   | { type: "workflow.run"; id: string }
   | { type: "workflow.approve"; runId: string; approved: boolean }
@@ -94,7 +96,8 @@ export type ClientRequest =
   | { type: "workspace.files"; agentId: string; path?: string }
   | { type: "workspace.read"; agentId: string; path: string }
   | { type: "skill.upsert"; skill: Partial<Skill> & { name: string } }
-  | { type: "skill.generate"; goal: string; agentId?: string; agentIds?: string[]; assignToAll?: boolean; targetApps?: string[] }
+  | { type: "skill.generate"; goal: string; targetApps?: string[] }
+  | SkillLearnRequest
   | { type: "skill.assign"; skillId: string; agentIds: string[] }
   | {
       type: "skill.importFile";
@@ -151,6 +154,7 @@ export type ClientRequest =
     }
   | { type: "team.removeMember"; teamId: string; agentId: string }
   | { type: "team.run"; teamId: string; goal: string; maxRounds?: number }
+  | { type: "team.stageDecision"; runId: string; decision: "approve" | "revise" | "submit-performance" | "cancel"; feedback?: string }
   | { type: "team.cancelRun"; runId: string }
   | {
       type: "team.discuss";
@@ -168,7 +172,9 @@ export type ClientRequest =
   | {
       type: "skill.importFromUrl";
       url: string;
+      /** @deprecated Legacy context only; imports are saved for review and this field is ignored. */
       teamId?: string;
+      /** @deprecated Imports never equip teammates; review first, then assign separately in Skills. */
       agentIds?: string[];
       category?: Skill["category"];
     }

@@ -5,6 +5,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { dataPaths } from "../paths";
+import { secureRoot } from "../secure-fs";
 
 const execFileAsync = promisify(execFile);
 
@@ -127,16 +128,15 @@ async function resolveAssetFromManifestOrGitHub(
 }
 
 async function locateExtractedBinary(rootDir: string, binName: string): Promise<string | null> {
-  const direct = path.join(rootDir, binName);
-  if (fs.existsSync(direct)) return direct;
-  const entries = await fsp.readdir(rootDir, { withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    if (entry.isDirectory()) {
-      const nested = await locateExtractedBinary(path.join(rootDir, entry.name), binName);
-      if (nested) return nested;
-    }
+  const runtimeFs = secureRoot(rootDir);
+  try {
+    const direct = await runtimeFs.stat(binName);
+    if ((direct.mode & 0o170000) === 0o100000) return binName;
+  } catch {
+    // Search nested directories below the already-opened root handle.
   }
-  return null;
+  const entries = await runtimeFs.walkDirectory(".", { maxDepth: 64 }).catch(() => []);
+  return entries.find((entry) => !entry.isDirectory && entry.name === binName)?.path ?? null;
 }
 
 /**
@@ -210,13 +210,14 @@ export async function provisionOpenCode(opts: ProvisionOpenCodeOptions = {}): Pr
     await execFileAsync("tar", ["-xf", archivePath, "-C", tmpDir]);
     await fsp.unlink(archivePath).catch(() => undefined);
 
+    const extractionFs = secureRoot(tmpDir);
     const extracted = await locateExtractedBinary(tmpDir, binName);
     if (!extracted) {
       throw new Error(`Extracted archive did not contain ${binName}`);
     }
     const stagedBin = path.join(tmpDir, binName);
-    if (extracted !== stagedBin) {
-      await fsp.rename(extracted, stagedBin);
+    if (extracted !== binName) {
+      await extractionFs.rename(extracted, binName);
     }
 
     if (process.platform !== "win32") {

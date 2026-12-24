@@ -12,6 +12,11 @@
  *   OPENCREW_AGENT_ID       agent that owns tabs created by this MCP client
  */
 import { createInterface } from "node:readline";
+import {
+  fetchOpenMeteoForecast,
+  fetchRestCountriesProfile,
+  fetchWorldBankIndicator,
+} from "@opencrew/core";
 
 const baseUrl = (process.env.OPENCREW_BROWSER_URL ?? "http://127.0.0.1:4777").replace(/\/$/, "");
 const token = process.env.OPENCREW_BROWSER_TOKEN ?? "";
@@ -148,6 +153,46 @@ const TOOLS: ToolDef[] = [
     description: "Report whether the virtual browser is running and which browser executable it uses.",
     inputSchema: { type: "object", properties: {} },
   },
+  {
+    name: "openmeteo_forecast",
+    description: "Get a read-only weather forecast from Open-Meteo for supplied coordinates. The free/open-access service is non-commercial only, with limits below 10,000 API calls/day, 5,000/hour, and 600/minute per IP and application; requests with many variables can count as multiple calls; this client does not cache or deduplicate requests and does not enforce quotas locally or across instances, so track aggregate weighted usage where deployments share limits. Open-Meteo's privacy notice says troubleshooting logs may include coordinates and are deleted after 90 days. Confirm before sending a precise/private location. The public service has no uptime or uninterrupted-availability guarantee; no retries are attempted. Results include API docs, terms, pricing, CC BY 4.0 attribution, and source links. Does not geocode or accept arbitrary URLs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        latitude: { type: "number", minimum: -90, maximum: 90, description: "Latitude in decimal degrees. Coordinates are sent to Open-Meteo and may appear in troubleshooting logs retained for up to 90 days; ask before sending a precise/private location and never infer it from profile context." },
+        longitude: { type: "number", minimum: -180, maximum: 180, description: "Longitude in decimal degrees; sent with latitude to the external provider." },
+        forecastDays: { type: "integer", minimum: 1, maximum: 7, default: 3, description: "Number of forecast days (1–7; default 3)." },
+      },
+      required: ["latitude", "longitude"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "public_api_country_profile",
+    description: "Look up a small, read-only REST Countries profile using only an ISO-2 or ISO-3 country code. Fixed HTTPS host; sends only the code; directory-listed keyless API, but quotas, privacy, license and current terms are not independently verified. No retries, polling, arbitrary URLs, or consequential decisions.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        countryCode: { type: "string", pattern: "^[A-Za-z]{2,3}$", description: "ISO-2 or ISO-3 country code, such as LK or LKA. The code is sent to restcountries.com." },
+      },
+      required: ["countryCode"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "public_api_world_bank_indicator",
+    description: "Fetch up to 20 read-only World Bank Open Data observations for one ISO-3 country and indicator ID. Fixed HTTPS host and server-side request; directory-listed as keyless. Values can be missing/revised; verify definitions, units, periods and terms. No retries, polling, arbitrary URLs, or financial advice.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        countryCode: { type: "string", pattern: "^[A-Za-z]{3}$", description: "Three-letter ISO country code such as LKA." },
+        indicatorId: { type: "string", pattern: "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$", description: "Dot-separated World Bank indicator ID, e.g. SP.POP.TOTL." },
+        observationCount: { type: "integer", minimum: 1, maximum: 20, default: 10, description: "Maximum dated observations to request." },
+      },
+      required: ["countryCode", "indicatorId"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 const TOOLS_BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));
@@ -179,6 +224,12 @@ function text(value: unknown): ToolResult {
 
 async function callTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
   switch (name) {
+    case "openmeteo_forecast":
+      return text(await fetchOpenMeteoForecast(args));
+    case "public_api_country_profile":
+      return text(await fetchRestCountriesProfile(args));
+    case "public_api_world_bank_indicator":
+      return text(await fetchWorldBankIndicator(args));
     case "browser_status":
       return text(await api("/status"));
     case "browser_open": {
