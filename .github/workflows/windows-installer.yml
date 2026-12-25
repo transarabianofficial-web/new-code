@@ -91,48 +91,71 @@ jobs:
       - name: Install the generated EXE and smoke-test packaged Win32 filesystem support
         shell: pwsh
         run: |
-          $installer = Get-ChildItem -Path ".artifacts/windows/output" -Filter "*.exe" -File |
-            Where-Object { $_.Name -notmatch "uninstaller" } |
-            Select-Object -First 1
-          if (-not $installer) { throw "The Windows installer EXE was not generated." }
-
-          $installDir = Join-Path $env:RUNNER_TEMP "OpenCrew-Installer-Smoke"
-          Start-Process -FilePath $installer.FullName -ArgumentList @("/S", "/D=$installDir") -Wait -NoNewWindow
-          $appExe = Join-Path $installDir "OpenCrew.exe"
-          if (-not (Test-Path $appExe)) { throw "The silent installer did not install OpenCrew.exe." }
-
-          Get-Process -Name "OpenCrew" -ErrorAction SilentlyContinue | Stop-Process -Force
-          $env:ELECTRON_RUN_AS_NODE = "1"
+          $ErrorActionPreference = "Stop"
+          $smokeStage = "Discover generated installer"
           try {
-            $smokeScript = Join-Path $installDir "resources\app.asar\apps\desktop\src\windows-smoke.mjs"
-            & $appExe $smokeScript
-            if ($LASTEXITCODE -ne 0) { throw "Packaged Windows smoke test failed with exit code $LASTEXITCODE." }
+            $installer = Get-ChildItem -Path ".artifacts/windows/output" -Filter "*.exe" -File |
+              Where-Object { $_.Name -notmatch "uninstaller" } |
+              Select-Object -First 1
+            if (-not $installer) { throw "The Windows installer EXE was not generated." }
+
+            $smokeStage = "Run silent installer"
+            $installDir = Join-Path $env:RUNNER_TEMP "OpenCrew-Installer-Smoke"
+            Start-Process -FilePath $installer.FullName -ArgumentList @("/S", "/D=$installDir") -Wait -NoNewWindow
+            $appExe = Join-Path $installDir "OpenCrew.exe"
+            if (-not (Test-Path $appExe)) { throw "The silent installer did not install OpenCrew.exe." }
+
+            Get-Process -Name "OpenCrew" -ErrorAction SilentlyContinue | Stop-Process -Force
+            $smokeStage = "Run packaged Win32 filesystem smoke"
+            $env:ELECTRON_RUN_AS_NODE = "1"
+            try {
+              $smokeScript = Join-Path $installDir "resources\app.asar\apps\desktop\src\windows-smoke.mjs"
+              & $appExe $smokeScript
+              $filesystemExitCode = $LASTEXITCODE
+              if ($filesystemExitCode -ne 0) { throw "Packaged Windows smoke test failed with exit code $filesystemExitCode." }
+            } finally {
+              Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+            }
+
+            $smokeStage = "Start installed desktop app"
+            $env:OPENCREW_PORT = "47891"
+            $env:OPENCREW_DATA_DIR = Join-Path $env:RUNNER_TEMP "OpenCrew-Desktop-Smoke-Data"
+            $desktopProcess = Start-Process -FilePath $appExe -PassThru
+            try {
+              $smokeStage = "Wait for local API health"
+              $deadline = (Get-Date).AddSeconds(45)
+              $health = $null
+              while ((Get-Date) -lt $deadline) {
+                if ($desktopProcess.HasExited) { throw "OpenCrew exited before its local server became healthy." }
+                try {
+                  $health = Invoke-RestMethod -Uri "http://127.0.0.1:47891/api/health" -TimeoutSec 2
+                  break
+                } catch {
+                  Start-Sleep -Seconds 1
+                }
+              }
+              if (-not $health -or -not $health.ok) { throw "The installed desktop app did not serve a healthy local API." }
+              $smokeStage = "Verify packaged web UI"
+              $html = Invoke-WebRequest -Uri "http://127.0.0.1:47891/" -TimeoutSec 5
+              if ($html.StatusCode -ne 200 -or $html.Content -notmatch "OpenCrew") {
+                throw "The installed desktop app did not serve the packaged web UI."
+              }
+            } finally {
+              if (-not $desktopProcess.HasExited) { Stop-Process -Id $desktopProcess.Id -Force }
+              Remove-Item Env:OPENCREW_PORT -ErrorAction SilentlyContinue
+              Remove-Item Env:OPENCREW_DATA_DIR -ErrorAction SilentlyContinue
+            }
+          } catch {
+            $detail = "Stage: $smokeStage`n$($_.Exception.ToString())`n$($_.ScriptStackTrace)"
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## Packaged Windows smoke failure"
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```text'
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $detail
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+            $diagnostics = $detail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Packaged Windows smoke diagnostics::$diagnostics"
+            throw
           } finally {
             Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-          }
-
-          $env:OPENCREW_PORT = "47891"
-          $env:OPENCREW_DATA_DIR = Join-Path $env:RUNNER_TEMP "OpenCrew-Desktop-Smoke-Data"
-          $desktopProcess = Start-Process -FilePath $appExe -PassThru
-          try {
-            $deadline = (Get-Date).AddSeconds(45)
-            $health = $null
-            while ((Get-Date) -lt $deadline) {
-              if ($desktopProcess.HasExited) { throw "OpenCrew exited before its local server became healthy." }
-              try {
-                $health = Invoke-RestMethod -Uri "http://127.0.0.1:47891/api/health" -TimeoutSec 2
-                break
-              } catch {
-                Start-Sleep -Seconds 1
-              }
-            }
-            if (-not $health -or -not $health.ok) { throw "The installed desktop app did not serve a healthy local API." }
-            $html = Invoke-WebRequest -Uri "http://127.0.0.1:47891/" -TimeoutSec 5
-            if ($html.StatusCode -ne 200 -or $html.Content -notmatch "OpenCrew") {
-              throw "The installed desktop app did not serve the packaged web UI."
-            }
-          } finally {
-            if (-not $desktopProcess.HasExited) { Stop-Process -Id $desktopProcess.Id -Force }
             Remove-Item Env:OPENCREW_PORT -ErrorAction SilentlyContinue
             Remove-Item Env:OPENCREW_DATA_DIR -ErrorAction SilentlyContinue
           }
