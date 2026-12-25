@@ -132,7 +132,7 @@ test("Groq and Cloudflare account credentials are selected for actual agent HTTP
     }
   } finally {
     globalThis.fetch = originalFetch;
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
