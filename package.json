@@ -19,7 +19,7 @@
     "cli": "npm run start --workspace apps/cli",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "setup": "node scripts/setup.mjs",
-    "test": "node --import tsx --test packages/core/test/*.test.ts apps/server/test/*.test.ts apps/web/test/*.test.ts",
+    "test": "node --import tsx --test packages/core/test/*.test.ts apps/server/test/*.test.ts apps/web/test/*.test.ts apps/desktop/test/*.test.mjs",
     "dev:web": "npm run dev --workspace apps/web",
     "demo": "PATH=\"$PATH:$PWD/scripts/fixtures/bin\" OPENCREW_DATA_DIR=\"${OPENCREW_DATA_DIR:-$PWD/.demo-data}\" node --import tsx apps/server/src/index.ts",
     "demo:seed": "node scripts/seed-demo.mjs"
