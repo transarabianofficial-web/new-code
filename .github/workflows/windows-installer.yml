@@ -108,6 +108,9 @@ jobs:
             Get-Process -Name "OpenCrew" -ErrorAction SilentlyContinue | Stop-Process -Force
             $smokeStage = "Run packaged Win32 filesystem smoke"
             $env:ELECTRON_RUN_AS_NODE = "1"
+            $smokeEsbuild = Join-Path $installDir "resources\app.asar.unpacked\node_modules\@esbuild\win32-x64\esbuild.exe"
+            if (-not (Test-Path $smokeEsbuild)) { throw "The packaged esbuild executable was not unpacked: $smokeEsbuild" }
+            $env:ESBUILD_BINARY_PATH = $smokeEsbuild
             try {
               $smokeScript = Join-Path $installDir "resources\app.asar\apps\desktop\src\windows-smoke.mjs"
               $smokeStdout = Join-Path $env:RUNNER_TEMP "opencrew-packaged-smoke.stdout.log"
@@ -122,6 +125,7 @@ jobs:
               }
             } finally {
               Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+              Remove-Item Env:ESBUILD_BINARY_PATH -ErrorAction SilentlyContinue
             }
 
             $smokeStage = "Start installed desktop app"
@@ -163,6 +167,7 @@ jobs:
             throw
           } finally {
             Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+            Remove-Item Env:ESBUILD_BINARY_PATH -ErrorAction SilentlyContinue
             Remove-Item Env:OPENCREW_PORT -ErrorAction SilentlyContinue
             Remove-Item Env:OPENCREW_DATA_DIR -ErrorAction SilentlyContinue
           }

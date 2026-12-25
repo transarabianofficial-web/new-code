@@ -25,7 +25,7 @@ files:
 asar: true
 asarUnpack:
   - '**/*.node'
-  - '**/esbuild.exe'
+  - 'node_modules/@esbuild/win32-x64/**'
 
 electronVersion: 45.6.0
 npmRebuild: false
