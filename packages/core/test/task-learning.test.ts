@@ -39,7 +39,8 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 if (args.includes("--version")) { console.log("1.0.0-test"); process.exit(0); }
 if (args[0] === "run") {
-  fs.appendFileSync(${JSON.stringify(promptLog)}, (args.at(-1) || "") + "<<<TASK_PROMPT_END>>>");
+  const prompt = process.platform === "win32" ? (fs.readFileSync(0, "utf8") || args.at(-1) || "") : (args.at(-1) || "");
+  fs.appendFileSync(${JSON.stringify(promptLog)}, prompt + "<<<TASK_PROMPT_END>>>");
   console.log(JSON.stringify({ type: "text", part: { text: ${JSON.stringify(response)} }, sessionID: "session-task-learning" }));
   process.exit(0);
 }

@@ -51,10 +51,15 @@ export class OpenCodeAdapter implements ProviderAdapter {
     if (ctx.agent.autoApprove) args.push("--auto");
     if (ctx.agent.reasoningEffort) args.push("--variant", ctx.agent.reasoningEffort);
     args.push(...ctx.agent.extraArgs);
-    args.push(ctx.prompt);
+    const promptViaStdin =
+      process.platform === "win32" &&
+      /\.(?:cmd|bat)$/i.test(binary) &&
+      /[\r\n]/.test(ctx.prompt);
+    if (!promptViaStdin) args.push(ctx.prompt);
     return {
       command: binary,
       args,
+      ...(promptViaStdin ? { stdin: ctx.prompt } : {}),
       parseLine: (line, emit) => parseOpenCodeLine(line, emit),
       parseFinal: (stdout, emit) => parseOpenCodeFinal(stdout, emit),
     };
