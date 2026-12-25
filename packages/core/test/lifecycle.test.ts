@@ -172,7 +172,14 @@ test("stopping a running agent marks task cancelled and agent stopped", async ()
     runtime.stopAgent(agent.id);
     await new Promise((r) => setTimeout(r, 400));
     const task = store.tasks.at(-1);
-    assert.equal(task?.status, "cancelled", `Unexpected task state: ${task?.error ?? task?.status ?? "missing task"}`);
+    const resultMessage = task?.resultMessageId
+      ? store.messages.find((candidate) => candidate.id === task.resultMessageId)
+      : undefined;
+    assert.equal(
+      task?.status,
+      "cancelled",
+      `Unexpected task state: ${task?.error ?? task?.status ?? "missing task"}; output=${resultMessage?.text ?? "none"}; steps=${JSON.stringify(resultMessage?.steps ?? [])}`,
+    );
     assert.equal(store.agent(agent.id)?.status, "stopped");
   } finally {
     restore();
@@ -188,7 +195,11 @@ test("completed turn marks task done and keeps early-stop flag", async () => {
     await new Promise((r) => setTimeout(r, 900));
     const task = store.tasks.at(-1);
     const message = store.messages.filter((m) => m.role === "agent").at(-1);
-    assert.equal(task?.status, "done", `Unexpected task state: ${task?.error ?? task?.status ?? "missing task"}`);
+    assert.equal(
+      task?.status,
+      "done",
+      `Unexpected task state: ${task?.error ?? task?.status ?? "missing task"}; output=${message?.text ?? "none"}; steps=${JSON.stringify(message?.steps ?? [])}`,
+    );
     assert.equal(message?.stoppedEarly, true);
     assert.ok(message?.text.includes("Would you like me to continue?"));
   } finally {

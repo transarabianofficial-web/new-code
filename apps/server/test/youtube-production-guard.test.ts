@@ -70,6 +70,6 @@ test("generic thread and task routes cannot bypass the YouTube approval pipeline
     else process.env.OPENCREW_DATA_DIR = previousDataDir;
     // Store writes are debounced; let its pending atomic temp-file write finish before cleanup.
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 150));
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

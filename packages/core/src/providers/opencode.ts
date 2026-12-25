@@ -207,6 +207,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
     if (!text && result.stdout) {
       invocation.parseFinal?.(result.stdout, emit);
     }
+    if (result.exitCode !== 0 && !lastError && result.stderr.trim()) {
+      lastError = result.stderr.slice(-500);
+    }
     if (!text && result.stderr && result.exitCode !== 0) {
       text = lastError || result.stderr.slice(-2_000);
     }
