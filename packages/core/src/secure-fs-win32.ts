@@ -39,9 +39,6 @@ const FILE_RENAME_INFORMATION_CLASS = 10;
 const FILE_DISPOSITION_INFORMATION_CLASS = 13;
 const STATUS_NO_MORE_FILES = 0x8000_0006;
 const STATUS_BUFFER_OVERFLOW = 0x8000_0005;
-const O_RDONLY = 0;
-const O_RDWR = 2;
-const O_BINARY = 0x8000;
 const FILETIME_TO_UNIX_EPOCH_TICKS = 116_444_736_000_000_000n;
 const WINDOWS_MAX_RELATIVE_PATH_UNITS = 32_767;
 const WINDOWS_MAX_COMPONENT_UNITS = 255;
@@ -52,6 +49,7 @@ const NATIVE_DIRECTORY_ACCESS =
   FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
 
 type Handle = bigint;
+type AsyncNativeFunction = ((...args: any[]) => any) & { async: (...args: any[]) => void };
 type NativeApi = {
   createFile: (...args: any[]) => any;
   closeHandle: (...args: any[]) => any;
@@ -60,7 +58,8 @@ type NativeApi = {
   getFinalPath: (...args: any[]) => any;
   setFilePointer: (...args: any[]) => any;
   setEndOfFile: (...args: any[]) => any;
-  openOsHandle: (...args: any[]) => any;
+  readFile: AsyncNativeFunction;
+  writeFile: AsyncNativeFunction;
   ntCreateFile: (...args: any[]) => any;
   ntQueryDirectoryFile: (...args: any[]) => any;
   ntSetInformationFile: (...args: any[]) => any;
@@ -81,7 +80,6 @@ function api(): NativeApi {
   const koffi = koffiModule ??= requireFromHere("koffi") as KoffiModule;
   const kernel = koffi.load("kernel32.dll");
   const ntdll = koffi.load("ntdll.dll");
-  const ucrt = koffi.load("ucrtbase.dll");
   nativeApi = {
     createFile: kernel.func("void * __stdcall CreateFileW(const char16_t *name, uint32_t access, uint32_t share, void *security, uint32_t disposition, uint32_t flags, void *templateHandle)"),
     closeHandle: kernel.func("bool __stdcall CloseHandle(void *handle)"),
@@ -90,7 +88,8 @@ function api(): NativeApi {
     getFinalPath: kernel.func("uint32_t __stdcall GetFinalPathNameByHandleW(void *handle, void *buffer, uint32_t bufferSize, uint32_t flags)"),
     setFilePointer: kernel.func("bool __stdcall SetFilePointerEx(void *handle, int64_t distance, void *newPosition, uint32_t moveMethod)"),
     setEndOfFile: kernel.func("bool __stdcall SetEndOfFile(void *handle)"),
-    openOsHandle: ucrt.func("__cdecl", "_open_osfhandle", "int", ["int64_t", "int"]),
+    readFile: kernel.func("bool __stdcall ReadFile(void *handle, _Out_ void *buffer, uint32_t bytesToRead, _Out_ uint32_t *bytesRead, void *overlapped)") as AsyncNativeFunction,
+    writeFile: kernel.func("bool __stdcall WriteFile(void *handle, const void *buffer, uint32_t bytesToWrite, _Out_ uint32_t *bytesWritten, void *overlapped)") as AsyncNativeFunction,
     ntCreateFile: ntdll.func("int32_t __stdcall NtCreateFile(void *fileHandle, uint32_t desiredAccess, void *objectAttributes, void *ioStatusBlock, void *allocationSize, uint32_t fileAttributes, uint32_t shareAccess, uint32_t createDisposition, uint32_t createOptions, void *eaBuffer, uint32_t eaLength)"),
     ntQueryDirectoryFile: ntdll.func("int32_t __stdcall NtQueryDirectoryFile(void *handle, void *event, void *apcRoutine, void *apcContext, void *ioStatusBlock, void *fileInformation, uint32_t length, int informationClass, uint8_t returnSingleEntry, void *fileName, uint8_t restartScan)"),
     ntSetInformationFile: ntdll.func("int32_t __stdcall NtSetInformationFile(void *handle, void *ioStatusBlock, void *fileInformation, uint32_t length, int informationClass)"),
@@ -128,6 +127,15 @@ function fail(action: string): never {
 function failNt(status: number, action: string): never {
   const errorCode = Number(api().ntStatusToDosError(status));
   throw win32Error(errorCode, action);
+}
+
+function callAsync<T>(nativeFunction: AsyncNativeFunction, ...args: any[]): Promise<T> {
+  return new Promise((resolve, reject) => {
+    nativeFunction.async(...args, (error: unknown, result: T) => {
+      if (error) reject(error);
+      else resolve(result);
+    });
+  });
 }
 
 function isNotFound(error: unknown): boolean {
@@ -211,7 +219,6 @@ export class Win32SecureRoot {
   readonly raceSafe = true;
   readonly #rootFinalPath: string;
   readonly #rootIdentity: string;
-  readonly #descriptorParents = new Map<number, Handle[]>();
 
   constructor(root: string) {
     if (process.platform !== "win32" || process.arch !== "x64") {
@@ -280,7 +287,12 @@ export class Win32SecureRoot {
     }
   }
 
-  openRead(local: string): number {
+  async readText(local: string): Promise<string> {
+    return (await this.readBuffer(local)).toString("utf8");
+  }
+
+  async readBuffer(local: string, maxBytes = Number.MAX_SAFE_INTEGER): Promise<Buffer> {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new Error("Invalid maximum file size");
     const { parentHandle, leaf, handles } = this.#openParent(local);
     let handle: Handle | undefined;
     try {
@@ -294,34 +306,31 @@ export class Win32SecureRoot {
         "openRead",
       );
       this.#assertRegularFile(handle, "openRead");
-      const fd = this.#toFd(handle, O_RDONLY | O_BINARY);
-      handle = undefined;
-      this.#descriptorParents.set(fd, handles);
-      return fd;
-    } catch (error) {
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      while (true) {
+        const buffer = Buffer.alloc(256 * 1024);
+        const bytesRead = Buffer.alloc(4);
+        const success = await callAsync<boolean>(api().readFile, handle, buffer, buffer.length, bytesRead, null);
+        if (!success) throw new Error("EIO: ReadFile failed for a secure Windows file");
+        const count = bytesRead.readUInt32LE(0);
+        if (count === 0) break;
+        if (count > maxBytes - totalBytes) throw new Error("File exceeds the allowed read size");
+        chunks.push(buffer.subarray(0, count));
+        totalBytes += count;
+      }
+      return Buffer.concat(chunks, totalBytes);
+    } finally {
       if (handle !== undefined) this.#close(handle);
       this.#closeMany(handles);
-      throw error;
     }
   }
 
-  openWrite(local: string, create = true, truncate = true, append = false, mode = 0o644): number {
-    void mode;
+  async writeFile(local: string, data: string | Buffer, createOnly = false): Promise<void> {
     const { parentHandle, leaf, handles } = this.#openParent(local);
     let handle: Handle | undefined;
     try {
-      try {
-        handle = this.#openRelativeObject(
-          parentHandle,
-          leaf,
-          GENERIC_FILE_READ_WRITE_SYNC,
-          FILE_OPEN,
-          FILE_ATTRIBUTE_NORMAL,
-          FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT,
-          "openWrite",
-        );
-      } catch (error) {
-        if (!create || !isNotFound(error)) throw error;
+      if (createOnly) {
         handle = this.#openRelativeObject(
           parentHandle,
           leaf,
@@ -329,35 +338,52 @@ export class Win32SecureRoot {
           FILE_CREATE,
           FILE_ATTRIBUTE_NORMAL,
           FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT,
-          "create secure file",
+          "create secure file exclusively",
         );
+      } else {
+        try {
+          handle = this.#openRelativeObject(
+            parentHandle,
+            leaf,
+            GENERIC_FILE_READ_WRITE_SYNC,
+            FILE_OPEN,
+            FILE_ATTRIBUTE_NORMAL,
+            FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT,
+            "openWrite",
+          );
+        } catch (error) {
+          if (!isNotFound(error)) throw error;
+          handle = this.#openRelativeObject(
+            parentHandle,
+            leaf,
+            GENERIC_FILE_READ_WRITE_SYNC,
+            FILE_CREATE,
+            FILE_ATTRIBUTE_NORMAL,
+            FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT,
+            "create secure file",
+          );
+        }
       }
       this.#assertRegularFile(handle, "openWrite");
-      if (truncate) {
-        const native = api();
-        if (!native.setFilePointer(handle, 0n, null, 0) || !native.setEndOfFile(handle)) {
-          fail("truncate secure file");
-        }
-      } else if (append) {
-        const native = api();
-        if (!native.setFilePointer(handle, 0n, null, 2)) fail("seek secure file");
+      const native = api();
+      if (!native.setFilePointer(handle, 0n, null, 0) || !native.setEndOfFile(handle)) {
+        fail("truncate secure file");
       }
-      const fd = this.#toFd(handle, O_RDWR | O_BINARY);
-      handle = undefined;
-      this.#descriptorParents.set(fd, handles);
-      return fd;
-    } catch (error) {
+      const buffer = typeof data === "string" ? Buffer.from(data) : data;
+      let offset = 0;
+      while (offset < buffer.length) {
+        const chunk = buffer.subarray(offset, Math.min(offset + 256 * 1024, buffer.length));
+        const bytesWritten = Buffer.alloc(4);
+        const success = await callAsync<boolean>(native.writeFile, handle, chunk, chunk.length, bytesWritten, null);
+        if (!success) throw new Error("EIO: WriteFile failed for a secure Windows file");
+        const count = bytesWritten.readUInt32LE(0);
+        if (count === 0) throw new Error("EIO: WriteFile made no progress for a secure Windows file");
+        offset += count;
+      }
+    } finally {
       if (handle !== undefined) this.#close(handle);
       this.#closeMany(handles);
-      throw error;
     }
-  }
-
-  releaseDescriptor(fd: number): void {
-    const handles = this.#descriptorParents.get(fd);
-    if (!handles) return;
-    this.#descriptorParents.delete(fd);
-    this.#closeMany(handles);
   }
 
   #entryMetadata(local: string): HandleMetadata {
@@ -424,15 +450,15 @@ export class Win32SecureRoot {
     return output;
   }
 
-  rename(source: string, destination: string): void {
+  async rename(source: string, destination: string): Promise<void> {
     this.#move(source, destination, true);
   }
 
-  renameNoReplace(source: string, destination: string): void {
+  async renameNoReplace(source: string, destination: string): Promise<void> {
     this.#move(source, destination, false);
   }
 
-  unlink(local: string): void {
+  async unlink(local: string): Promise<void> {
     const { parentHandle, leaf, handles } = this.#openParent(local);
     let handle: Handle | undefined;
     try {
@@ -464,17 +490,17 @@ export class Win32SecureRoot {
       throw error;
     }
     if (metadata.isReparsePoint || !metadata.isDirectory) {
-      this.#deleteFileEntry(local);
+      await this.#deleteFileEntry(local);
       return;
     }
     if (recursive) {
       for (const entry of this.#listDirectory(local, true)) {
         const child = local === "." ? entry.name : `${local}/${entry.name}`;
-        if (entry.isReparsePoint) this.#deleteFileEntry(child);
+        if (entry.isReparsePoint) await this.#deleteFileEntry(child);
         else await this.rm(child, true, force);
       }
     }
-    this.#deleteFileEntry(local);
+    await this.#deleteFileEntry(local);
   }
 
   #move(source: string, destination: string, replaceExisting: boolean): void {
@@ -506,7 +532,7 @@ export class Win32SecureRoot {
     }
   }
 
-  #deleteFileEntry(local: string): void {
+  async #deleteFileEntry(local: string): Promise<void> {
     const { parentHandle, leaf, handles } = this.#openParent(local);
     let handle: Handle | undefined;
     try {
@@ -841,12 +867,6 @@ export class Win32SecureRoot {
       fail(`CreateFileW(${basename(path)})`);
     }
     return handle;
-  }
-
-  #toFd(handle: Handle, flags: number): number {
-    const fd = Number(api().openOsHandle(handle, flags));
-    if (fd < 0) throw new Error("Could not transfer the secure Windows file handle to Node.js");
-    return fd;
   }
 
   #close(handle: Handle): void {

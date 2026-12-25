@@ -185,42 +185,34 @@ export class SecureRoot {
   async readText(candidate: string): Promise<string> {
     const local = this.relativePath(candidate);
     if (!local || local === ".") throw new Error("Path is outside the secure root");
-    const fd = this.#openRead(local);
+    if (this.#windows) return this.#windows.readText(local);
+    const fd = this.#native.openRead(local);
     const stream = createReadStream(this.path, { fd, encoding: "utf8", autoClose: true });
-    const closed = this.#releaseDescriptorOnClose(stream, fd);
     const chunks: string[] = [];
-    try {
-      for await (const chunk of stream) chunks.push(String(chunk));
-      return chunks.join("");
-    } finally {
-      await closed;
-    }
+    for await (const chunk of stream) chunks.push(String(chunk));
+    return chunks.join("");
   }
 
   async readBuffer(candidate: string, maxBytes = Number.MAX_SAFE_INTEGER): Promise<Buffer> {
     const local = this.relativePath(candidate);
     if (!local || local === ".") throw new Error("Path is outside the secure root");
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new Error("Invalid maximum file size");
+    if (this.#windows) return this.#windows.readBuffer(local, maxBytes);
 
-    const fd = this.#openRead(local);
+    const fd = this.#native.openRead(local);
     const stream = createReadStream(this.path, { fd, autoClose: true });
-    const closed = this.#releaseDescriptorOnClose(stream, fd);
     const chunks: Buffer[] = [];
     let length = 0;
-    try {
-      for await (const chunk of stream) {
-        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        if (buffer.length > maxBytes - length) {
-          stream.destroy();
-          throw new Error("File exceeds the allowed read size");
-        }
-        chunks.push(buffer);
-        length += buffer.length;
+    for await (const chunk of stream) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      if (buffer.length > maxBytes - length) {
+        stream.destroy();
+        throw new Error("File exceeds the allowed read size");
       }
-      return Buffer.concat(chunks, length);
-    } finally {
-      await closed;
+      chunks.push(buffer);
+      length += buffer.length;
     }
+    return Buffer.concat(chunks, length);
   }
 
   async stat(candidate: string): Promise<SecureFileStat> {
@@ -260,33 +252,6 @@ export class SecureRoot {
     } finally {
       closeSync(rootFd);
     }
-  }
-
-  #openRead(local: string): number {
-    return this.#windows ? this.#windows.openRead(local) : this.#native.openRead(local);
-  }
-
-  #openWrite(local: string, create: boolean, truncate: boolean, append: boolean, mode: number): number {
-    return this.#windows
-      ? this.#windows.openWrite(local, create, truncate, append, mode)
-      : this.#native.openWrite(local, create, truncate, append, mode);
-  }
-
-  #releaseDescriptor(fd: number): void {
-    this.#windows?.releaseDescriptor(fd);
-  }
-
-  #releaseDescriptorOnClose(
-    stream: { once(event: "close", listener: () => void): unknown },
-    fd: number,
-  ): Promise<void> {
-    if (!this.#windows) return Promise.resolve();
-    return new Promise((resolve) => {
-      stream.once("close", () => {
-        this.#windows?.releaseDescriptor(fd);
-        resolve();
-      });
-    });
   }
 
   #openDirectory(local: string): number {
@@ -406,23 +371,32 @@ export class SecureRoot {
       const temporary = [parent === "." ? "" : parent, `.${basename(local)}.${randomBytes(16).toString("hex")}.tmp`]
         .filter(Boolean)
         .join("/");
-      const fd = this.#openWrite(temporary, true, true, false, mode);
-      try {
-        await writeToDescriptor(this.path, fd, data, () => this.#releaseDescriptor(fd));
-        if (this.#windows) this.#windows.renameNoReplace(temporary, local);
-        else this.#native.renameNoReplace(temporary, local);
-      } catch (error) {
+      if (this.#windows) {
         try {
-          if (this.#windows) this.#windows.unlink(temporary);
-          else this.#native.unlink(temporary);
-        } catch { /* best-effort cleanup */ }
-        throw error;
+          await this.#windows.writeFile(temporary, data, true);
+          await this.#windows.renameNoReplace(temporary, local);
+        } catch (error) {
+          try { await this.#windows.unlink(temporary); } catch { /* best-effort cleanup */ }
+          throw error;
+        }
+      } else {
+        const fd = this.#native.openWrite(temporary, true, true, false, mode);
+        try {
+          await writeToDescriptor(this.path, fd, data);
+          this.#native.renameNoReplace(temporary, local);
+        } catch (error) {
+          try { this.#native.unlink(temporary); } catch { /* best-effort cleanup */ }
+          throw error;
+        }
       }
       return;
     }
 
-    const fd = this.#openWrite(local, true, true, false, mode);
-    await writeToDescriptor(this.path, fd, data, () => this.#releaseDescriptor(fd));
+    if (this.#windows) await this.#windows.writeFile(local, data, false);
+    else {
+      const fd = this.#native.openWrite(local, true, true, false, mode);
+      await writeToDescriptor(this.path, fd, data);
+    }
   }
 
   async copyFrom(
@@ -451,14 +425,14 @@ export class SecureRoot {
     if (!localSource || localSource === "." || !localDestination || localDestination === ".") {
       throw new Error("Rename path is outside the secure root");
     }
-    if (this.#windows) this.#windows.rename(localSource, localDestination);
+    if (this.#windows) await this.#windows.rename(localSource, localDestination);
     else this.#native.rename(localSource, localDestination);
   }
 
   async unlink(candidate: string): Promise<void> {
     const local = this.relativePath(candidate);
     if (!local || local === ".") throw new Error("Path is outside the secure root");
-    if (this.#windows) this.#windows.unlink(local);
+    if (this.#windows) await this.#windows.unlink(local);
     else this.#native.unlink(local);
   }
 
@@ -504,24 +478,7 @@ export function raceSafeFilesystemAvailable(root: string): boolean {
   }
 }
 
-async function writeToDescriptor(
-  rootPath: string,
-  fd: number,
-  data: string | Buffer,
-  onClose?: () => void,
-): Promise<void> {
+async function writeToDescriptor(rootPath: string, fd: number, data: string | Buffer): Promise<void> {
   const output = createWriteStream(rootPath, { fd, autoClose: true });
-  const closed = onClose
-    ? new Promise<void>((resolve) => {
-        output.once("close", () => {
-          onClose();
-          resolve();
-        });
-      })
-    : null;
-  try {
-    await pipeline(Readable.from([data]), output);
-  } finally {
-    if (closed) await closed;
-  }
+  await pipeline(Readable.from([data]), output);
 }
