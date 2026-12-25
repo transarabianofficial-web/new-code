@@ -52,7 +52,7 @@ test("catalog upgrade adds ecosystem skills to existing stores without replacing
   t.after(async () => {
     // Store migrations debounce persistence; let the final migration flush finish before removing its directory.
     await new Promise((resolve) => setTimeout(resolve, 180));
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   const initial = new Store(file);
