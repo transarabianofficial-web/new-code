@@ -26,6 +26,7 @@ asar: true
 asarUnpack:
   - '**/*.node'
   - 'node_modules/@esbuild/**'
+  - 'apps/web/dist/**'
 
 electronVersion: 45.6.0
 npmRebuild: false

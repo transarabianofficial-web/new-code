@@ -160,9 +160,12 @@ jobs:
                 throw "The installed desktop app did not serve a healthy local API.`n$($desktopOutput -join "`n")"
               }
               $smokeStage = "Verify packaged web UI"
-              $html = Invoke-WebRequest -Uri "http://127.0.0.1:47891/" -TimeoutSec 5
+              $html = Invoke-WebRequest -Uri "http://127.0.0.1:47891/" -TimeoutSec 5 -SkipHttpErrorCheck
               if ($html.StatusCode -ne 200 -or $html.Content -notmatch "OpenCrew") {
-                throw "The installed desktop app did not serve the packaged web UI."
+                $desktopOutput = @()
+                if (Test-Path $desktopStdout) { $desktopOutput += Get-Content -Path $desktopStdout -Raw }
+                if (Test-Path $desktopStderr) { $desktopOutput += Get-Content -Path $desktopStderr -Raw }
+                throw "The installed desktop app did not serve the packaged web UI (HTTP $($html.StatusCode)).`nResponse: $($html.Content)`n$($desktopOutput -join "`n")"
               }
             } finally {
               if (-not $desktopProcess.HasExited) { Stop-Process -Id $desktopProcess.Id -Force }

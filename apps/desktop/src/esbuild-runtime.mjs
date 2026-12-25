@@ -25,3 +25,14 @@ export function configurePackagedEsbuildBinary(
   env.ESBUILD_BINARY_PATH = binaryPath;
   return binaryPath;
 }
+
+/** Keep the static web bundle on disk so the handle-based secure filesystem can read it. */
+export function configurePackagedWebDirectory(resourcesPath, { env = process.env } = {}) {
+  if (!resourcesPath || env.OPENCREW_WEB_DIR) return undefined;
+
+  const webDirectory = join(resourcesPath, "app.asar.unpacked", "apps", "web", "dist");
+  if (!existsSync(join(webDirectory, "index.html"))) return undefined;
+
+  env.OPENCREW_WEB_DIR = webDirectory;
+  return webDirectory;
+}

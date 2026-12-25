@@ -1,8 +1,11 @@
-import { configurePackagedEsbuildBinary } from "./esbuild-runtime.mjs";
+import { configurePackagedEsbuildBinary, configurePackagedWebDirectory } from "./esbuild-runtime.mjs";
 
-// Set the unpacked esbuild executable before importing tsx; imports are evaluated before the
-// current module body and tsx starts its esbuild service while registering the TypeScript loader.
-configurePackagedEsbuildBinary(process.resourcesPath);
+// Configure resources that the runtime accesses outside Electron's ASAR-aware fs wrappers.
+const resourcesPath = process.resourcesPath;
+configurePackagedEsbuildBinary(resourcesPath);
+configurePackagedWebDirectory(resourcesPath);
+
+// Dynamic import ensures the executable path is set before tsx loads esbuild.
 const { register } = await import("tsx/esm/api");
 
 // Electron executes this small ESM entrypoint; register tsx before loading the shared
