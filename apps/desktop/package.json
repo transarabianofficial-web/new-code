@@ -9,7 +9,7 @@
     "start": "electron .",
     "typecheck": "tsc --noEmit",
     "stage:windows": "node ../../scripts/stage-windows-desktop.mjs",
-    "build:win": "npm install --prefix ../../.artifacts/windows/app --omit=dev --no-audit --no-fund && electron-builder --projectDir ../../.artifacts/windows/app --config electron-builder.yml --win nsis --x64"
+    "build:win": "npm install --prefix ../../.artifacts/windows/app --omit=dev --no-audit --no-fund && electron-builder --projectDir ../../.artifacts/windows/app --config ../../../apps/desktop/electron-builder.yml --win nsis --x64"
   },
   "dependencies": {
     "@opencrew/contracts": "*",
