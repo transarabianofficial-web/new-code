@@ -1,10 +1,33 @@
 import { createRequire } from "node:module";
-import type { spawn as NodeSpawn } from "node:child_process";
+import type { ChildProcess, spawn as NodeSpawn } from "node:child_process";
 import type { ParsedEvent } from "./types";
 
 // cross-spawn resolves Windows .cmd shims while escaping each argument instead of
 // handing user prompts and extra CLI arguments directly to a shell.
 export const crossSpawn = createRequire(import.meta.url)("cross-spawn") as typeof NodeSpawn;
+
+/** Stop a process and, on Windows, any children started by a .cmd/.bat shim. */
+export function killProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === "win32" && child.pid) {
+    try {
+      const systemRoot = process.env.SystemRoot ?? process.env.WINDIR;
+      const taskkill = systemRoot ? `${systemRoot}\\System32\\taskkill.exe` : "taskkill";
+      const killer = crossSpawn(taskkill, ["/PID", String(child.pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      const fallback = () => { if (!child.killed) child.kill(signal); };
+      killer.once("error", fallback);
+      killer.once("close", (code) => { if (code !== 0) fallback(); });
+      killer.unref();
+      return;
+    } catch {
+      // Fall through to terminating the direct child if taskkill is unavailable.
+    }
+  }
+  child.kill(signal);
+}
 
 export interface SpawnOptions {
   command: string;
@@ -33,6 +56,7 @@ export function spawnLines(options: SpawnOptions): Promise<SpawnResult> {
         cwd: options.cwd,
         env: options.env,
         stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
       });
     } catch (error) {
       options.onStderr(error instanceof Error ? error.message : String(error));
@@ -64,23 +88,26 @@ export function spawnLines(options: SpawnOptions): Promise<SpawnResult> {
       errBuffer = flush(errBuffer + chunk, options.onStderr);
     });
 
+    let forceKillTimer: NodeJS.Timeout | undefined;
     const onAbort = () => {
       timedOut = true;
-      child.kill("SIGTERM");
-      setTimeout(() => child.kill("SIGKILL"), 2_000).unref();
+      killProcessTree(child, "SIGTERM");
+      forceKillTimer = setTimeout(() => killProcessTree(child, "SIGKILL"), 2_000);
+      forceKillTimer.unref();
     };
-    if (options.signal.aborted) onAbort();
-    else options.signal.addEventListener("abort", onAbort, { once: true });
-
     child.on("error", (error) => {
       options.onStderr(error.message);
     });
     child.on("close", (code) => {
+      if (forceKillTimer) clearTimeout(forceKillTimer);
       options.signal.removeEventListener("abort", onAbort);
       if (outBuffer.trim()) options.onLine(outBuffer.trim());
       if (errBuffer.trim()) options.onStderr(errBuffer.trim());
       resolve({ exitCode: code, stdout, stderr, timedOut });
     });
+
+    if (options.signal.aborted) onAbort();
+    else options.signal.addEventListener("abort", onAbort, { once: true });
 
     if (options.stdin !== undefined) {
       child.stdin.write(options.stdin);

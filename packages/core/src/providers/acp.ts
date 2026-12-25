@@ -3,7 +3,7 @@ import type { ChildProcess } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
 import { id, now } from "../util";
 import { relativePathWithin, secureRoot } from "../secure-fs";
-import { crossSpawn } from "./spawn";
+import { crossSpawn, killProcessTree } from "./spawn";
 import type { ProviderAdapter, RunContext, RunResult } from "./types";
 
 /**
@@ -51,7 +51,7 @@ export class AcpAdapter implements ProviderAdapter {
         stdio: ["pipe", "pipe", "pipe"],
       });
       const timer = setTimeout(() => {
-        child.kill();
+        killProcessTree(child, "SIGTERM");
         done({ installed: false, detail: "ACP agent did not answer initialize in 8s" });
       }, 8_000);
       let buffer = "";
@@ -59,7 +59,7 @@ export class AcpAdapter implements ProviderAdapter {
         buffer += chunk.toString("utf8");
         if (buffer.includes('"result"')) {
           clearTimeout(timer);
-          child.kill();
+          killProcessTree(child, "SIGTERM");
           done({ installed: true, version: "acp" });
         }
       });
@@ -225,8 +225,8 @@ export class AcpAdapter implements ProviderAdapter {
 
     const abort = () => {
       if (sessionId) notify("session/cancel", { sessionId });
-      child.kill("SIGTERM");
-      setTimeout(() => child.kill("SIGKILL"), 2_000).unref();
+      killProcessTree(child, "SIGTERM");
+      setTimeout(() => killProcessTree(child, "SIGKILL"), 2_000).unref();
     };
     if (ctx.signal.aborted) abort();
     else ctx.signal.addEventListener("abort", abort, { once: true });
@@ -258,7 +258,7 @@ export class AcpAdapter implements ProviderAdapter {
       }
     } finally {
       ctx.signal.removeEventListener("abort", abort);
-      child.kill("SIGTERM");
+      killProcessTree(child, "SIGTERM");
     }
 
     const usage = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0, durationMs: 0, model: ctx.agent.model, provider: "acp" as ProviderId };

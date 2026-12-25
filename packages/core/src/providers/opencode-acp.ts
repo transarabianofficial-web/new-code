@@ -5,7 +5,7 @@ import type { McpServer, ModelOption, ProviderId } from "@opencrew/contracts";
 import { isFreeOpencodeModelName } from "@opencrew/contracts";
 import { id, now } from "../util";
 import { relativePathWithin, secureRoot } from "../secure-fs";
-import { crossSpawn } from "./spawn";
+import { crossSpawn, killProcessTree } from "./spawn";
 import type { RunContext, RunResult } from "./types";
 
 interface JsonRpcMessage {
@@ -403,7 +403,7 @@ class OpenCodeAcpConnection {
   }
 
   close(): void {
-    this.child?.kill("SIGTERM");
+    if (this.child) killProcessTree(this.child, "SIGTERM");
     this.child = null;
     this.initPromise = null;
   }
