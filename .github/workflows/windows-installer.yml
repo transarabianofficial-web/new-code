@@ -110,9 +110,16 @@ jobs:
             $env:ELECTRON_RUN_AS_NODE = "1"
             try {
               $smokeScript = Join-Path $installDir "resources\app.asar\apps\desktop\src\windows-smoke.mjs"
-              & $appExe $smokeScript
-              $filesystemExitCode = $LASTEXITCODE
-              if ($filesystemExitCode -ne 0) { throw "Packaged Windows smoke test failed with exit code $filesystemExitCode." }
+              $smokeStdout = Join-Path $env:RUNNER_TEMP "opencrew-packaged-smoke.stdout.log"
+              $smokeStderr = Join-Path $env:RUNNER_TEMP "opencrew-packaged-smoke.stderr.log"
+              $smokeProcess = Start-Process -FilePath $appExe -ArgumentList @("`"$smokeScript`"") -Wait -PassThru `
+                -RedirectStandardOutput $smokeStdout -RedirectStandardError $smokeStderr
+              if ($smokeProcess.ExitCode -ne 0) {
+                $smokeOutput = @()
+                if (Test-Path $smokeStdout) { $smokeOutput += Get-Content -Path $smokeStdout -Raw }
+                if (Test-Path $smokeStderr) { $smokeOutput += Get-Content -Path $smokeStderr -Raw }
+                throw "Packaged Windows smoke test failed with exit code $($smokeProcess.ExitCode).`n$($smokeOutput -join "`n")"
+              }
             } finally {
               Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
             }
