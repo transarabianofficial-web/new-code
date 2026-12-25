@@ -217,7 +217,7 @@ test("OpenCode runtime manifest, ACP MCP payload, and persistent opencode acp br
   const dir = await mkdtemp(join(tmpdir(), "opencrew-oc-acp-"));
   const binDir = join(dir, "bin");
   await mkdir(binDir, { recursive: true });
-  const fakeOc = join(binDir, "opencode");
+  const fakeOc = join(binDir, process.platform === "win32" ? "opencode.js" : "opencode");
   await writeFile(
     fakeOc,
     `#!/usr/bin/env node
@@ -246,10 +246,15 @@ if (args[0] === "acp") {
 `,
     "utf8",
   );
-  await chmod(fakeOc, 0o755);
+  if (process.platform === "win32") {
+    await writeFile(join(binDir, "opencode.cmd"), '@echo off\r\nnode "%~dp0opencode.js" %*\r\n', "utf8");
+  } else {
+    await chmod(fakeOc, 0o755);
+  }
 
   const oldPath = process.env.PATH;
-  process.env.PATH = `${binDir}:${oldPath}`;
+  const pathDelimiter = process.platform === "win32" ? ";" : ":";
+  process.env.PATH = `${binDir}${pathDelimiter}${oldPath ?? ""}`;
   try {
     let streamed = "";
     let usageTokens = 0;

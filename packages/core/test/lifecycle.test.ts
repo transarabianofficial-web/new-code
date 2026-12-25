@@ -11,7 +11,7 @@ async function makeRuntime() {
   const dir = await mkdtemp(join(tmpdir(), "opencrew-life-"));
   const binDir = join(dir, "bin");
   await import("node:fs/promises").then((fs) => fs.mkdir(binDir, { recursive: true }));
-  const script = join(binDir, "opencode");
+  const script = join(binDir, process.platform === "win32" ? "opencode.js" : "opencode");
   await writeFile(
     script,
     `#!/usr/bin/env node
@@ -23,9 +23,14 @@ if (a[0] === "run") {
 } else process.exit(0);
 `,
   );
-  await chmod(script, 0o755);
+  if (process.platform === "win32") {
+    await writeFile(join(binDir, "opencode.cmd"), '@echo off\r\nnode "%~dp0opencode.js" %*\r\n', "utf8");
+  } else {
+    await chmod(script, 0o755);
+  }
   const oldPath = process.env.PATH;
-  process.env.PATH = `${binDir}:${oldPath}`;
+  const pathDelimiter = process.platform === "win32" ? ";" : ":";
+  process.env.PATH = `${binDir}${pathDelimiter}${oldPath ?? ""}`;
   const store = new Store(join(dir, "db.json"));
   await store.ready;
   store.updateSettings({ workspacesRoot: join(dir, "workspaces"), autoContinue: false });

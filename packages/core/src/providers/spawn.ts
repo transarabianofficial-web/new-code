@@ -4,7 +4,7 @@ import type { ParsedEvent } from "./types";
 
 // cross-spawn resolves Windows .cmd shims while escaping each argument instead of
 // handing user prompts and extra CLI arguments directly to a shell.
-const spawn = createRequire(import.meta.url)("cross-spawn") as typeof NodeSpawn;
+export const crossSpawn = createRequire(import.meta.url)("cross-spawn") as typeof NodeSpawn;
 
 export interface SpawnOptions {
   command: string;
@@ -29,7 +29,7 @@ export function spawnLines(options: SpawnOptions): Promise<SpawnResult> {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(options.command, options.args, {
+      child = crossSpawn(options.command, options.args, {
         cwd: options.cwd,
         env: options.env,
         stdio: ["pipe", "pipe", "pipe"],

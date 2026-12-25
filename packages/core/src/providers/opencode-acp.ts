@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
 import type { McpServer, ModelOption, ProviderId } from "@opencrew/contracts";
 import { isFreeOpencodeModelName } from "@opencrew/contracts";
 import { id, now } from "../util";
 import { relativePathWithin, secureRoot } from "../secure-fs";
+import { crossSpawn } from "./spawn";
 import type { RunContext, RunResult } from "./types";
 
 interface JsonRpcMessage {
@@ -94,7 +95,7 @@ class OpenCodeAcpConnection {
   }
 
   private async spawnAndInitialize(): Promise<{ version?: string; supportsLoadSession: boolean }> {
-    const child = spawn(this.binary, ["acp"], {
+    const child = crossSpawn(this.binary, ["acp"], {
       cwd: this.cwd,
       env: {
         ...process.env,

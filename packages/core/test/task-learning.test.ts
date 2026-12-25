@@ -33,7 +33,7 @@ async function createRuntime(response: string, promptLog: string) {
   const directory = await mkdtemp(join(tmpdir(), "opencrew-task-learning-"));
   const binDir = join(directory, "bin");
   await mkdir(binDir, { recursive: true });
-  const script = join(binDir, "opencode");
+  const script = join(binDir, process.platform === "win32" ? "opencode.js" : "opencode");
   await writeFile(script, `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
@@ -45,9 +45,14 @@ if (args[0] === "run") {
 }
 process.exit(0);
 `);
-  await chmod(script, 0o755);
+  if (process.platform === "win32") {
+    await writeFile(join(binDir, "opencode.cmd"), '@echo off\r\nnode "%~dp0opencode.js" %*\r\n', "utf8");
+  } else {
+    await chmod(script, 0o755);
+  }
   const previousPath = process.env.PATH;
-  process.env.PATH = `${binDir}:${previousPath ?? ""}`;
+  const pathDelimiter = process.platform === "win32" ? ";" : ":";
+  process.env.PATH = `${binDir}${pathDelimiter}${previousPath ?? ""}`;
 
   try {
     const store = new Store(join(directory, "opencrew.json"));

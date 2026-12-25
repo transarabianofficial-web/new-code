@@ -396,10 +396,10 @@ export class CdpBrowserRuntime implements BrowserRuntime {
   async createTab(input: { url?: string; agentId?: string; viewport?: BrowserViewport } = {}): Promise<BrowserTab> {
     await this.start();
     const viewport = { ...DEFAULT_VIEWPORT, ...input.viewport };
+    // CDP only accepts width/height here when asking for a separate browser window.
+    // The runtime uses headless page targets, so apply the viewport below via emulation.
     const { targetId } = await this.#browserCall<{ targetId: string }>("Target.createTarget", {
       url: "about:blank",
-      width: viewport.width,
-      height: viewport.height,
     });
     const { sessionId } = await this.#browserCall<{ sessionId: string }>("Target.attachToTarget", {
       targetId,

@@ -1,8 +1,9 @@
 import type { ProviderId } from "@opencrew/contracts";
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
 import { id, now } from "../util";
 import { relativePathWithin, secureRoot } from "../secure-fs";
+import { crossSpawn } from "./spawn";
 import type { ProviderAdapter, RunContext, RunResult } from "./types";
 
 /**
@@ -44,7 +45,7 @@ export class AcpAdapter implements ProviderAdapter {
         settled = true;
         resolve(value);
       };
-      const child = spawn(this.config.command, this.config.args, {
+      const child = crossSpawn(this.config.command, this.config.args, {
         cwd: this.config.cwd ?? process.cwd(),
         env: { ...process.env, ...this.config.env },
         stdio: ["pipe", "pipe", "pipe"],
@@ -84,7 +85,7 @@ export class AcpAdapter implements ProviderAdapter {
   }
 
   async run(ctx: RunContext): Promise<RunResult> {
-    const child = spawn(this.config.command, this.config.args, {
+    const child = crossSpawn(this.config.command, this.config.args, {
       cwd: ctx.cwd,
       env: { ...ctx.env, ...this.config.env },
       stdio: ["pipe", "pipe", "pipe"],
