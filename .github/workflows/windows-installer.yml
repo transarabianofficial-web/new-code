@@ -73,7 +73,20 @@ jobs:
         run: npm run stage:windows --workspace apps/desktop
 
       - name: Build the x64 NSIS installer
-        run: npm run build:win --workspace apps/desktop
+        shell: pwsh
+        run: |
+          $installerLog = Join-Path $env:RUNNER_TEMP "opencrew-installer-build.log"
+          npm run build:win --workspace apps/desktop 2>&1 | Tee-Object -FilePath $installerLog
+          $installerExitCode = $LASTEXITCODE
+          if ($installerExitCode -ne 0) {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## Windows installer build output"
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```text'
+            Get-Content -Path $installerLog -Tail 100 | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+            $diagnostics = ((Get-Content -Path $installerLog -Tail 80) -join ' | ').Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=x64 NSIS build diagnostics::$diagnostics"
+            exit $installerExitCode
+          }
 
       - name: Install the generated EXE and smoke-test packaged Win32 filesystem support
         shell: pwsh
