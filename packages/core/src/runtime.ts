@@ -20,7 +20,7 @@ import { EventBus } from "./events";
 import { AccountPool } from "./accounts";
 import { dataPaths } from "./paths";
 import { relativePathWithin, secureRoot } from "./secure-fs";
-import { adapterFor, AcpAdapter } from "./providers";
+import { adapterFor, AcpAdapter, opencodeRouteCredential, parseOpenCodeModelRoute } from "./providers";
 import type { ParsedEvent, RunResult } from "./providers/types";
 import { redactText } from "./redact";
 import { Store } from "./store";
@@ -1205,13 +1205,7 @@ export class AgentRuntime {
         if (source.provider === "openai-compatible") env.OPENAI_API_KEY = accountKey;
         if (source.provider === "openrouter") env.OPENROUTER_API_KEY = accountKey;
       }
-      if (source.model.startsWith("openrouter/")) {
-        const openRouterAccount = this.#accounts.select("openrouter") ??
-          this.store.accounts.find((account) => account.provider === "openrouter" && account.apiKey);
-        if (openRouterAccount?.apiKey && !openRouterAccount.apiKey.startsWith("••••")) {
-          env.OPENROUTER_API_KEY = openRouterAccount.apiKey;
-        }
-      }
+      this.injectOpenCodeRouteCredential(source.provider, source.model, env);
 
       const controller = AbortSignal.timeout(input.timeoutMs ?? 120_000);
       const signal = AbortSignal.any([input.signal, controller]);
@@ -1241,6 +1235,15 @@ export class AgentRuntime {
     } finally {
       if (plannerFs) await plannerFs.rm(basename(directory), true, true).catch(() => undefined);
     }
+  }
+
+  private injectOpenCodeRouteCredential(provider: ProviderId, modelId: string, env: NodeJS.ProcessEnv): void {
+    if (provider !== "opencode") return;
+    const route = parseOpenCodeModelRoute(modelId);
+    if (!route) return;
+    const account = this.#accounts.select(route.provider);
+    const credential = opencodeRouteCredential(modelId, account?.apiKey);
+    if (credential) env[credential.envName] = credential.value;
   }
 
   async executeTurn(
@@ -1280,12 +1283,7 @@ export class AgentRuntime {
       if (agent.provider === "gemini") env.GOOGLE_API_KEY = account.apiKey;
       if (agent.provider === "openai-compatible") env.OPENAI_API_KEY = account.apiKey;
     }
-    if (agent.model.startsWith("openrouter/")) {
-      const orAccount = this.#accounts.select("openrouter") ?? this.store.accounts.find((a) => a.provider === "openrouter" && a.apiKey);
-      if (orAccount?.apiKey && !orAccount.apiKey.startsWith("••••")) {
-        env.OPENROUTER_API_KEY = orAccount.apiKey;
-      }
-    }
+    this.injectOpenCodeRouteCredential(agent.provider, agent.model, env);
 
     // Fail fast with an install hint instead of a cryptic spawn error.
     if (
@@ -1553,6 +1551,10 @@ function copilotProviderEnvironment(
     google: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
     gemini: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
     openrouter: ["OPENROUTER_API_KEY"],
+    deepseek: ["DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"],
+    nvidia: ["NVIDIA_API_KEY"],
+    glm: ["GLM_API_KEY", "GLM_BASE_URL"],
+    tokenrouter: ["TOKENROUTER_API_KEY", "TOKENROUTER_BASE_URL"],
     xai: ["GROK_API_KEY"],
     ollama: ["OLLAMA_URL"],
     lmstudio: ["LMSTUDIO_URL"],

@@ -17,6 +17,7 @@ import {
   Video,
   Volume2,
 } from "lucide-react";
+import { normalizeSocialVideoSourceUrl } from "@opencrew/contracts";
 import type {
   CopilotServerStatus,
   SkillDraft,
@@ -29,15 +30,15 @@ import { useStore } from "../lib/store";
 import { parseCaptionText, sampleLocalVideo, selectRepresentativeFrames } from "../lib/skill-learning";
 import { cx } from "../lib/format";
 
-const QUICK_APPS = ["YouTube", "Figma", "Canva", "Premiere Pro", "DaVinci Resolve", "FFmpeg", "Browser", "Notion", "Slack"];
+const QUICK_APPS = ["YouTube", "Instagram", "TikTok", "Facebook", "X", "Figma", "Canva", "Premiere Pro", "DaVinci Resolve", "FFmpeg", "Browser", "Notion", "Slack"];
 const MAX_CAPTURE_FRAMES = 120;
 const MAX_ANALYSIS_FRAMES = 24;
 const CAPTURE_INTERVAL_MS = 1_500;
 const SKILL_GOAL_EXAMPLE = "Create a reusable step-by-step method for…";
 
 type TeachMode = "video" | "live";
-type VideoSourceMode = "local" | "youtube";
-type CaptureKind = "youtube" | "live";
+type VideoSourceMode = "local" | "youtube" | "social";
+type CaptureKind = "youtube" | "social" | "live";
 
 type SpeechResult = { isFinal?: boolean; 0?: { transcript?: string } };
 type SpeechEvent = { resultIndex: number; results: ArrayLike<SpeechResult> };
@@ -58,10 +59,12 @@ export function TeachSkillModal({
   open,
   onClose,
   onDraft,
+  preferredAgentId,
 }: {
   open: boolean;
   onClose: () => void;
   onDraft: (draft: SkillDraft) => void;
+  preferredAgentId?: string;
 }) {
   const store = useStore();
   const plannerAgents = useMemo(
@@ -80,6 +83,7 @@ export function TeachSkillModal({
   const [localVideoUrl, setLocalVideoUrl] = useState("");
   const [videoDuration, setVideoDuration] = useState(0);
   const [youtubeUrl, setYoutubeUrl] = useState("");
+  const [socialVideoUrl, setSocialVideoUrl] = useState("");
   const [expectedChannel, setExpectedChannel] = useState("");
   const [videoFrames, setVideoFrames] = useState<SkillLearningFrame[]>([]);
   const [capturedFrames, setCapturedFrames] = useState<SkillLearningFrame[]>([]);
@@ -136,8 +140,10 @@ export function TeachSkillModal({
       setAgentId("");
       return;
     }
-    if (!plannerAgents.some((agent) => agent.id === agentId)) setAgentId(plannerAgents[0]!.id);
-  }, [plannerAgents, agentId]);
+    if (!plannerAgents.some((agent) => agent.id === agentId)) {
+      setAgentId(plannerAgents.find((agent) => agent.id === preferredAgentId)?.id ?? plannerAgents[0]!.id);
+    }
+  }, [plannerAgents, agentId, preferredAgentId]);
 
   useEffect(() => {
     if (!localFile) {
@@ -233,6 +239,7 @@ export function TeachSkillModal({
     clearSourceEvidence();
     setLocalFile(null);
     setYoutubeUrl("");
+    setSocialVideoUrl("");
     setExpectedChannel("");
     setVideoDuration(0);
     setNoteDraft("");
@@ -516,26 +523,39 @@ export function TeachSkillModal({
     setYoutubeUrl(value);
   };
 
+  const changeSocialVideoUrl = (value: string) => {
+    if (value !== socialVideoUrl) {
+      stopCapture();
+      clearSourceEvidence();
+    }
+    setSocialVideoUrl(value);
+  };
+
   const addNote = () => {
     const text = noteDraft.trim();
     if (!text) return;
     const previewTime = localPreviewRef.current?.currentTime;
-    const timestampSeconds = mode === "live" || videoSourceMode === "youtube"
+    const timestampSeconds = mode === "live" || videoSourceMode !== "local"
       ? captureNowSeconds()
       : Number.isFinite(previewTime) ? previewTime! : undefined;
     setNotes((previous) => [...previous, { timestampSeconds, text: text.slice(0, 2_000) }].slice(-100));
     setNoteDraft("");
   };
 
-  const currentFrames = mode === "live"
+  const currentFrames = mode === "live" || videoSourceMode !== "local"
     ? capturedFrames
-    : videoSourceMode === "youtube"
-      ? capturedFrames
-      : videoFrames;
-  const currentCapturedCount = mode === "live" || videoSourceMode === "youtube"
+    : videoFrames;
+  const currentCapturedCount = mode === "live" || videoSourceMode !== "local"
     ? capturedFrames.length
     : videoFrames.length;
   const youtubeVideoId = youtubeIdFromUrl(youtubeUrl);
+  const safeSocialVideoUrl = useMemo(() => {
+    try {
+      return normalizeSocialVideoSourceUrl(socialVideoUrl);
+    } catch {
+      return "";
+    }
+  }, [socialVideoUrl]);
   const currentAgent = plannerAgents.find((agent) => agent.id === agentId);
 
   const submitLearning = async () => {
@@ -548,7 +568,9 @@ export function TeachSkillModal({
         ? "live-demo"
         : videoSourceMode === "youtube"
           ? "youtube"
-          : "local-video";
+          : videoSourceMode === "social"
+            ? "social-video"
+            : "local-video";
       const shouldSendFrames = visionMode !== "none";
       const selectedFrames = shouldSendFrames
         ? selectRepresentativeFrames(currentFrames, MAX_ANALYSIS_FRAMES)
@@ -564,7 +586,7 @@ export function TeachSkillModal({
             ? "browser-speech"
             : transcriptSource;
       const source: {
-        kind: "local-video" | "youtube" | "live-demo";
+        kind: "local-video" | "youtube" | "social-video" | "live-demo";
         title?: string;
         sourceName?: string;
         url?: string;
@@ -585,6 +607,11 @@ export function TeachSkillModal({
         if (!youtubeVideoId) throw new Error("Enter a valid YouTube video link before learning from it.");
         source.url = youtubeUrl.trim();
         source.expectedChannel = expectedChannel.trim() || undefined;
+      } else if (sourceKind === "social-video") {
+        source.url = normalizeSocialVideoSourceUrl(socialVideoUrl);
+        const host = new URL(source.url).hostname;
+        source.title = `Social video · ${host}`;
+        source.sourceName = host;
       } else {
         source.title = "Live desktop demonstration";
         source.startedAt = capturedFrames[0]?.capturedAt;
@@ -643,7 +670,7 @@ export function TeachSkillModal({
             onClick={() => switchMode("live")}
             className={cx("inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-medium transition-colors", mode === "live" ? "border-[var(--color-accent)]/45 bg-[var(--color-accent)]/15 text-ink-100" : "border-[var(--line-subtle)] bg-[var(--chip-bg)] text-ink-400 hover:text-ink-100")}
           >
-            <Monitor size={14} /> Live Learning
+            <Monitor size={14} /> PC / screen demo
           </button>
           <span className="ml-auto text-[10.5px] text-ink-500">Draft only · nothing is saved or assigned until review</span>
         </div>
@@ -697,7 +724,8 @@ export function TeachSkillModal({
           <div className="space-y-3 rounded-2xl border border-sky-400/20 bg-sky-500/[0.035] p-3">
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" onClick={() => { if (videoSourceMode !== "local") { stopCapture(); clearSourceEvidence(); setVideoSourceMode("local"); } }} className={cx("inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px]", videoSourceMode === "local" ? "border-sky-400/40 bg-sky-500/15 text-sky-100" : "border-[var(--line-subtle)] bg-[var(--chip-bg)] text-ink-400")}>Local video</button>
-              <button type="button" onClick={() => { if (videoSourceMode !== "youtube") { stopCapture(); clearSourceEvidence(); setVideoSourceMode("youtube"); } }} className={cx("inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px]", videoSourceMode === "youtube" ? "border-sky-400/40 bg-sky-500/15 text-sky-100" : "border-[var(--line-subtle)] bg-[var(--chip-bg)] text-ink-400")}>YouTube link</button>
+              <button type="button" onClick={() => { if (videoSourceMode !== "youtube") { stopCapture(); clearSourceEvidence(); setVideoSourceMode("youtube"); } }} className={cx("inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px]", videoSourceMode === "youtube" ? "border-sky-400/40 bg-sky-500/15 text-sky-100" : "border-[var(--line-subtle)] bg-[var(--chip-bg)] text-ink-400")}>YouTube</button>
+              <button type="button" onClick={() => { if (videoSourceMode !== "social") { stopCapture(); clearSourceEvidence(); setVideoSourceMode("social"); } }} className={cx("inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px]", videoSourceMode === "social" ? "border-sky-400/40 bg-sky-500/15 text-sky-100" : "border-[var(--line-subtle)] bg-[var(--chip-bg)] text-ink-400")}>Social video</button>
             </div>
 
             {videoSourceMode === "local" ? (
@@ -731,7 +759,7 @@ export function TeachSkillModal({
                 )}
                 {videoFrames.length > 0 && <div className="text-[10.5px] text-emerald-300">{videoFrames.length} keyframes sampled locally, with source-video timestamps.</div>}
               </div>
-            ) : (
+              ) : videoSourceMode === "youtube" ? (
               <div className="space-y-3">
                 <div className="grid gap-2 sm:grid-cols-2">
                   <div>
@@ -772,21 +800,46 @@ export function TeachSkillModal({
                   ? <CaptureStartingControls onCancel={stopCapture} />
                   : <CaptureControls count={capturedFrames.length} elapsed={captureElapsed} paused={capturePaused} onPause={togglePauseCapture} onStop={stopCapture} />)}
               </div>
-            )}
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-ink-300" htmlFor="teach-social-video-url">Social-media video URL</label>
+                    <Input id="teach-social-video-url" type="url" value={socialVideoUrl} onChange={(event) => changeSocialVideoUrl(event.target.value)} placeholder="https://www.instagram.com/reel/…" className="text-xs" />
+                    {safeSocialVideoUrl && <a href={safeSocialVideoUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block break-all text-[10.5px] text-sky-300 underline underline-offset-2">Open video link in a new tab</a>}
+                    {socialVideoUrl.trim() && !safeSocialVideoUrl && <p className="mt-1 text-[10px] text-amber-300">Use a valid HTTPS link without login credentials.</p>}
+                  </div>
+                  <div className="space-y-2 rounded-xl border border-[var(--line-subtle)] bg-black/10 p-2.5">
+                    <p className="text-[10.5px] leading-relaxed text-ink-400">Open and play the post in another browser tab, then choose that tab or screen in the share picker. OpenCrew does not fetch social-platform video, metadata, or captions; access depends on what you can open yourself. Add a subtitle file or transcript below, or opt in to speech recognition from shared audio.</p>
+                    <Button size="sm" variant="secondary" onClick={() => void startScreenCapture("social")} disabled={!safeSocialVideoUrl || Boolean(capturingKind) || !goal.trim() || capturedFrames.length > 0} className="w-full">
+                      <Camera size={13} /> {capturingKind === "social" ? captureStarting ? "Choose a tab/screen…" : "Sampling shared tab…" : "Share tab/screen to sample visuals"}
+                    </Button>
+                    <label className="inline-flex cursor-pointer items-start gap-1.5 text-[10px] leading-relaxed text-ink-400">
+                      <input type="checkbox" checked={speechEnabled} onChange={(event) => setSpeechEnabled(event.target.checked)} disabled={Boolean(capturingKind)} className="mt-0.5 accent-[var(--color-accent)]" />
+                      <span>Request shared tab audio and browser speech recognition if available</span>
+                    </label>
+                    <p className="text-[10px] leading-relaxed text-ink-500">Choose the tab playing the video. Capture samples are still images with capture-relative timestamps; spoken audio is transcribed only if the browser supports the opt-in feature.</p>
+                    {capturedFrames.length > 0 && <div className="text-[10.5px] text-emerald-300">{capturedFrames.length} frames captured · up to {Math.min(MAX_ANALYSIS_FRAMES, capturedFrames.length)} will be sent for visual analysis.</div>}
+                    {capturedFrames.length > 0 && !capturingKind && <Button size="sm" variant="ghost" onClick={clearSourceEvidence} className="w-full"><Trash2 size={12} /> Discard captured sample</Button>}
+                  </div>
+                  {capturingKind === "social" && (captureStarting
+                    ? <CaptureStartingControls onCancel={stopCapture} />
+                    : <CaptureControls count={capturedFrames.length} elapsed={captureElapsed} paused={capturePaused} onPause={togglePauseCapture} onStop={stopCapture} />)}
+                </div>
+              )}
           </div>
         ) : (
           <div className="space-y-3 rounded-2xl border border-violet-400/20 bg-violet-500/[0.035] p-3">
             <div className="flex items-start gap-2">
               <Monitor size={15} className="mt-0.5 text-violet-300" />
               <div>
-                <div className="text-xs font-semibold text-ink-100">Opt-in desktop demonstration capture</div>
+                <div className="text-xs font-semibold text-ink-100">Opt-in PC / screen demonstration capture</div>
                 <p className="mt-0.5 text-[10.5px] leading-relaxed text-ink-400">You choose the screen or tab in the browser/OS picker. OpenCrew samples JPEG frames locally every ~1.5 seconds for up to 3 minutes; it does not save a video recording. The cursor is included only if your platform exposes it in shared frames.</p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {!capturingKind ? (
                 <Button size="sm" variant="primary" onClick={() => void startScreenCapture("live")} disabled={!goal.trim() || capturedFrames.length > 0}>
-                  <Play size={13} /> {capturedFrames.length > 0 ? "Discard prior session to restart" : "Start Live Learning"}
+                  <Play size={13} /> {capturedFrames.length > 0 ? "Discard prior session to restart" : "Start screen capture"}
                 </Button>
               ) : captureStarting ? (
                 <CaptureStartingControls onCancel={stopCapture} />
@@ -827,7 +880,11 @@ export function TeachSkillModal({
             </div>
             <Textarea rows={4} value={transcript} onChange={(event) => { setTranscript(event.target.value.slice(0, 80_000)); setTranscriptSource("pasted-transcript"); }} placeholder="Paste a transcript or subtitles here. If no captions/transcript are supplied or available, spoken content is not analyzed." className="text-xs" />
             {uploadedCues.length > 0 && <p className="text-[10px] text-emerald-300">{uploadedCues.length} timecoded caption cue(s) loaded.</p>}
-            <p className="text-[10px] leading-relaxed text-ink-500">{audioMessage || "YouTube public captions are attempted at analysis time. Speech is not inferred from silent frames."}</p>
+            <p className="text-[10px] leading-relaxed text-ink-500">{audioMessage || (videoSourceMode === "youtube"
+              ? "Public YouTube captions are attempted at analysis time. Speech is not inferred from silent frames."
+              : videoSourceMode === "social"
+                ? "Social-platform captions are not fetched; upload/paste them or enable speech recognition for shared audio. Speech is not inferred from silent frames."
+                : "Embedded captions may be read from local video. Speech transcription is opt-in and browser-dependent; silent frames do not reveal narration.")}</p>
           </div>
 
           <div className="space-y-2 rounded-xl border border-[var(--line-subtle)] bg-[var(--chip-bg)] p-3">
@@ -853,7 +910,9 @@ export function TeachSkillModal({
           <div className="mb-1 flex items-center gap-1.5 font-semibold text-amber-100"><AlertTriangle size={12} /> Privacy and signal limits</div>
           {mode === "live"
             ? "Screen frames and any explicitly enabled shared-audio transcript are sent only when you create the draft. No raw keystrokes or typed characters are captured; visible text on shared screens may be read by visual analysis. Pause/stop or discard at any time."
-            : "A local video file is sampled in the browser; it is not uploaded as a full video. YouTube visuals require you to select a tab/screen share. Only selected still frames, captions/transcript, and notes are sent for draft creation. No media is saved or assigned automatically."}
+            : videoSourceMode === "social"
+              ? "Social videos are not downloaded or fetched by OpenCrew. You explicitly choose the tab/screen to sample; only selected still frames, captions/transcript, and notes are sent for draft creation. Media is not saved or assigned automatically, and platform metadata/captions are not integrated."
+              : "A local video file is sampled in the browser; it is not uploaded as a full video. YouTube visuals require you to select a tab/screen share. Only selected still frames, captions/transcript, and notes are sent for draft creation. No media is saved or assigned automatically."}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line-subtle)] pt-3">

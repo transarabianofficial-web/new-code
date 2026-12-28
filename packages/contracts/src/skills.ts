@@ -1,8 +1,78 @@
 import type { Skill } from "./domain";
 
-export type SkillLearningSourceKind = "local-video" | "youtube" | "live-demo";
+export type SkillLearningSourceKind = "local-video" | "youtube" | "social-video" | "live-demo";
 export type SkillLearningEvidenceKind = "frame" | "caption" | "transcript" | "note";
 export type SkillLearningVisionMode = "local-oss" | "cloud-roboflow" | "none";
+
+const SOCIAL_VIDEO_TRACKING_PARAMS = new Set([
+  "fbclid",
+  "gclid",
+  "dclid",
+  "igshid",
+  "mibextid",
+  "si",
+  "feature",
+  "is_from_webapp",
+  "sender_device",
+  "sender_web_id",
+  "ref",
+  "ref_src",
+  "ref_url",
+  "source",
+]);
+const SOCIAL_VIDEO_SECRET_PARAMS = new Set([
+  "access_token",
+  "auth",
+  "authorization",
+  "client_secret",
+  "credential",
+  "expires",
+  "expiry",
+  "key",
+  "password",
+  "secret",
+  "session",
+  "sessionid",
+  "sig",
+  "signature",
+  "token",
+]);
+
+/**
+ * Normalize a user-supplied social-video reference without fetching it. Only secure
+ * links are retained; obvious tracking/auth query values and fragments are dropped.
+ */
+export function normalizeSocialVideoSourceUrl(value: string): string {
+  if (typeof value !== "string" || !value.trim() || value.trim().length > 2_048) {
+    throw new Error("Enter a social video link no longer than 2,048 characters.");
+  }
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new Error("Enter a valid social video URL.");
+  }
+  if (url.protocol !== "https:") throw new Error("Social video links must use HTTPS.");
+  if (url.username || url.password) throw new Error("Social video links must not contain a username or password.");
+  if (!url.hostname || url.hostname === "localhost" || url.hostname.endsWith(".localhost")) {
+    throw new Error("Enter a public social video URL, not a localhost address.");
+  }
+
+  url.hash = "";
+  for (const key of Array.from(url.searchParams.keys())) {
+    const normalizedKey = key.toLowerCase();
+    if (
+      normalizedKey.startsWith("utm_") ||
+      SOCIAL_VIDEO_TRACKING_PARAMS.has(normalizedKey) ||
+      SOCIAL_VIDEO_SECRET_PARAMS.has(normalizedKey)
+    ) {
+      url.searchParams.delete(key);
+    }
+  }
+  const normalized = url.toString();
+  if (normalized.length > 2_048) throw new Error("The normalized social video URL is too long.");
+  return normalized;
+}
 
 /** Compact, reviewable evidence retained with a skill; raw screen/video media is never persisted. */
 export interface SkillLearningEvidence {

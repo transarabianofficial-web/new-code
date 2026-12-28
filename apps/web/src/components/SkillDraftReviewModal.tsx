@@ -325,7 +325,9 @@ export function LearningEvidenceSummary({ learning }: { learning: SkillLearningP
     ? "Local video"
     : learning.source === "youtube"
       ? "YouTube video"
-      : "Live desktop demonstration";
+      : learning.source === "social-video"
+        ? "Social media video"
+        : "Live desktop demonstration";
   const transcriptLabel = learning.transcriptSource?.replaceAll("-", " ") ?? "none available";
   const evidence = learning.evidence.slice(0, 12);
   const timecode = (seconds?: number) => {

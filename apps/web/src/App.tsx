@@ -279,7 +279,7 @@ function Shell() {
         <>
           {/* Tier 1: Leftmost 3D Beveled Section Icon Rail */}
           <nav
-            className="w-[64px] shrink-0 border-r bevel-panel flex flex-col items-center py-2.5 gap-1.5 z-30"
+            className="h-full min-h-0 w-[64px] shrink-0 border-r bevel-panel flex flex-col items-center py-2.5 z-30"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Brand Logo */}
@@ -288,38 +288,40 @@ function Shell() {
                 triggerAnimePop(e.currentTarget);
                 store.setView({ kind: "chat", conversationId: store.activeConversationId ?? undefined });
               }}
-              className="h-10 w-10 rounded-2xl bevel-tile overflow-hidden hover:scale-105 transition-transform mb-1 bg-ink-900"
+              className="h-10 w-10 shrink-0 rounded-2xl bevel-tile overflow-hidden hover:scale-105 transition-transform mb-1 bg-ink-900"
               title="OpenCrew Home"
             >
               <img src="/brand-logo.png" alt="OpenCrew" className="w-full h-full object-cover" draggable={false} />
             </button>
 
-            <RailButton
-              active={store.view.kind === "chat"}
-              label="Chats"
-              icon3d="chat"
-              onClick={() => store.setView({ kind: "chat", conversationId: store.activeConversationId ?? undefined })}
-            />
-
-            <RailButton
-              active={store.view.kind === "agents"}
-              label="Agents"
-              icon3d="agents"
-              onClick={() => store.setView({ kind: "agents" })}
-            />
-
-            {pinnedRailItems.map((item) => (
+            <div className="flex-1 min-h-0 w-full overflow-y-auto overscroll-contain flex flex-col items-center gap-1.5 py-1">
               <RailButton
-                key={item.id}
-                active={item.isActive(store.view.kind, activeViewTab)}
-                label={item.label}
-                icon3d={item.icon3d}
-                onClick={() => item.go(store)}
+                active={store.view.kind === "chat"}
+                label="Chats"
+                icon3d="chat"
+                onClick={() => store.setView({ kind: "chat", conversationId: store.activeConversationId ?? undefined })}
               />
-            ))}
 
-            {/* "..." More Views Popover */}
-            <div className="relative">
+              <RailButton
+                active={store.view.kind === "agents"}
+                label="Agents"
+                icon3d="agents"
+                onClick={() => store.setView({ kind: "agents" })}
+              />
+
+              {pinnedRailItems.map((item) => (
+                <RailButton
+                  key={item.id}
+                  active={item.isActive(store.view.kind, activeViewTab)}
+                  label={item.label}
+                  icon3d={item.icon3d}
+                  onClick={() => item.go(store)}
+                />
+              ))}
+            </div>
+
+            {/* "..." More Views Popover stays outside the scroll region so it can overflow beside the rail. */}
+            <div className="relative shrink-0">
               <RailButton
                 active={moreMenuOpen}
                 label="More views"
@@ -331,7 +333,7 @@ function Shell() {
                 }}
               />
 
-              <MotionPopover open={moreMenuOpen} className="absolute left-14 top-0 z-50 w-60 rounded-2xl glass-popover p-2 space-y-1">
+              <MotionPopover open={moreMenuOpen} className="absolute left-14 bottom-0 z-50 w-60 rounded-2xl glass-popover p-2 space-y-1">
                 {PINNABLE_ITEMS.map((item) => {
                   const isPinned = pinnedIds.includes(item.id);
                   return (
@@ -360,7 +362,7 @@ function Shell() {
             </div>
 
             {/* Bottom Utility Stack */}
-            <div className="mt-auto flex flex-col items-center gap-1.5 w-full pt-1">
+            <div className="mt-auto shrink-0 flex flex-col items-center gap-1.5 w-full pt-1">
               <button
                 onClick={(e) => {
                   triggerAnimePop(e.currentTarget);
@@ -888,7 +890,7 @@ function RailButton({
       title={label}
       aria-label={label}
       className={cx(
-        "relative p-1 rounded-2xl flex items-center justify-center transition-transform duration-150 hover:scale-105 active:translate-y-[1px]",
+        "relative shrink-0 p-1 rounded-2xl flex items-center justify-center transition-transform duration-150 hover:scale-105 active:translate-y-[1px]",
       )}
     >
       {active && (

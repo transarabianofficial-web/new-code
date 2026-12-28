@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { normalizeSocialVideoSourceUrl } from "@opencrew/contracts";
 import { parseCaptionText, selectRepresentativeFrames } from "../src/lib/skill-learning";
 import type { SkillLearningFrame } from "@opencrew/contracts";
 
@@ -11,6 +12,20 @@ test("client caption parser preserves subtitle timecodes and decodes common enti
     { timestampSeconds: 62.4, text: "Export the final version" },
   ]);
   assert.deepEqual(parseCaptionText("plain transcript without timecodes"), []);
+});
+
+test("social-video source links are HTTPS-only and discard obvious tracking and secret parameters", () => {
+  assert.equal(
+    normalizeSocialVideoSourceUrl("https://www.instagram.com/reel/ABC123/?igshid=share&utm_source=profile&token=private#comments"),
+    "https://www.instagram.com/reel/ABC123/",
+  );
+  assert.equal(
+    normalizeSocialVideoSourceUrl("https://www.facebook.com/watch/?v=123456&ref=share"),
+    "https://www.facebook.com/watch/?v=123456",
+  );
+  assert.throws(() => normalizeSocialVideoSourceUrl("http://example.com/video/1"), /HTTPS/);
+  assert.throws(() => normalizeSocialVideoSourceUrl("https://user:pass@example.com/video/1"), /username or password/);
+  assert.throws(() => normalizeSocialVideoSourceUrl("https://localhost/video/1"), /localhost/);
 });
 
 test("representative frame selection is bounded and retains timeline endpoints", () => {

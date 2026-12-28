@@ -182,6 +182,21 @@ export async function modelsForProvider(
     if (!key) return mergeWithBuiltins([]);
     return mergeWithBuiltins(await listOpenAiModels("https://integrate.api.nvidia.com/v1", key, fetcher));
   }
+  if (provider === "deepseek") {
+    const key = credential ?? process.env.DEEPSEEK_API_KEY;
+    if (!key) return mergeWithBuiltins([]);
+    return mergeWithBuiltins(await listOpenAiModels(process.env.DEEPSEEK_BASE_URL ?? "https://api.deepseek.com", key, fetcher));
+  }
+  if (provider === "glm") {
+    const key = credential ?? process.env.GLM_API_KEY;
+    if (!key) return mergeWithBuiltins([]);
+    return mergeWithBuiltins(await listOpenAiModels(process.env.GLM_BASE_URL ?? "https://open.bigmodel.cn/api/paas/v4", key, fetcher));
+  }
+  if (provider === "tokenrouter") {
+    const key = credential ?? process.env.TOKENROUTER_API_KEY;
+    if (!key) return mergeWithBuiltins([]);
+    return mergeWithBuiltins(await listOpenAiModels(process.env.TOKENROUTER_BASE_URL ?? "https://api.tokenrouter.io/v1", key, fetcher));
+  }
   if (provider === "cloudflare") {
     const key = credential ?? process.env.CLOUDFLARE_API_TOKEN;
     const accountId = account?.accountId?.trim() || process.env.CLOUDFLARE_ACCOUNT_ID?.trim();

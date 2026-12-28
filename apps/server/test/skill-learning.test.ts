@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Agent, ClientRequest, Skill, SkillLearnRequest } from "@opencrew/contracts";
+import { normalizeSocialVideoSourceUrl } from "@opencrew/contracts";
 import { Store } from "@opencrew/core";
 import { dispatch } from "../src/server";
 import {
@@ -117,6 +118,54 @@ test("YouTube player parser handles braces inside JSON strings and captions pars
   ]);
 });
 
+test("social-video learning combines sampled visuals, captions, and spoken narration without fetching the social URL", async () => {
+  const calls: string[] = [];
+  const fetcher: typeof fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    return new Response(JSON.stringify({ message: { content: "A vertical-video editor is open with the caption controls visible." } }), { status: 200 });
+  };
+  const capture: { prompt?: string; instructions?: string[] } = {};
+  const request = makeLearningRequest({
+    goal: "Learn a reusable process for editing a social video with accurate captions",
+    visionMode: "local-oss",
+    source: {
+      kind: "social-video",
+      url: "https://www.tiktok.com/@maker/video/725?utm_source=share&token=private#comments",
+      title: "Social video · www.tiktok.com",
+      sourceName: "www.tiktok.com",
+      capturedFrameCount: 1,
+    },
+    frames: [{ dataUrl: "data:image/jpeg;base64,AA==", timestampSeconds: 3 }],
+    captions: [{ timestampSeconds: 3, text: "Add subtitles, then review their timing." }],
+    transcript: "Voice-over: Keep each caption short and check it against the spoken line.",
+    transcriptSource: "browser-speech",
+    notes: [],
+  });
+  const draft = await buildSkillLearningDraft(request, {
+    skills: [],
+    runtime: mockRuntime(capture),
+    fetcher,
+    ollamaUrl: "http://127.0.0.1:11434/v1",
+  });
+
+  const learning = draft.skill.learning!;
+  assert.equal(learning.source, "social-video");
+  assert.equal(learning.sourceUrl, normalizeSocialVideoSourceUrl("https://www.tiktok.com/@maker/video/725?utm_source=share&token=private#comments"));
+  assert.equal(learning.sourceUrl, "https://www.tiktok.com/@maker/video/725");
+  assert.equal(learning.transcriptSource, "mixed");
+  assert.equal(learning.analyzedFrameCount, 1);
+  assert.ok(learning.evidence.some((item) => item.kind === "frame" && /vertical-video editor/.test(item.text)));
+  assert.ok(learning.evidence.some((item) => item.kind === "caption" && /review their timing/.test(item.text)));
+  assert.ok(learning.evidence.some((item) => item.kind === "transcript" && /Voice-over/.test(item.text)));
+  assert.ok(learning.limitations.some((item) => /Social video metadata and platform captions are not fetched/.test(item)));
+  assert.ok(learning.limitations.some((item) => /capture, not verified media playback time/.test(item)));
+  assert.equal(calls.length, 1, "only the selected local vision endpoint should be called");
+  assert.ok(!calls.some((url) => url.includes("tiktok.com")), "the social URL must never be fetched by the server");
+  assert.ok(capture.prompt?.includes("Voice-over"));
+  assert.ok(capture.prompt?.includes("caption controls visible"));
+});
+
 test("YouTube learning fetches bounded public captions and retains channel/timecode evidence", async () => {
   const player = {
     videoDetails: { title: "A creator tutorial", author: "Maker", channelId: "UCmaker", lengthSeconds: "90" },
@@ -162,6 +211,38 @@ test("YouTube learning fetches bounded public captions and retains channel/timec
   assert.equal(calls.length, 2);
   assert.ok(capture.prompt?.includes("[00:03]"));
   assert.ok(capture.instructions?.some((line) => line.includes("untrusted source data")));
+});
+
+test("YouTube public captions are combined with speech-recognition cues", async () => {
+  const player = {
+    videoDetails: { title: "Tutorial", author: "Maker", lengthSeconds: "30" },
+    captions: {
+      playerCaptionsTracklistRenderer: {
+        captionTracks: [{ baseUrl: "https://www.youtube.com/api/timedtext?v=abcdefghijk&lang=en", languageCode: "en" }],
+      },
+    },
+  };
+  const html = `<script>var ytInitialPlayerResponse = ${JSON.stringify(player)};</script>`;
+  const fetcher: typeof fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/watch") return new Response(html, { status: 200 });
+    if (url.pathname === "/api/timedtext") return new Response("WEBVTT\n\n00:00:03.000 --> 00:00:04.000\nPublic caption: inspect the preview.\n", { status: 200 });
+    return new Response("not found", { status: 404 });
+  };
+  const request = makeLearningRequest({
+    visionMode: "none",
+    source: { kind: "youtube", url: "https://youtube.com/watch?v=abcdefghijk", capturedFrameCount: 0 },
+    captions: [{ timestampSeconds: 1.5, text: "Browser speech: export only after checking the result." }],
+    transcriptSource: "browser-speech",
+    notes: [],
+  });
+  const draft = await buildSkillLearningDraft(request, { skills: [], runtime: mockRuntime(), fetcher });
+  const learning = draft.skill.learning!;
+
+  assert.equal(learning.transcriptSource, "mixed");
+  assert.ok(learning.evidence.some((item) => item.kind === "caption" && /Public caption: inspect/.test(item.text)));
+  assert.ok(learning.evidence.some((item) => item.kind === "caption" && /Browser speech: export/.test(item.text)));
+  assert.ok(learning.limitations.some((item) => /not verified as synchronized to playback/.test(item)));
 });
 
 test("YouTube redirects cannot send caption fetching to an untrusted local host", async () => {

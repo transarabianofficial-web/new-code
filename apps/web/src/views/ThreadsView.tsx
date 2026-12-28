@@ -1,25 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, CheckCircle2, ChevronDown, Clock, AlertCircle, Mic, MicOff } from "lucide-react";
-import { Avatar, Badge, EmptyState, SectionHeader } from "../components/ui";
+import { ArrowUp, CheckCircle2, Clock, AlertCircle, Mic, MicOff } from "lucide-react";
+import { Avatar, Badge, Button, EmptyState, SectionHeader, Select } from "../components/ui";
 import { Section3DIcon } from "../components/Bevel3DIcons";
 import { cx, timeAgo } from "../lib/format";
+import { makeThreadCreateRequest, resolveThreadAgentId } from "../lib/thread-agent-selection";
 import { isTeamOnlyAgent, useStandaloneAgents, useStore } from "../lib/store";
 
 export function ThreadsView() {
   const store = useStore();
   const standaloneAgents = useStandaloneAgents();
   const [selectedAgentId, setSelectedAgentId] = useState<string>(standaloneAgents[0]?.id ?? "");
-  const [agentMenuOpen, setAgentMenuOpen] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [sending, setSending] = useState(false);
   const [listening, setListening] = useState(false);
   const recRef = useRef<{ stop: () => void } | null>(null);
 
-  useEffect(() => {
-    if (!selectedAgentId && standaloneAgents[0]) setSelectedAgentId(standaloneAgents[0].id);
-  }, [selectedAgentId, standaloneAgents]);
+  const availableAgentIds = standaloneAgents.map((agent) => agent.id);
+  const activeAgentId = resolveThreadAgentId(availableAgentIds, selectedAgentId);
 
-  const selectedAgent = standaloneAgents.find((a) => a.id === selectedAgentId) ?? standaloneAgents[0];
+  useEffect(() => {
+    if (selectedAgentId !== activeAgentId) setSelectedAgentId(activeAgentId);
+  }, [selectedAgentId, activeAgentId]);
+
+  const selectedAgent = standaloneAgents.find((agent) => agent.id === activeAgentId);
 
   const threads = useMemo(() => {
     const teamChannelIds = new Set(store.teams.map((t) => t.conversationId));
@@ -58,11 +61,7 @@ export function ThreadsView() {
     const text = prompt.trim();
     setPrompt("");
     try {
-      const created = await store.request<{ conversation: { id: string } }>({
-        type: "thread.create",
-        agentId: selectedAgent.id,
-        text,
-      });
+      const created = await store.request<{ conversation: { id: string } }>(makeThreadCreateRequest(selectedAgent.id, text));
       if (created?.conversation?.id) {
         store.setActiveConversationId(created.conversation.id);
         store.setView({ kind: "chat", conversationId: created.conversation.id });
@@ -111,43 +110,31 @@ export function ThreadsView() {
         <SectionHeader
           icon="threads"
           title="Threads"
-          subtitle="Dispatch quick tasks to any teammate and track threads that need your input."
+          subtitle="Dispatch quick tasks to standalone agents and track threads that need your input."
         />
 
         {/* Top quick composer */}
         <div className="relative rounded-2xl bevel-card px-3 py-2 flex items-center gap-2">
-          <div className="relative">
-            <button
-              onClick={() => setAgentMenuOpen((v) => !v)}
-              className="flex items-center gap-2 h-8 px-2.5 rounded-xl bg-ink-800 border border-ink-700 hover:border-ink-600 text-xs font-medium text-ink-100"
+          <div className="flex shrink-0 items-center gap-2">
+            {selectedAgent && <Avatar value={selectedAgent.avatar} size={22} color={selectedAgent.color} status={selectedAgent.status} />}
+            <Select
+              aria-label="Select an agent for this thread"
+              title={selectedAgent ? `${selectedAgent.name} · ${selectedAgent.provider}/${selectedAgent.model}` : "Select an agent for this thread"}
+              value={selectedAgent?.id ?? ""}
+              onChange={(event) => setSelectedAgentId(resolveThreadAgentId(availableAgentIds, event.target.value))}
+              disabled={standaloneAgents.length === 0}
+              className="h-8 w-28 max-w-[38vw] text-xs font-medium uppercase tracking-wide sm:w-36 sm:max-w-[180px] md:w-44 md:max-w-[190px]"
             >
-              {selectedAgent && <Avatar value={selectedAgent.avatar} size={18} color={selectedAgent.color} />}
-              <span className="max-w-[160px] truncate uppercase tracking-wide">{selectedAgent?.name ?? "Select agent"}</span>
-              <ChevronDown size={13} className="text-ink-400" />
-            </button>
-            {agentMenuOpen && (
-              <div className="absolute left-0 top-10 z-30 w-60 rounded-xl border border-ink-700 glass-popover p-1.5 shadow-2xl">
-                {standaloneAgents.map((agent) => (
-                  <button
-                    key={agent.id}
-                    onClick={() => {
-                      setSelectedAgentId(agent.id);
-                      setAgentMenuOpen(false);
-                    }}
-                    className={cx(
-                      "w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-left",
-                      agent.id === selectedAgent?.id ? "bg-ink-700/70 text-ink-100" : "text-ink-300 hover:bg-ink-800",
-                    )}
-                  >
-                    <Avatar value={agent.avatar} size={22} color={agent.color} status={agent.status} />
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium truncate">{agent.name}</div>
-                      <div className="text-[10px] text-ink-400 truncate">{agent.provider}/{agent.model}</div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
+              {standaloneAgents.length === 0 ? (
+                <option value="">No standalone agents</option>
+              ) : (
+                standaloneAgents.map((agent) => (
+                  <option key={agent.id} value={agent.id}>
+                    {agent.name} · {agent.provider}/{agent.model}
+                  </option>
+                ))
+              )}
+            </Select>
           </div>
 
           <input
@@ -188,6 +175,14 @@ export function ThreadsView() {
             <ArrowUp size={15} />
           </button>
         </div>
+        {standaloneAgents.length === 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-ink-700 px-4 py-3 text-xs text-ink-300">
+            <span>Threads need a standalone agent. Team specialists are launched through their team workflows.</span>
+            <Button size="sm" variant="secondary" onClick={() => store.setView({ kind: "agents" })}>
+              Open Agents
+            </Button>
+          </div>
+        )}
 
         {/* Needs you section */}
         <section className="space-y-2.5">
@@ -259,7 +254,7 @@ export function ThreadsView() {
           <EmptyState
             icon={<Section3DIcon name="threads" size="lg" active />}
             title="No threads yet"
-            body="Ask any agent a question above to kick off your first thread."
+            body="Choose a standalone agent above and send a task to kick off your first thread."
           />
         )}
       </div>

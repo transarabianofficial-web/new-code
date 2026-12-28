@@ -2,7 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import tls from "node:tls";
 import { execFile } from "node:child_process";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { dataPaths } from "../paths";
 import { secureRoot } from "../secure-fs";
@@ -98,6 +101,166 @@ export interface ProvisionOpenCodeOptions {
   signal?: AbortSignal;
 }
 
+export interface DownloadOpenCodeAssetOptions {
+  signal?: AbortSignal;
+  onProgress?: (info: { phase: "installing" | "verifying"; message: string; percent: number }) => void;
+}
+
+function describeDownloadError(error: unknown): string {
+  const details: string[] = [];
+  let current: unknown = error;
+  for (let depth = 0; depth < 3 && current !== undefined && current !== null; depth += 1) {
+    if (!(current instanceof Error)) {
+      details.push(String(current));
+      break;
+    }
+    const stderr = (current as Error & { stderr?: unknown }).stderr;
+    const message = current.message.trim();
+    if (message && !(message.startsWith("Command failed:") && typeof stderr === "string" && stderr.trim())) {
+      details.push(message);
+    }
+    if (typeof stderr === "string" && stderr.trim()) details.push(stderr.trim());
+    const code = (current as Error & { code?: unknown }).code;
+    if ((typeof code === "string" || typeof code === "number") && !details.some((part) => part.includes(String(code)))) {
+      details.push(`code ${code}`);
+    }
+    current = (current as Error & { cause?: unknown }).cause;
+  }
+  return [...new Set(details)].join(" — ").replace(/\s+/g, " ").slice(0, 600) || "Unknown download error";
+}
+
+let systemCaTrustConfigured = false;
+function enableSystemCaTrust(): void {
+  if (systemCaTrustConfigured) return;
+  systemCaTrustConfigured = true;
+
+  // Node may not include enterprise or OS-installed roots in its bundled CA list.
+  // Add the OS trust store without turning off normal TLS certificate validation.
+  if (typeof tls.getCACertificates !== "function" || typeof tls.setDefaultCACertificates !== "function") return;
+  try {
+    const certificates = new Set([
+      ...tls.getCACertificates("default"),
+      ...tls.getCACertificates("system"),
+    ]);
+    tls.setDefaultCACertificates([...certificates]);
+  } catch {
+    // Older runtimes or locked-down systems can still use the curl fallback below.
+  }
+}
+
+async function downloadWithCurl(url: string, archivePath: string, signal?: AbortSignal): Promise<void> {
+  const command = process.platform === "win32" ? "curl.exe" : "curl";
+  await execFileAsync(command, [
+    "--disable",
+    "--fail",
+    "--location",
+    "--silent",
+    "--show-error",
+    "--proto", "=https",
+    "--proto-redir", "=https",
+    "--max-redirs", "10",
+    "--connect-timeout", "20",
+    "--max-time", "600",
+    "--retry", "2",
+    "--retry-delay", "1",
+    "--output", archivePath,
+    "--user-agent", "OpenCrew",
+    "--",
+    url,
+  ], { signal, timeout: 610_000, maxBuffer: 256 * 1024 });
+}
+
+/** Download an OpenCode release asset, retrying with the OS curl client if Node HTTPS fails. */
+export async function downloadAndVerifyOpenCodeAsset(
+  asset: OpenCodeReleaseAssetSpec,
+  archivePath: string,
+  opts: DownloadOpenCodeAssetOptions = {},
+): Promise<string> {
+  const report = opts.onProgress ?? (() => undefined);
+  report({ phase: "installing", message: `Downloading ${asset.name}…`, percent: 25 });
+
+  let fetchError: unknown;
+  try {
+    enableSystemCaTrust();
+    const downloadRes = await fetch(asset.url, {
+      headers: { "User-Agent": "OpenCrew" },
+      signal: opts.signal,
+    });
+    if (!downloadRes.ok || !downloadRes.body) {
+      await downloadRes.body?.cancel().catch(() => undefined);
+      throw new Error(`OpenCode binary download failed: HTTP ${downloadRes.status}${downloadRes.statusText ? ` ${downloadRes.statusText}` : ""}`);
+    }
+
+    const totalBytes = Number(downloadRes.headers.get("content-length") ?? 0);
+    let receivedBytes = 0;
+    let lastReportedPercent = 25;
+    let lastReportedBytes = 0;
+    const body = downloadRes.body as unknown as AsyncIterable<Uint8Array>;
+    const source = Readable.from((async function* () {
+      for await (const chunk of body) {
+        if (opts.signal?.aborted) throw opts.signal.reason ?? new Error("OpenCode download aborted");
+        receivedBytes += chunk.byteLength;
+        if (totalBytes > 0) {
+          const percent = Math.min(75, 25 + Math.round((receivedBytes / totalBytes) * 50));
+          if (percent > lastReportedPercent) {
+            lastReportedPercent = percent;
+            report({
+              phase: "installing",
+              message: `Downloading ${asset.name} (${Math.round(receivedBytes / 1024 / 1024)} MB)…`,
+              percent,
+            });
+          }
+        } else if (receivedBytes - lastReportedBytes >= 16 * 1024 * 1024) {
+          lastReportedBytes = receivedBytes;
+          report({
+            phase: "installing",
+            message: `Downloading ${asset.name} (${Math.round(receivedBytes / 1024 / 1024)} MB)…`,
+            percent: 25,
+          });
+        }
+        yield chunk;
+      }
+    })());
+    await pipeline(source, fs.createWriteStream(archivePath), { signal: opts.signal });
+  } catch (error) {
+    fetchError = error;
+    await fsp.rm(archivePath, { force: true }).catch(() => undefined);
+    if (opts.signal?.aborted) throw error;
+
+    report({
+      phase: "installing",
+      message: `Node HTTPS failed (${describeDownloadError(error)}); retrying with system curl…`,
+      percent: 25,
+    });
+    try {
+      await downloadWithCurl(asset.url, archivePath, opts.signal);
+    } catch (curlError) {
+      await fsp.rm(archivePath, { force: true }).catch(() => undefined);
+      if (opts.signal?.aborted) throw curlError;
+      const curlDetail = describeDownloadError(curlError);
+      const networkHint = /SSL_ERROR_SYSCALL|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH/i.test(curlDetail)
+        ? " Check firewall or proxy access to GitHub's release-asset hosts (release-assets.githubusercontent.com and objects.githubusercontent.com), or configure HTTPS_PROXY."
+        : "";
+      throw new Error(
+        `OpenCode release download failed via Node HTTPS and curl. Node HTTPS: ${describeDownloadError(fetchError)}; curl: ${curlDetail}.${networkHint}`,
+        { cause: curlError },
+      );
+    }
+  }
+
+  report({ phase: "verifying", message: "Verifying SHA-256 release digest…", percent: 80 });
+  const hash = crypto.createHash("sha256");
+  for await (const chunk of fs.createReadStream(archivePath)) {
+    if (opts.signal?.aborted) throw opts.signal.reason ?? new Error("OpenCode verification aborted");
+    hash.update(chunk);
+  }
+  const actualDigest = `sha256:${hash.digest("hex")}`;
+  if (asset.digest && actualDigest !== asset.digest) {
+    throw new Error(`OpenCode SHA-256 mismatch! Expected ${asset.digest}, got ${actualDigest}`);
+  }
+  return actualDigest;
+}
+
 async function resolveAssetFromManifestOrGitHub(
   version: string,
   platform: NodeJS.Platform,
@@ -110,6 +273,7 @@ async function resolveAssetFromManifestOrGitHub(
     return OPENCODE_RELEASE_MANIFEST[key]!;
   }
   const assetName = getOpenCodeTargetAssetName({ platform, arch, musl });
+  enableSystemCaTrust();
   const res = await fetch(`https://api.github.com/repos/anomalyco/opencode/releases/tags/${encodeURIComponent(version)}`, {
     headers: { Accept: "application/vnd.github+json", "User-Agent": "OpenCrew" },
     signal,
@@ -172,39 +336,10 @@ export async function provisionOpenCode(opts: ProvisionOpenCodeOptions = {}): Pr
   const archivePath = path.join(tmpDir, asset.name);
 
   try {
-    report({ phase: "installing", message: `Downloading ${asset.name}…`, percent: 25 });
-    const downloadRes = await fetch(asset.url, {
-      headers: { "User-Agent": "OpenCrew" },
+    await downloadAndVerifyOpenCodeAsset(asset, archivePath, {
       signal: opts.signal,
+      onProgress: report,
     });
-    if (!downloadRes.ok || !downloadRes.body) {
-      throw new Error(`OpenCode binary download failed: HTTP ${downloadRes.status}`);
-    }
-
-    const totalBytes = Number(downloadRes.headers.get("content-length") ?? 0);
-    let receivedBytes = 0;
-    const hash = crypto.createHash("sha256");
-    const fileStream = fs.createWriteStream(archivePath);
-
-    for await (const chunk of downloadRes.body as AsyncIterable<Uint8Array>) {
-      hash.update(chunk);
-      fileStream.write(chunk);
-      receivedBytes += chunk.byteLength;
-      if (totalBytes > 0) {
-        const pct = Math.min(75, 25 + Math.round((receivedBytes / totalBytes) * 50));
-        report({ phase: "installing", message: `Downloading ${asset.name} (${Math.round(receivedBytes / 1024 / 1024)} MB)…`, percent: pct });
-      }
-    }
-    await new Promise<void>((resolve, reject) => {
-      fileStream.on("error", reject);
-      fileStream.end(resolve);
-    });
-
-    report({ phase: "verifying", message: "Verifying SHA-256 release digest…", percent: 80 });
-    const actualDigest = `sha256:${hash.digest("hex")}`;
-    if (asset.digest && actualDigest !== asset.digest) {
-      throw new Error(`OpenCode SHA-256 mismatch! Expected ${asset.digest}, got ${actualDigest}`);
-    }
 
     report({ phase: "verifying", message: `Extracting ${asset.name}…`, percent: 88 });
     await execFileAsync("tar", ["-xf", archivePath, "-C", tmpDir]);

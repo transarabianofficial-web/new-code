@@ -59,11 +59,30 @@ interface ActiveTurn {
   text: string;
 }
 
+export interface AcpPermissionOption {
+  optionId: string;
+  kind: string;
+}
+
+/** Resolve ACP permission choices against OpenCrew's per-agent auto-approval policy. */
+export function resolveAcpPermissionOutcome(
+  options: readonly AcpPermissionOption[],
+  autoApprovePermissions: boolean,
+): { outcome: "selected"; optionId: string } | { outcome: "cancelled" } {
+  const preferredKinds = autoApprovePermissions
+    ? ["allow_once", "allow_always"]
+    : ["reject_once", "reject_always", "deny_once", "deny_always"];
+  const selected = preferredKinds
+    .map((kind) => options.find((option) => option.kind === kind))
+    .find((option) => option !== undefined);
+  return selected ? { outcome: "selected", optionId: selected.optionId } : { outcome: "cancelled" };
+}
+
 /**
  * Persistent OpenCode ACP JSON-RPC connection (OpenCrew's
  * acp-connection + acp-configuration + acp-client pipeline).
  * Keeps a warm `opencode acp` worker per workspace/config so subsequent
- * free LLM calls start immediately without re-booting the ~120MB binary.
+ * provider calls start immediately without re-booting the ~120MB binary.
  */
 class OpenCodeAcpConnection {
   private child: ChildProcess | null = null;
@@ -259,12 +278,9 @@ class OpenCodeAcpConnection {
     }
 
     if (message.method === "session/request_permission" && message.id !== undefined) {
-      const params = message.params as { sessionId?: string; options?: { optionId: string; kind: string }[] };
+      const params = message.params as { sessionId?: string; options?: AcpPermissionOption[] };
       const turn = (params?.sessionId && this.activeTurns.get(params.sessionId)) || this.pendingTurn;
-      const autoApprove = turn ? turn.ctx.agent.autoApprove : true;
-      const allow = params?.options?.find((o) => o.kind === "allow_once" || o.kind === "allow_always") ?? params?.options?.[0];
-      const outcome =
-        autoApprove && allow ? { outcome: "selected", optionId: allow.optionId } : { outcome: "cancelled" };
+      const outcome = resolveAcpPermissionOutcome(params?.options ?? [], turn?.ctx.agent.autoApprove ?? false);
       this.write({ jsonrpc: "2.0", id: message.id, result: { outcome } });
       return;
     }
@@ -418,10 +434,17 @@ export function getOpenCodeAcpConnection(opts: {
   configHash: string;
   env: Record<string, string | undefined>;
 }): OpenCodeAcpConnection {
-  const key = `${opts.binary}::${opts.cwd}::${opts.configHash}`;
+  const key = JSON.stringify([opts.binary, opts.cwd, opts.configPath, opts.configHash]);
   const existing = pool.get(key);
   if (existing && existing.alive) return existing;
   if (existing) pool.delete(key);
+  // A workspace has one active model/config at a time. Retire its previous worker
+  // when the model or provider credentials change so stale keys aren't kept alive.
+  for (const [pooledKey, connection] of pool) {
+    if (pooledKey === key || connection.cwd !== opts.cwd) continue;
+    connection.close();
+    pool.delete(pooledKey);
+  }
   const conn = new OpenCodeAcpConnection(opts.binary, opts.cwd, opts.configPath, opts.env);
   pool.set(key, conn);
   return conn;

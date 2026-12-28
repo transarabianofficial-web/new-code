@@ -626,7 +626,7 @@ function FreeModelsDirectory() {
           className="w-44 h-8 text-xs"
         >
           <option value="all">All CLIs &amp; runtimes</option>
-          {(["opencode", "openrouter", "ollama", "groq", "nvidia", "cloudflare", "gemini", "claude", "codex", "qwen", "lmstudio"] as ProviderId[]).map((pid) => (
+          {(["opencode", "openrouter", "ollama", "groq", "nvidia", "deepseek", "glm", "tokenrouter", "cloudflare", "gemini", "claude", "codex", "qwen", "lmstudio"] as ProviderId[]).map((pid) => (
             <option key={pid} value={pid}>
               {PROVIDERS.find((p) => p.id === pid)?.name ?? pid}
             </option>

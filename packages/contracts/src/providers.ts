@@ -1,7 +1,7 @@
 // Provider + model catalog.
 // Covers CLI coding agents (OpenCode, Gemini, Claude, Codex, Qwen, Grok),
 // local open-source runtimes (Ollama, LM Studio), API providers (Groq, NVIDIA NIM,
-// Cloudflare Workers AI, OpenRouter), custom OpenAI-compatible endpoints, and ACP agents.
+// DeepSeek, GLM, TokenRouter, Cloudflare Workers AI, OpenRouter), custom OpenAI-compatible endpoints, and ACP agents.
 
 export const PROVIDER_IDS = [
   "opencode",
@@ -12,6 +12,9 @@ export const PROVIDER_IDS = [
   "grok",
   "groq",
   "nvidia",
+  "deepseek",
+  "glm",
+  "tokenrouter",
   "cloudflare",
   "openrouter",
   "ollama",
@@ -136,6 +139,38 @@ export const PROVIDERS: readonly ProviderDescriptor[] = [
     transport: "openai-http",
     apiKeyEnv: "NVIDIA_API_KEY",
     docsUrl: "https://build.nvidia.com/",
+  },
+  {
+    id: "deepseek",
+    name: "DeepSeek",
+    cliName: "DeepSeek API",
+    binary: "",
+    installHint: "Add a DeepSeek API key in Settings → Providers. OpenCode can also route DeepSeek models through ACP.",
+    authKind: "api-key",
+    transport: "openai-http",
+    apiKeyEnv: "DEEPSEEK_API_KEY",
+    docsUrl: "https://platform.deepseek.com/",
+  },
+  {
+    id: "glm",
+    name: "GLM (Zhipu AI)",
+    cliName: "GLM API",
+    binary: "",
+    installHint: "Add a Zhipu AI API key in Settings → Providers. OpenCode uses the OpenAI-compatible GLM endpoint through ACP.",
+    authKind: "api-key",
+    transport: "openai-http",
+    apiKeyEnv: "GLM_API_KEY",
+    docsUrl: "https://open.bigmodel.cn/",
+  },
+  {
+    id: "tokenrouter",
+    name: "TokenRouter",
+    cliName: "TokenRouter API",
+    binary: "",
+    installHint: "Add a TokenRouter API key in Settings → Providers. Override TOKENROUTER_BASE_URL if your account uses a different endpoint.",
+    authKind: "api-key",
+    transport: "openai-http",
+    apiKeyEnv: "TOKENROUTER_API_KEY",
   },
   {
     id: "cloudflare",
@@ -463,6 +498,75 @@ export const OPENCODE_FREE_MODELS: readonly ModelOption[] = [
   },
 ] as const;
 
+/**
+ * Curated external providers that OpenCode can call through its ACP transport.
+ * The OpenCrew provider remains `opencode`; the model prefix selects the upstream.
+ */
+export const OPENCODE_ACP_MODELS: readonly ModelOption[] = [
+  {
+    provider: "opencode",
+    id: "deepseek/deepseek-chat",
+    name: "DeepSeek · Chat (ACP)",
+    description: "OpenCode ACP → DeepSeek. Add a DeepSeek key under Settings → Providers.",
+    openSource: true,
+  },
+  {
+    provider: "opencode",
+    id: "deepseek/deepseek-reasoner",
+    name: "DeepSeek · Reasoner (ACP)",
+    description: "OpenCode ACP → DeepSeek reasoning API. Add a DeepSeek key under Settings → Providers.",
+    openSource: true,
+  },
+  {
+    provider: "opencode",
+    id: "nvidia/meta/llama-3.3-70b-instruct",
+    name: "NVIDIA NIM · Llama 3.3 70B (ACP)",
+    description: "OpenCode ACP → NVIDIA NIM. Add an NVIDIA key under Settings → Providers.",
+    openSource: true,
+  },
+  {
+    provider: "opencode",
+    id: "nvidia/deepseek-ai/deepseek-r1",
+    name: "NVIDIA NIM · DeepSeek R1 (ACP)",
+    description: "OpenCode ACP → NVIDIA NIM. Add an NVIDIA key under Settings → Providers.",
+    openSource: true,
+  },
+  {
+    provider: "opencode",
+    id: "glm/glm-4-plus",
+    name: "GLM · 4 Plus (ACP)",
+    description: "OpenCode ACP → Zhipu AI. Add a GLM key under Settings → Providers.",
+    openSource: true,
+  },
+  {
+    provider: "opencode",
+    id: "glm/glm-4-flash",
+    name: "GLM · 4 Flash (ACP)",
+    description: "OpenCode ACP → Zhipu AI. Add a GLM key under Settings → Providers.",
+    openSource: true,
+  },
+  {
+    provider: "opencode",
+    id: "tokenrouter/auto",
+    name: "TokenRouter · Auto (ACP)",
+    description: "OpenCode ACP → TokenRouter. Add a TokenRouter key under Settings → Providers.",
+  },
+  {
+    provider: "opencode",
+    id: "tokenrouter/z-ai/glm-5.3-free",
+    name: "TokenRouter · GLM 5.3 Free (ACP)",
+    description: "OpenCode ACP → TokenRouter free route. Add a TokenRouter key under Settings → Providers.",
+    free: true,
+    openSource: true,
+  },
+  {
+    provider: "opencode",
+    id: "tokenrouter/minimax-3",
+    name: "TokenRouter · MiniMax 3 (ACP)",
+    description: "OpenCode ACP → TokenRouter. Add a TokenRouter key under Settings → Providers.",
+  },
+] as const;
+
 export const OPENCODE_DEFAULT_FREE_MODEL = "opencode/big-pickle";
 
 export const GEMINI_MODELS: readonly ModelOption[] = [
@@ -516,6 +620,22 @@ export const NVIDIA_MODELS: readonly ModelOption[] = [
   { provider: "nvidia", id: "nvidia/llama-3.1-nemotron-70b-instruct", name: "Llama 3.1 Nemotron 70B (NVIDIA NIM)", openSource: true },
 ];
 
+export const DEEPSEEK_MODELS: readonly ModelOption[] = [
+  { provider: "deepseek", id: "deepseek-chat", name: "DeepSeek Chat", openSource: true },
+  { provider: "deepseek", id: "deepseek-reasoner", name: "DeepSeek Reasoner", openSource: true },
+];
+
+export const GLM_MODELS: readonly ModelOption[] = [
+  { provider: "glm", id: "glm-4-plus", name: "GLM-4 Plus", openSource: true },
+  { provider: "glm", id: "glm-4-flash", name: "GLM-4 Flash", openSource: true },
+];
+
+export const TOKENROUTER_MODELS: readonly ModelOption[] = [
+  { provider: "tokenrouter", id: "auto", name: "TokenRouter Auto" },
+  { provider: "tokenrouter", id: "z-ai/glm-5.3-free", name: "GLM 5.3 Free (TokenRouter)", free: true, openSource: true },
+  { provider: "tokenrouter", id: "minimax-3", name: "MiniMax 3 (TokenRouter)" },
+];
+
 export const CLOUDFLARE_MODELS: readonly ModelOption[] = [
   { provider: "cloudflare", id: "@cf/meta/llama-3.1-8b-instruct", name: "Llama 3.1 8B Instruct (Workers AI)", openSource: true },
 ];
@@ -558,6 +678,7 @@ export const LMSTUDIO_MODELS: readonly ModelOption[] = [
 /** Curated catalog. Live CLI & HTTP models are merged in at runtime. */
 export const BUILTIN_MODELS: readonly ModelOption[] = [
   ...OPENCODE_FREE_MODELS,
+  ...OPENCODE_ACP_MODELS,
   ...GEMINI_MODELS,
   ...CLAUDE_MODELS,
   ...CODEX_MODELS,
@@ -565,6 +686,9 @@ export const BUILTIN_MODELS: readonly ModelOption[] = [
   ...GROK_MODELS,
   ...GROQ_MODELS,
   ...NVIDIA_MODELS,
+  ...DEEPSEEK_MODELS,
+  ...GLM_MODELS,
+  ...TOKENROUTER_MODELS,
   ...CLOUDFLARE_MODELS,
   ...OPENROUTER_FREE_MODELS,
   ...OLLAMA_MODELS,
@@ -598,6 +722,12 @@ export function defaultModelForProvider(id: ProviderId): string {
       return "llama-3.3-70b-versatile";
     case "nvidia":
       return "meta/llama-3.3-70b-instruct";
+    case "deepseek":
+      return "deepseek-chat";
+    case "glm":
+      return "glm-4-flash";
+    case "tokenrouter":
+      return "auto";
     case "cloudflare":
       return "@cf/meta/llama-3.1-8b-instruct";
     case "openrouter":

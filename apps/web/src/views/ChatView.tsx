@@ -37,7 +37,6 @@ import {
   Star,
   Terminal,
   Volume2,
-  Wand2,
   X,
   Zap,
 } from "lucide-react";
@@ -46,7 +45,8 @@ import { PROVIDERS, defaultSpecializedTasksForRole, modelsForProvider } from "@o
 import { SubSectionIcon } from "../components/Bevel3DIcons";
 import { ComposioBrandLogo } from "../components/ComposioBrandLogo";
 import { SkillDraftReviewModal } from "../components/SkillDraftReviewModal";
-import { AgentStage3D, Avatar, Badge, Button, EmptyState, IconButton, Input, Modal, Textarea, StatusDot } from "../components/ui";
+import { TeachSkillModal } from "../components/TeachSkillModal";
+import { AgentStage3D, Avatar, Badge, Button, EmptyState, IconButton, Input, Modal, StatusDot } from "../components/ui";
 import { MotionFade, MotionPopover, VoiceOrbCanvas, triggerAnimePop } from "../components/MotionStudio";
 import { Markdown } from "../lib/markdown";
 import { useStore, useConversationMessages } from "../lib/store";
@@ -62,6 +62,9 @@ const SWITCHER_PROVIDERS: ProviderId[] = [
   "openrouter",
   "groq",
   "nvidia",
+  "deepseek",
+  "glm",
+  "tokenrouter",
   "cloudflare",
   "ollama",
   "lmstudio",
@@ -166,8 +169,6 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   const [teachModalOpen, setTeachModalOpen] = useState(false);
-  const [teachGoal, setTeachGoal] = useState("");
-  const [teachGenerating, setTeachGenerating] = useState(false);
   const [skillDraft, setSkillDraft] = useState<SkillDraft | null>(null);
   const [sideQuestionActive, setSideQuestionActive] = useState(false);
 
@@ -415,9 +416,6 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
       liveModels.length > 0
         ? liveModels
         : staticModels.map((m) => ({ id: m.id, name: m.name, free: m.free, openSource: m.openSource }));
-    if (browseProvider === "opencode") {
-      return raw.filter((m) => m.free !== false);
-    }
     return raw;
   }, [liveModels, staticModels, browseProvider]);
 
@@ -637,26 +635,6 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
     setText((prev) => (prev.trim() ? `${prev}\n[Use skill: ${skill.name}]` : `Use skill "${skill.name}": `));
     inputRef.current?.focus();
     store.pushToast("info", `Skill "${skill.name}" ready for ${agent?.name ?? "agent"}.`);
-  };
-
-  const submitTeachTask = async () => {
-    const clean = teachGoal.trim();
-    if (!clean) return;
-    setTeachGenerating(true);
-    try {
-      const draft = await store.request<SkillDraft>({
-        type: "skill.generate",
-        goal: clean,
-      });
-      setSkillDraft(draft);
-      setTeachModalOpen(false);
-      setPlusMenuOpen(false);
-      store.pushToast("info", "Skill draft ready — review it before saving or assigning.");
-    } catch (err) {
-      store.pushToast("error", err instanceof Error ? err.message : "Could not generate a skill draft");
-    } finally {
-      setTeachGenerating(false);
-    }
   };
 
   const toggleStar = async () => {
@@ -1021,13 +999,15 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                     </div>
 
                     <div className="pt-2 mt-2 border-t border-[var(--line-subtle)] space-y-1">
-                      <button
-                        onClick={() => setAddKeyOpen((v) => !v)}
-                        className="w-full flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] text-ink-200 hover:bg-[var(--chip-hover)]"
-                      >
-                        <KeyRound size={11} className="text-[var(--color-accent-soft)]" />
-                        <span>Add provider key</span>
-                      </button>
+                      {browseProvider !== "opencode" && (
+                        <button
+                          onClick={() => setAddKeyOpen((v) => !v)}
+                          className="w-full flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] text-ink-200 hover:bg-[var(--chip-hover)]"
+                        >
+                          <KeyRound size={11} className="text-[var(--color-accent-soft)]" />
+                          <span>Add provider key</span>
+                        </button>
+                      )}
                       <button
                         onClick={() => {
                           setModelDropdownOpen(false);
@@ -1047,7 +1027,7 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-400">
                         {PROVIDERS.find((p) => p.id === browseProvider)?.name ?? browseProvider} models ({availableModels.length})
                       </span>
-                      {browseProvider === "opencode" && <Badge tone="green">Free + GLM</Badge>}
+                      {browseProvider === "opencode" && <Badge tone="green">Free + ACP routes</Badge>}
                     </div>
 
                     {addKeyOpen ? (
@@ -1636,28 +1616,18 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
         </aside>
       )}
 
-      {/* Teach a Task / Auto-Skill Modal */}
-      <Modal open={teachModalOpen} onClose={() => setTeachModalOpen(false)} title="Teach a task (Auto-Generate Skill)" width="max-w-md">
-        <div className="space-y-4">
-          <p className="text-xs text-ink-400 leading-relaxed">
-            Describe a repeatable workflow. OpenCrew will prepare a draft; you will review the use case, inputs, method, and checks before saving it or assigning it to{" "}
-            <span className="text-ink-100 font-medium">{agent?.name ?? "your crew"}</span>.
-          </p>
-          <Textarea
-            value={teachGoal}
-            onChange={(e) => setTeachGoal(e.target.value)}
-            rows={4}
-            placeholder="e.g., Audit landing pages using Virtual Browser, capture mobile & desktop screenshots, and summarize CSS layout fixes"
-            autoFocus
-          />
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setTeachModalOpen(false)}>Cancel</Button>
-            <Button variant="primary" disabled={!teachGoal.trim() || teachGenerating} onClick={() => void submitTeachTask()}>
-              <Wand2 size={13} /> {teachGenerating ? "Generating…" : "Generate draft for review"}
-            </Button>
-          </div>
-        </div>
-      </Modal>
+      {/* Chat's Teach a task entry uses the same visual/evidence learning flow as Skill Factory. */}
+      <TeachSkillModal
+        open={teachModalOpen}
+        preferredAgentId={agent?.id}
+        onClose={() => setTeachModalOpen(false)}
+        onDraft={(draft) => {
+          setTeachModalOpen(false);
+          setPlusMenuOpen(false);
+          setSkillDraft(draft);
+          store.pushToast("info", "Learning draft ready — review the evidence and skill before saving in Skill Factory.");
+        }}
+      />
 
       {/* Interactive Voice Conversation Modal */}
       {voiceModalOpen && (
@@ -1678,7 +1648,6 @@ export function ChatView({ searchTrigger }: { searchTrigger?: number }) {
         onClose={() => setSkillDraft(null)}
         onSaved={(saved, assignedAgentIds) => {
           setSkillDraft(null);
-          setTeachGoal("");
           store.pushToast(
             "success",
             assignedAgentIds.length > 0

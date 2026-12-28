@@ -34,6 +34,7 @@ export interface AdapterOptions {
   settings?: {
     ollamaUrl?: string;
     lmStudioUrl?: string;
+    tokenRouterBaseUrl?: string;
     openAiBaseUrl?: string;
     openAiApiKey?: string;
   };
@@ -72,6 +73,33 @@ export function adapterFor(provider: ProviderId, options: AdapterOptions = {}): 
       "https://integrate.api.nvidia.com/v1",
       apiKey,
       apiKey ? undefined : "Add an NVIDIA API key in Settings to use this provider.",
+    );
+  }
+  if (provider === "deepseek") {
+    const apiKey = usableAccountKey(options.account) ?? process.env.DEEPSEEK_API_KEY;
+    return new OpenAiHttpAdapter(
+      "deepseek",
+      process.env.DEEPSEEK_BASE_URL ?? "https://api.deepseek.com",
+      apiKey,
+      apiKey ? undefined : "Add a DeepSeek API key in Settings to use this provider.",
+    );
+  }
+  if (provider === "glm") {
+    const apiKey = usableAccountKey(options.account) ?? process.env.GLM_API_KEY;
+    return new OpenAiHttpAdapter(
+      "glm",
+      process.env.GLM_BASE_URL ?? "https://open.bigmodel.cn/api/paas/v4",
+      apiKey,
+      apiKey ? undefined : "Add a GLM API key in Settings to use this provider.",
+    );
+  }
+  if (provider === "tokenrouter") {
+    const apiKey = usableAccountKey(options.account) ?? process.env.TOKENROUTER_API_KEY;
+    return new OpenAiHttpAdapter(
+      "tokenrouter",
+      options.settings?.tokenRouterBaseUrl ?? process.env.TOKENROUTER_BASE_URL ?? "https://api.tokenrouter.io/v1",
+      apiKey,
+      apiKey ? undefined : "Add a TokenRouter API key in Settings to use this provider.",
     );
   }
   if (provider === "cloudflare") {

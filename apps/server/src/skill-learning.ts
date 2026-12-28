@@ -7,7 +7,7 @@ import type {
   SkillLearningFrame,
   SkillLearningProvenance,
 } from "@opencrew/contracts";
-import { findSimilarSkills } from "@opencrew/contracts";
+import { findSimilarSkills, normalizeSocialVideoSourceUrl } from "@opencrew/contracts";
 import { id } from "@opencrew/core";
 import {
   buildRoboflowVisionPrompt,
@@ -393,8 +393,8 @@ function decodeFrame(frame: SkillLearningFrame): { base64: string; bytes: number
 }
 
 function validateRequest(request: SkillLearnRequest): void {
-  if (!request || typeof request !== "object" || !request.source || !["local-video", "youtube", "live-demo"].includes(request.source.kind)) {
-    throw new Error("A supported video or live-learning source is required");
+  if (!request || typeof request !== "object" || !request.source || !["local-video", "youtube", "social-video", "live-demo"].includes(request.source.kind)) {
+    throw new Error("A supported local video, social video, YouTube, or live-learning source is required");
   }
   for (const value of [request.source.title, request.source.sourceName, request.source.expectedChannel]) {
     if (value !== undefined && (typeof value !== "string" || value.length > 300)) throw new Error("Learning source metadata is invalid or too long");
@@ -421,6 +421,9 @@ function validateRequest(request: SkillLearnRequest): void {
   if (request.source.kind === "youtube") {
     if (typeof request.source.url !== "string") throw new Error("A YouTube video URL is required");
     parseYouTubeVideoReference(request.source.url);
+  } else if (request.source.kind === "social-video") {
+    if (typeof request.source.url !== "string") throw new Error("A social video URL is required");
+    normalizeSocialVideoSourceUrl(request.source.url);
   }
   const transcript = typeof request.transcript === "string" ? request.transcript : "";
   if (transcript.length > MAX_TEXT_CHARS) throw new Error("Transcript text exceeds the 80,000 character limit");
@@ -619,6 +622,7 @@ export async function buildSkillLearningDraft(
   const evidence: SkillLearningEvidence[] = [];
   let youtube: YouTubeInspection | undefined;
   let youtubeReference: YouTubeVideoReference | undefined;
+  let socialVideoUrl: string | undefined;
   if (request.source.kind === "youtube") {
     youtubeReference = parseYouTubeVideoReference(request.source.url!);
     youtube = await inspectYouTubeVideo(youtubeReference, fetcher);
@@ -633,15 +637,32 @@ export async function buildSkillLearningDraft(
     } else if (expectedIdentity && actualIdentities.length === 0) {
       limitations.push("The expected channel could not be verified because YouTube metadata was unavailable.");
     }
+  } else if (request.source.kind === "social-video") {
+    socialVideoUrl = normalizeSocialVideoSourceUrl(request.source.url!);
+    limitations.push("Social video metadata and platform captions are not fetched. Visuals require user-selected tab/screen sharing; use uploaded/pasted captions or opt-in speech recognition for narration.");
   }
 
   const suppliedCues = capCues(request.captions ?? []);
-  const youtubeCues = suppliedCues.length === 0 ? (youtube?.captions ?? []) : [];
-  const cues = suppliedCues.length > 0 ? suppliedCues : youtubeCues;
+  const youtubeCues = youtube?.captions ?? [];
+  const hasBothCaptionSources = suppliedCues.length > 0 && youtubeCues.length > 0;
+  const selectedCues = [
+    ...selectEvidenceCues(suppliedCues, hasBothCaptionSources ? 12 : 24),
+    ...selectEvidenceCues(youtubeCues, hasBothCaptionSources ? 12 : 24),
+  ];
+  const seenCueKeys = new Set<string>();
+  const cues = selectedCues.filter((cue) => {
+    const key = `${cue.timestampSeconds ?? "untimed"}\u0000${cue.text.toLowerCase()}`;
+    if (seenCueKeys.has(key)) return false;
+    seenCueKeys.add(key);
+    return true;
+  });
   const hasAnyTranscript = suppliedCues.length > 0 || youtubeCues.length > 0 || Boolean(request.transcript?.trim());
+  const hasMixedTranscriptSources = request.transcriptSource === "mixed" ||
+    (suppliedCues.length > 0 && youtubeCues.length > 0) ||
+    ((suppliedCues.length > 0 || youtubeCues.length > 0) && Boolean(request.transcript?.trim()));
   const transcriptSource: SkillLearningProvenance["transcriptSource"] = !hasAnyTranscript
     ? undefined
-    : request.transcriptSource === "mixed" || ((suppliedCues.length > 0 || youtubeCues.length > 0) && Boolean(request.transcript?.trim()))
+    : hasMixedTranscriptSources
       ? "mixed"
       : suppliedCues.length > 0
         ? (request.transcriptSource === "browser-speech" ? "browser-speech" : "uploaded-captions")
@@ -649,7 +670,7 @@ export async function buildSkillLearningDraft(
           ? (request.transcriptSource === "browser-speech" ? "browser-speech" : "pasted-transcript")
           : "youtube-captions";
 
-  for (const cue of selectEvidenceCues(cues, 24)) {
+  for (const cue of cues) {
     evidence.push({ kind: "caption", timestampSeconds: cue.timestampSeconds, text: cleanEvidenceText(cue.text) });
   }
   if (request.transcript?.trim()) {
@@ -689,6 +710,7 @@ export async function buildSkillLearningDraft(
   if ((request.source.capturedFrameCount ?? frameCount) === 0) {
     if (request.source.kind === "local-video") limitations.push("No local-video keyframes were sampled; visual content was not analyzed.");
     else if (request.source.kind === "youtube") limitations.push("No YouTube tab/screen frames were captured; visual content was not analyzed.");
+    else if (request.source.kind === "social-video") limitations.push("No social-video tab/screen frames were captured; visual content was not analyzed.");
     else limitations.push("No live screen frames were captured; the draft relies only on any supplied notes or transcript.");
   }
 
@@ -697,8 +719,15 @@ export async function buildSkillLearningDraft(
       ? "No spoken-audio transcript or readable captions were available; spoken content was not analyzed."
       : "No spoken-audio transcript, captions, or subtitle file was provided; spoken content was not analyzed.");
   }
+  if (request.source.kind === "youtube" && youtubeCues.length > 0 &&
+      (request.transcriptSource === "browser-speech" || request.transcriptSource === "mixed")) {
+    limitations.push("Public YouTube captions use video-relative timecodes; any browser speech cues use capture-relative timecodes and are not verified as synchronized to playback.");
+  }
   if (request.source.kind === "youtube" && request.frames.length > 0) {
     limitations.push("YouTube frame timestamps are relative to the user-started tab/screen capture, not verified YouTube playback time.");
+  }
+  if (request.source.kind === "social-video" && request.frames.length > 0) {
+    limitations.push("Social-video frame timestamps are relative to the user-started tab/screen capture, not verified media playback time.");
   }
   if (request.source.kind === "live-demo") {
     limitations.push("Raw keystrokes and typed characters are not recorded. Only sampled screen images, optional shared-audio transcription, and notes are used; visible cursor capture depends on browser/OS sharing support.");
@@ -722,7 +751,7 @@ export async function buildSkillLearningDraft(
   const title = youtube?.title ?? request.source.title ?? request.source.sourceName;
   const provenance = buildProvenance(request, {
     title,
-    canonicalUrl: youtubeReference?.canonicalUrl,
+    canonicalUrl: youtubeReference?.canonicalUrl ?? socialVideoUrl,
     channelName: youtube?.channelName,
     channelId: youtube?.channelId,
     channelUrl: youtube?.channelUrl,

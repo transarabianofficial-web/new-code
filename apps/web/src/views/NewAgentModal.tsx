@@ -118,7 +118,7 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
           openSource: m.openSource,
           description: m.description,
         }));
-  const modelOptions = provider === "opencode" ? rawModelOptions.filter((m) => m.free !== false) : rawModelOptions;
+  const modelOptions = rawModelOptions;
 
   const providerInfo = PROVIDERS.find((p) => p.id === provider);
   const providerStatus = store.server?.providers.find((p) => p.provider === provider);
@@ -293,7 +293,7 @@ export function NewAgentModal({ open, onClose }: { open: boolean; onClose: () =>
             {selectedModelInfo?.description ? (
               <p className="text-[11px] text-emerald-400 mt-1">{selectedModelInfo.description}</p>
             ) : (
-              provider === "opencode" && <p className="text-[11px] text-emerald-400 mt-1">Free models need no account.</p>
+              provider === "opencode" && selectedModelInfo?.free === true && <p className="text-[11px] text-emerald-400 mt-1">Free models need no account.</p>
             )}
           </div>
         </div>

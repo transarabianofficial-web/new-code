@@ -224,7 +224,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
             free: m.free,
             openSource: m.openSource,
           }));
-    return agent.provider === "opencode" ? raw.filter((m) => m.free !== false) : raw;
+    return raw;
   }, [liveModels, agent.provider]);
 
   const memories = useMemo(

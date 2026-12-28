@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ModelOption, ProviderId } from "@opencrew/contracts";
-import { OPENCODE_FREE_MODELS, isFreeOpencodeModelName } from "@opencrew/contracts";
+import { OPENCODE_ACP_MODELS, OPENCODE_FREE_MODELS, isFreeOpencodeModelName, providerDescriptor } from "@opencrew/contracts";
 import { dataPaths } from "../paths";
 import { secureRoot } from "../secure-fs";
 import { safeJsonParse } from "../util";
@@ -72,12 +72,12 @@ export class OpenCodeAdapter implements ProviderAdapter {
       binary = provisioned?.binPath ?? null;
     }
 
-    // Copilot planners run in a throwaway workspace with tools denied. Keep that
-    // config beside the temporary workspace instead of overwriting the shared config
-    // used by regular OpenCrew turns (which may include the user's MCP servers).
+    // Keep generated provider configs isolated per agent workspace and outside the
+    // user's own OpenCode config. Copilot's throwaway planner config stays in its temp cwd.
+    const configId = hashConfig({ agentId: ctx.agent.id, workspace: resolve(ctx.cwd) });
     const configDir = ctx.toolPolicy === "deny"
       ? resolve(ctx.cwd)
-      : join(dataPaths().root, "provider-config", "opencode");
+      : join(dataPaths().root, "provider-config", "opencode", configId);
     const configObj = buildOpenCodeConfig(ctx, ctx.mcpServers);
     const configPath = join(configDir, "opencode.json");
     const configFs = ctx.toolPolicy === "deny"
@@ -85,7 +85,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       : secureRoot(dataPaths().root);
     const configLocalPath = ctx.toolPolicy === "deny"
       ? join(basename(configDir), "opencode.json")
-      : join("provider-config", "opencode", "opencode.json");
+      : join("provider-config", "opencode", configId, "opencode.json");
     await configFs.writeFile(configLocalPath, JSON.stringify(configObj, null, 2), { mode: 0o600 });
 
     const env = {
@@ -105,17 +105,20 @@ export class OpenCodeAdapter implements ProviderAdapter {
       ctx.agent.extraArgs.length > 0 ||
       Boolean(ctx.agent.reasoningEffort);
 
-    // Primary OpenCrew persistent `opencode acp` JSON-RPC bridge for free OpenCode cloud LLMs.
-    // Falls back seamlessly to `opencode run --format json` when using mock/CLI-only binaries or custom CLI flags.
+    // Primary OpenCrew persistent `opencode acp` JSON-RPC bridge for free OpenCode models
+    // and configured external/local provider routes. Falls back to `opencode run --format json`
+    // for mock/CLI-only binaries or when custom CLI flags require the CLI transport.
     if (binary && !forceCli && acpSupportCache.get(binary) !== false) {
       try {
+        const route = parseOpenCodeModelRoute(ctx.agent.model ?? "");
+        const routeApiKeyEnv = route ? providerDescriptor(route.provider).apiKeyEnv : undefined;
         const conn = getOpenCodeAcpConnection({
           binary,
           cwd: ctx.cwd,
           configPath,
           configHash: hashConfig({
-            mcp: ctx.mcpServers.filter((s) => s.enabled).map((s) => ({ id: s.id, url: s.url, cmd: s.command, args: s.args, headers: s.headers })),
-            model: ctx.agent.model,
+            config: configObj,
+            routeCredential: routeApiKeyEnv ? ctx.env[routeApiKeyEnv] : undefined,
           }),
           env,
         });
@@ -286,6 +289,41 @@ async function readVersion(binary: string, signal?: AbortSignal): Promise<string
   }
 }
 
+export interface OpenCodeModelRoute {
+  provider: ProviderId;
+  model: string;
+}
+
+const OPEN_CODE_ROUTE_PROVIDERS = new Set<ProviderId>([
+  "openrouter",
+  "deepseek",
+  "nvidia",
+  "glm",
+  "tokenrouter",
+  "ollama",
+  "lmstudio",
+]);
+
+/** Parse `provider/model` IDs that OpenCode should route through its configured providers. */
+export function parseOpenCodeModelRoute(modelId: string): OpenCodeModelRoute | undefined {
+  const separator = modelId.indexOf("/");
+  if (separator <= 0) return undefined;
+  const provider = modelId.slice(0, separator) as ProviderId;
+  const model = modelId.slice(separator + 1).trim();
+  return OPEN_CODE_ROUTE_PROVIDERS.has(provider) && model ? { provider, model } : undefined;
+}
+
+export function opencodeRouteCredential(
+  modelId: string,
+  candidateKey?: string,
+): { envName: string; value: string } | undefined {
+  const route = parseOpenCodeModelRoute(modelId);
+  const envName = route ? providerDescriptor(route.provider).apiKeyEnv : undefined;
+  const value = candidateKey?.trim();
+  if (!envName || !value || value.startsWith("••••")) return undefined;
+  return { envName, value };
+}
+
 export function buildOpenCodeConfig(
   ctx: RunContext,
   mcpServers: { id: string; name: string; transport: string; command?: string; args: string[]; url?: string; headers?: Record<string, string>; env: Record<string, string>; enabled: boolean }[] = [],
@@ -298,38 +336,78 @@ export function buildOpenCodeConfig(
     ...(ctx.toolPolicy === "deny" ? { permission: { "*": "deny" } } : {}),
   };
 
-  // Wire local & free open-source providers directly into opencode.json so OpenCode CLI
-  // can drive Ollama, LM Studio, and OpenRouter :free models with zero extra setup.
+  // OpenCode resolves provider API keys from the child-process environment. Keep only
+  // `{env:...}` references in this generated config so credentials never land on disk.
   const providerConfig: Record<string, unknown> = {};
   const modelId = ctx.agent.model ?? "";
-  if (modelId.startsWith("ollama/")) {
-    const bare = modelId.slice("ollama/".length);
+  const route = parseOpenCodeModelRoute(modelId);
+  const envReference = (name: string) => `{env:${name}}`;
+
+  if (route?.provider === "ollama") {
     providerConfig.ollama = {
       npm: "@ai-sdk/openai-compatible",
       name: "Ollama (Local OSS)",
       options: { baseURL: ctx.env.OLLAMA_URL ?? "http://127.0.0.1:11434/v1" },
-      models: { [bare]: { name: bare } },
+      models: { [route.model]: { name: route.model } },
     };
   }
-  if (modelId.startsWith("lmstudio/")) {
-    const bare = modelId.slice("lmstudio/".length);
+  if (route?.provider === "lmstudio") {
     providerConfig.lmstudio = {
       npm: "@ai-sdk/openai-compatible",
       name: "LM Studio (Local OSS)",
       options: { baseURL: ctx.env.LMSTUDIO_URL ?? "http://127.0.0.1:1234/v1" },
-      models: { [bare]: { name: bare } },
+      models: { [route.model]: { name: route.model } },
     };
   }
-  if (modelId.startsWith("openrouter/") || ctx.env.OPENROUTER_API_KEY) {
-    const bare = modelId.startsWith("openrouter/") ? modelId.slice("openrouter/".length) : "deepseek/deepseek-r1:free";
+  if (route?.provider === "openrouter") {
+    const model = route.model;
     providerConfig.openrouter = {
-      npm: "@ai-sdk/openai-compatible",
       name: "OpenRouter",
       options: {
         baseURL: "https://openrouter.ai/api/v1",
-        ...(ctx.env.OPENROUTER_API_KEY ? { apiKey: ctx.env.OPENROUTER_API_KEY } : {}),
+        apiKey: envReference("OPENROUTER_API_KEY"),
       },
-      models: { [bare]: { name: bare } },
+      models: { [model]: { name: model } },
+    };
+  }
+  if (route?.provider === "deepseek") {
+    providerConfig.deepseek = {
+      name: "DeepSeek",
+      options: { apiKey: envReference("DEEPSEEK_API_KEY") },
+      models: { [route.model]: { name: route.model } },
+    };
+  }
+  if (route?.provider === "nvidia") {
+    providerConfig.nvidia = {
+      npm: "@ai-sdk/openai-compatible",
+      name: "NVIDIA NIM",
+      options: {
+        baseURL: "https://integrate.api.nvidia.com/v1",
+        apiKey: envReference("NVIDIA_API_KEY"),
+      },
+      models: { [route.model]: { name: route.model } },
+    };
+  }
+  if (route?.provider === "glm") {
+    providerConfig.glm = {
+      npm: "@ai-sdk/openai-compatible",
+      name: "Zhipu GLM",
+      options: {
+        baseURL: ctx.env.GLM_BASE_URL ?? "https://open.bigmodel.cn/api/paas/v4",
+        apiKey: envReference("GLM_API_KEY"),
+      },
+      models: { [route.model]: { name: route.model } },
+    };
+  }
+  if (route?.provider === "tokenrouter") {
+    providerConfig.tokenrouter = {
+      npm: "@ai-sdk/openai-compatible",
+      name: "TokenRouter",
+      options: {
+        baseURL: ctx.env.TOKENROUTER_BASE_URL ?? "https://api.tokenrouter.io/v1",
+        apiKey: envReference("TOKENROUTER_API_KEY"),
+      },
+      models: { [route.model]: { name: route.model } },
     };
   }
   if (Object.keys(providerConfig).length > 0) config.provider = providerConfig;
@@ -505,8 +583,8 @@ const openCodeModelsCache = new Map<string, { at: number; models: ModelOption[] 
 
 export async function listOpenCodeModels(signal?: AbortSignal): Promise<ModelOption[]> {
   const binary = await findBinary("opencode", signal);
-  const free = [...OPENCODE_FREE_MODELS];
-  if (!binary) return free;
+  const catalog = [...OPENCODE_FREE_MODELS, ...OPENCODE_ACP_MODELS];
+  if (!binary) return catalog;
   const cached = openCodeModelsCache.get(binary);
   if (cached && Date.now() - cached.at < 60_000) return cached.models;
   const result = await spawnLines({
@@ -518,7 +596,7 @@ export async function listOpenCodeModels(signal?: AbortSignal): Promise<ModelOpt
     onLine: () => undefined,
     onStderr: () => undefined,
   });
-  const seen = new Set(free.map((m) => m.id.toLowerCase()));
+  const seen = new Set(catalog.map((m) => m.id.toLowerCase()));
   const discovered: ModelOption[] = [];
   for (const line of result.stdout.split(/\r?\n/)) {
     const id = line.trim();
@@ -536,9 +614,9 @@ export async function listOpenCodeModels(signal?: AbortSignal): Promise<ModelOpt
     });
   }
   const merged = [
-    ...free.filter((m) => m.id.startsWith("opencode/")),
+    ...catalog.filter((m) => m.id.startsWith("opencode/")),
     ...discovered.filter((m) => m.free),
-    ...free.filter((m) => !m.id.startsWith("opencode/")),
+    ...catalog.filter((m) => !m.id.startsWith("opencode/")),
   ];
   openCodeModelsCache.set(binary, { at: Date.now(), models: merged });
   return merged;
