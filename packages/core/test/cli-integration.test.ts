@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { Agent, ProviderAccount, ProviderId } from "@opencrew/contracts";
 import { BUILTIN_MODELS, defaultModelForProvider, modelsForProvider as catalogModels, PROVIDERS } from "@opencrew/contracts";
-import { CLI_INSTALL_SPECS, detectCli, findInstalledCli } from "../src/install";
+import { CLI_INSTALL_SPECS, detectCli } from "../src/install";
 import { modelsForProvider } from "../src/accounts";
 import {
   adapterFor,
@@ -25,21 +25,131 @@ import { listGeminiModels } from "../src/providers/gemini";
 // These tests validate that OpenCrew can drive the real CLIs installed on this machine
 // and integrate free + open-source models across CLIs.
 
-test("detects installed CLIs and parses versions via adapters", async () => {
+test("detects installed CLIs and rejects present but broken candidates via adapters", async () => {
   for (const spec of CLI_INSTALL_SPECS) {
-    const path = findInstalledCli(spec.binary);
-    if (!path) {
+    const detected = await detectCli(spec.binary);
+    if (!detected.path) {
       console.log(`skip ${spec.binary} (not installed)`);
       continue;
     }
-    const detected = await detectCli(spec.binary);
-    assert.equal(detected.installed, true);
-    assert.ok(detected.version, `${spec.binary} version`);
 
     const adapterDetected = await adapterFor(spec.provider).detect();
+    if (!detected.installed) {
+      assert.equal(detected.version, undefined, `${spec.binary} must not report a version after a failed probe`);
+      assert.equal(adapterDetected.installed, false, `${spec.provider} adapter must reject a non-runnable CLI`);
+      assert.equal(adapterDetected.version, undefined, `${spec.provider} adapter must not report a version for a broken CLI`);
+      console.log(`${spec.binary}: rejected non-runnable candidate at ${detected.path}`);
+      continue;
+    }
+
+    assert.ok(detected.version, `${spec.binary} version`);
     assert.equal(adapterDetected.installed, true);
     assert.ok(adapterDetected.version, `${spec.provider} adapter version`);
     console.log(`${spec.binary}: ${adapterDetected.version} at ${detected.path}`);
+  }
+});
+
+test("failed CLI wrappers cannot masquerade as installed OpenCode through the Node runtime version", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "opencrew-broken-opencode-probe-"));
+  const binaryPath = join(dir, process.platform === "win32" ? "opencode.cmd" : "opencode");
+  const previousPath = process.env.PATH;
+  const previousPathExt = process.env.PATHEXT;
+  const previousDataDir = process.env.OPENCREW_DATA_DIR;
+
+  try {
+    const brokenWrapper = process.platform === "win32"
+      ? ["@echo off", "echo SyntaxError 1>&2", "echo Node.js v22.22.3 1>&2", "exit /b 1"].join("\r\n")
+      : ["#!/bin/sh", "echo SyntaxError 1>&2", "echo Node.js v22.22.3 1>&2", "exit 1"].join("\n");
+    await writeFile(binaryPath, brokenWrapper, "utf8");
+    if (process.platform !== "win32") await chmod(binaryPath, 0o755);
+    if (process.platform === "win32" && !previousPathExt?.toUpperCase().includes(".CMD")) {
+      process.env.PATHEXT = [previousPathExt, ".CMD"].filter(Boolean).join(";");
+    }
+    process.env.PATH = [dir, previousPath].filter(Boolean).join(delimiter);
+    process.env.OPENCREW_DATA_DIR = join(dir, "data");
+
+    const detected = await detectCli("opencode");
+    assert.equal(detected.installed, false);
+    assert.equal(detected.version, undefined);
+    assert.equal(detected.path, binaryPath);
+
+    const adapterDetected = await adapterFor("opencode").detect();
+    assert.equal(adapterDetected.installed, false);
+    assert.equal(adapterDetected.version, undefined);
+
+    // Even a zero exit status cannot make Node's runtime version a CLI version when
+    // the wrapper only writes it to stderr.
+    const stderrOnlyWrapper = process.platform === "win32"
+      ? ["@echo off", "echo Node.js v22.22.3 1>&2", "exit /b 0"].join(String.fromCharCode(13, 10))
+      : ["#!/bin/sh", "echo Node.js v22.22.3 1>&2", "exit 0"].join(String.fromCharCode(10));
+    await writeFile(binaryPath, stderrOnlyWrapper, "utf8");
+    if (process.platform !== "win32") await chmod(binaryPath, 0o755);
+
+    const stderrOnlyDetected = await detectCli("opencode");
+    assert.equal(stderrOnlyDetected.installed, false);
+    assert.equal(stderrOnlyDetected.version, undefined);
+    const stderrOnlyAdapter = await adapterFor("opencode").detect();
+    assert.equal(stderrOnlyAdapter.installed, false);
+    assert.equal(stderrOnlyAdapter.version, undefined);
+  } finally {
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+    if (previousPathExt === undefined) delete process.env.PATHEXT;
+    else process.env.PATHEXT = previousPathExt;
+    if (previousDataDir === undefined) delete process.env.OPENCREW_DATA_DIR;
+    else process.env.OPENCREW_DATA_DIR = previousDataDir;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("OpenCode detection skips a failing PATH wrapper and selects a later runnable CLI", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "opencrew-opencode-fallback-probe-"));
+  const brokenDir = join(dir, "broken");
+  const workingDir = join(dir, "working");
+  const binaryName = process.platform === "win32" ? "opencode.cmd" : "opencode";
+  const brokenPath = join(brokenDir, binaryName);
+  const workingPath = join(workingDir, binaryName);
+  const previousPath = process.env.PATH;
+  const previousPathExt = process.env.PATHEXT;
+  const previousDataDir = process.env.OPENCREW_DATA_DIR;
+
+  try {
+    await mkdir(brokenDir, { recursive: true });
+    await mkdir(workingDir, { recursive: true });
+    const brokenWrapper = process.platform === "win32"
+      ? ["@echo off", "echo Node.js v22.22.3 1>&2", "exit /b 1"].join("\r\n")
+      : ["#!/bin/sh", "echo Node.js v22.22.3 1>&2", "exit 1"].join("\n");
+    const workingWrapper = process.platform === "win32"
+      ? ["@echo off", "echo OpenCode 2.4.4", "exit /b 0"].join("\r\n")
+      : ["#!/bin/sh", "echo OpenCode 2.4.4"].join("\n");
+    await writeFile(brokenPath, brokenWrapper, "utf8");
+    await writeFile(workingPath, workingWrapper, "utf8");
+    if (process.platform !== "win32") {
+      await chmod(brokenPath, 0o755);
+      await chmod(workingPath, 0o755);
+    } else if (!previousPathExt?.toUpperCase().includes(".CMD")) {
+      process.env.PATHEXT = [previousPathExt, ".CMD"].filter(Boolean).join(";");
+    }
+    process.env.PATH = [brokenDir, workingDir, previousPath].filter(Boolean).join(delimiter);
+    process.env.OPENCREW_DATA_DIR = join(dir, "data");
+
+    const detected = await detectCli("opencode");
+    assert.equal(detected.installed, true);
+    assert.equal(detected.version, OPENCODE_PINNED_VERSION.replace(/^v/, ""));
+    assert.equal(detected.path, workingPath);
+
+    const adapterDetected = await adapterFor("opencode").detect();
+    assert.equal(adapterDetected.installed, true);
+    assert.equal(adapterDetected.version, detected.version);
+    assert.equal(adapterDetected.path, workingPath);
+  } finally {
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+    if (previousPathExt === undefined) delete process.env.PATHEXT;
+    else process.env.PATHEXT = previousPathExt;
+    if (previousDataDir === undefined) delete process.env.OPENCREW_DATA_DIR;
+    else process.env.OPENCREW_DATA_DIR = previousDataDir;
+    await rm(dir, { recursive: true, force: true });
   }
 });
 

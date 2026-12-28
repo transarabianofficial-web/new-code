@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ModelOption, ProviderId } from "@opencrew/contracts";
@@ -19,6 +19,7 @@ import {
 import type { CliInvocation, ParsedEvent, ProviderAdapter, RunContext, RunResult } from "./types";
 
 const acpSupportCache = new Map<string, boolean>();
+const openCodeVersionCache = new Map<string, { fingerprint: string; version?: string }>();
 
 /**
  * OpenCode adapter.
@@ -36,12 +37,15 @@ export class OpenCodeAdapter implements ProviderAdapter {
     if (!path) {
       return {
         installed: false,
-        detail: `opencode not found on PATH or runtime cache (${OPENCODE_PINNED_VERSION}). Click Install / Provision v2.4.4 in Settings → Agent CLIs.`,
+        detail: `No runnable opencode CLI found on PATH or in the runtime cache (${OPENCODE_PINNED_VERSION}). Click Install / Provision v2.4.4 in Settings → Agent CLIs.`,
       };
     }
     const version = await readVersion(path, signal);
+    if (!version) {
+      return { installed: false, path, detail: `OpenCode at ${path} did not return a valid version from --version.` };
+    }
     const mode = acpSupportCache.get(path) === false ? "cli" : "acp";
-    return { installed: true, version, path, detail: `OpenCode ${version ?? ""} (${mode})` };
+    return { installed: true, version, path, detail: `OpenCode ${version} (${mode})` };
   }
 
   async invocation(ctx: RunContext): Promise<CliInvocation> {
@@ -240,9 +244,8 @@ export async function findBinary(command: string, signal?: AbortSignal): Promise
   const sep = process.platform === "win32" ? ";" : ":";
   const exts = process.platform === "win32" ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
   const home = homedir();
-  // Global/PATH binaries take priority (important for tests & user overrides), followed
-  // by OpenCrew's SHA-256 verified provisioned runtime (<data>/runtimes/opencode/v2.4.4/),
-  // then standard user-local bin dirs.
+  // Global/PATH binaries take priority when they are runnable; a broken shim must not
+  // mask OpenCrew's SHA-256-verified pinned runtime or a valid user-local CLI.
   const provisioned = command === "opencode" ? getProvisionedOpenCodeBinary() : null;
   const extraDirs = [
     join(home, ".opencrew", "bin"),
@@ -251,27 +254,44 @@ export async function findBinary(command: string, signal?: AbortSignal): Promise
     join(home, ".bun", "bin"),
     join(home, ".npm-global", "bin"),
   ];
+  const usable = async (candidate: string) => command !== "opencode" || Boolean(await readVersion(candidate, signal));
   for (const dir of pathEnv.split(sep).filter(Boolean)) {
     for (const ext of exts) {
       const candidate = join(dir, `${command}${ext.toLowerCase()}`);
-      if (existsSync(candidate)) return candidate;
+      if (existsSync(candidate) && await usable(candidate)) return candidate;
       const upper = join(dir, `${command}${ext}`);
-      if (existsSync(upper)) return upper;
+      if (existsSync(upper) && await usable(upper)) return upper;
     }
   }
-  if (provisioned) return provisioned;
+  if (provisioned && await usable(provisioned)) return provisioned;
   for (const dir of extraDirs) {
     for (const ext of exts) {
       const candidate = join(dir, `${command}${ext.toLowerCase()}`);
-      if (existsSync(candidate)) return candidate;
+      if (existsSync(candidate) && await usable(candidate)) return candidate;
       const upper = join(dir, `${command}${ext}`);
-      if (existsSync(upper)) return upper;
+      if (existsSync(upper) && await usable(upper)) return upper;
     }
   }
   return null;
 }
 
+function openCodeBinaryFingerprint(binary: string): string | undefined {
+  try {
+    const stat = statSync(binary);
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  } catch {
+    return undefined;
+  }
+}
+
 async function readVersion(binary: string, signal?: AbortSignal): Promise<string | undefined> {
+  const fingerprint = openCodeBinaryFingerprint(binary);
+  if (fingerprint) {
+    const cached = openCodeVersionCache.get(binary);
+    if (cached?.fingerprint === fingerprint) return cached.version;
+  }
+
+  let version: string | undefined;
   try {
     const result = await spawnLines({
       command: binary,
@@ -282,11 +302,16 @@ async function readVersion(binary: string, signal?: AbortSignal): Promise<string
       onLine: () => undefined,
       onStderr: () => undefined,
     });
-    const match = result.stdout.trim().match(/(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)/);
-    return match?.[1] ?? (result.stdout.trim().slice(0, 40) || undefined);
+    if (result.exitCode === 0) {
+      const output = result.stdout.trim();
+      version = output.match(/(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)/)?.[1];
+    }
   } catch {
-    return undefined;
+    version = undefined;
   }
+
+  if (fingerprint && !signal?.aborted) openCodeVersionCache.set(binary, { fingerprint, version });
+  return version;
 }
 
 export interface OpenCodeModelRoute {

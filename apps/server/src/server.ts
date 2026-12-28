@@ -59,12 +59,12 @@ import {
   buildUsageReport,
   CLI_INSTALL_SPECS,
   closeAllOpenCodeAcpConnections,
+  detectCli,
   DATA_ROLE_DEFINITIONS,
   DESIGN_ROLE_DEFINITIONS,
   ENGINEERING_GITHUB_SKILL_SOURCES,
   ENGINEERING_ROLE_DEFINITIONS,
   filterOnlineCatalog,
-  findInstalledCli,
   generateSkillFromGoal,
   importSkillsFromUrl,
   listComposioMcpTools,
@@ -1175,10 +1175,10 @@ export async function dispatch(request: ClientRequest, deps: Deps): Promise<unkn
       return { ok: true };
     case "cli.specs":
       return {
-        specs: CLI_INSTALL_SPECS.map((spec) => ({
+        specs: await Promise.all(CLI_INSTALL_SPECS.map(async (spec) => ({
           ...spec,
-          installed: Boolean(findInstalledCli(spec.binary)),
-        })),
+          installed: (await detectCli(spec.binary)).installed,
+        }))),
       };
     case "cli.install": {
       const spec = CLI_INSTALL_SPECS.find((s) => s.provider === request.provider);

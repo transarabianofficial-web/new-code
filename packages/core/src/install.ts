@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ProviderId } from "@opencrew/contracts";
-import { getProvisionedOpenCodeBinary, provisionOpenCode } from "./providers/opencode-runtime";
+import { getProvisionedOpenCodeBinary, OPENCODE_PINNED_VERSION, provisionOpenCode } from "./providers/opencode-runtime";
 
 const spawn = createRequire(import.meta.url)("cross-spawn") as typeof NodeSpawn;
 
@@ -21,7 +21,7 @@ export interface CliInstallSpec {
 }
 
 export const CLI_INSTALL_SPECS: CliInstallSpec[] = [
-  { provider: "opencode", npmPackage: "opencode-ai", binary: "opencode", shellInstall: "curl -fsSL https://opencode.ai/install | bash", docsUrl: "https://opencode.ai/docs/" },
+  { provider: "opencode", npmPackage: "opencode-ai", binary: "opencode", docsUrl: "https://opencode.ai/docs/" },
   { provider: "gemini", npmPackage: "@google/gemini-cli", binary: "gemini", docsUrl: "https://geminicli.com/docs/" },
   { provider: "claude", npmPackage: "@anthropic-ai/claude-code", binary: "claude", docsUrl: "https://docs.claude.com/en/docs/claude-code" },
   { provider: "codex", npmPackage: "@openai/codex", binary: "codex", docsUrl: "https://github.com/openai/codex" },
@@ -46,23 +46,26 @@ export function cliNodeModulesDir(): string {
   return join(homedir(), ".opencrew", "cli-node-modules");
 }
 
-export function findInstalledCli(binary: string): string | null {
+function findInstalledCliCandidates(binary: string): string[] {
   const pathEnv = process.env.PATH ?? "";
   const sep = process.platform === "win32" ? ";" : ":";
   const exts = process.platform === "win32" ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
-  for (const dir of pathEnv.split(sep).filter(Boolean)) {
+  const candidates = new Set<string>();
+  const addFromDir = (dir: string) => {
     for (const ext of exts) {
       const candidate = join(dir, `${binary}${ext.toLowerCase()}`);
-      if (existsSync(candidate)) return candidate;
+      if (existsSync(candidate)) candidates.add(candidate);
       const upper = join(dir, `${binary}${ext}`);
-      if (existsSync(upper)) return upper;
+      if (existsSync(upper)) candidates.add(upper);
     }
-  }
+  };
+
+  for (const dir of pathEnv.split(sep).filter(Boolean)) addFromDir(dir);
   if (binary === "opencode") {
     const provisioned = getProvisionedOpenCodeBinary();
-    if (provisioned) return provisioned;
+    if (provisioned) candidates.add(provisioned);
   }
-  const dirs = [
+  for (const dir of [
     join(homedir(), ".opencrew", "bin"),
     join(homedir(), ".opencode", "bin"),
     join(homedir(), ".local", "bin"),
@@ -70,26 +73,29 @@ export function findInstalledCli(binary: string): string | null {
     join(homedir(), ".npm-global", "bin"),
     "/usr/local/bin",
     "/opt/homebrew/bin",
-  ];
-  for (const dir of dirs) {
-    for (const ext of exts) {
-      const candidate = join(dir, `${binary}${ext.toLowerCase()}`);
-      if (existsSync(candidate)) return candidate;
-      const upper = join(dir, `${binary}${ext}`);
-      if (existsSync(upper)) return upper;
-    }
-  }
-  return null;
+  ]) addFromDir(dir);
+
+  return [...candidates];
+}
+
+export function findInstalledCli(binary: string): string | null {
+  return findInstalledCliCandidates(binary)[0] ?? null;
 }
 
 export async function detectCli(binary: string, signal?: AbortSignal): Promise<{ installed: boolean; version?: string; path?: string }> {
-  const path = findInstalledCli(binary);
-  if (!path) return { installed: false };
-  const result = await runCapture(path, ["--version"], { signal, timeoutMs: 15_000 }).catch(() => null);
-  if (!result) return { installed: true, path };
-  const text = `${result.stdout}\n${result.stderr}`.trim();
-  const version = text.match(/(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)/)?.[1] ?? text.split(/\r?\n/)[0]?.slice(0, 60);
-  return { installed: true, version, path };
+  const candidates = findInstalledCliCandidates(binary);
+  if (!candidates.length) return { installed: false };
+
+  for (const path of candidates) {
+    const result = await runCapture(path, ["--version"], { signal, timeoutMs: 15_000 }).catch(() => null);
+    if (!result || result.code !== 0) continue;
+    const text = binary === "opencode" ? result.stdout.trim() : [result.stdout, result.stderr].join(String.fromCharCode(10)).trim();
+    const version = text.match(/(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)/)?.[1]
+      ?? (binary === "opencode" ? undefined : text.split(/\r?\n/)[0]?.slice(0, 60));
+    if (version) return { installed: true, version, path };
+  }
+
+  return { installed: false, path: candidates[0] };
 }
 
 /**
@@ -119,8 +125,11 @@ export async function installCli(
       });
       report("done", `OpenCode ${res.version} ready (${res.binPath})`, 100, res.version);
       return { ok: true, version: res.version };
-    } catch {
-      report("installing", "Falling back to npm install for opencode-ai…", 20);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      const message = `Pinned OpenCode ${OPENCODE_PINNED_VERSION} provisioning failed: ${detail}`;
+      report("error", message, 100);
+      return { ok: false, error: message };
     }
   }
 
